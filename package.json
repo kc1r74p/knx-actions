@@ -9,7 +9,8 @@
     "dev": "CONFIG_PATH=config/config.yaml bun --watch src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "licenses": "bun scripts/check-licenses.ts"
+    "licenses": "bun scripts/check-licenses.ts",
+    "hue": "bun src/hue-cli.ts"
   },
   "dependencies": {
     "knxultimate": "^6.4.4",

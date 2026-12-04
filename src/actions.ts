@@ -2,6 +2,7 @@
 
 import { parseDuration, type Action, type Verify } from "./config";
 import { sendWled, wledState } from "./wled";
+import { sendHue } from "./hue";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./rules";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "./mqtt";
@@ -34,6 +35,8 @@ export async function runAction(a: Action, ctx: ActionContext, trigger?: Trigger
     case "wled": {
       return sendWled(renderString(a.host, trigger), wledState(a, trigger), a.timeout);
     }
+    case "hue":
+      return sendHue(a, trigger);
     case "read":
       return ctx.read(a.interface ?? fromIface ?? ctx.defaultInterface, a.ga);
     case "log":

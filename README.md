@@ -87,6 +87,7 @@ Details and options: [cli/README.md](cli/README.md).
 | --- | --- |
 | MQTT triggers/actions, Home Assistant | an MQTT broker speaking MQTT v5 (Mosquitto 2, the HA add-on, EMQX, …) |
 | WLED actions | WLED controllers reachable over HTTP from the host |
+| Hue actions | a Hue bridge (v2, square) reachable over HTTPS from the host |
 | Webhooks | outbound HTTP(S) from the host to the target |
 | `sunrise`/`sunset`/`dawn`/`dusk` | `location` (latitude/longitude) in the config |
 | Metrics | Prometheus (or anything that scrapes `/metrics`) |
@@ -139,13 +140,13 @@ rules:
 | `interfaces[]` | `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
-| `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`. Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
+| `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]` |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `vars` | Anything; ignored by the server. A home for YAML anchors (see above). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)) |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
 
@@ -309,6 +310,64 @@ relative brightness (`"~25"` = +25, `"~-25"` = −25):
 Colors need quotes (`"#ff0000"`): in YAML an unquoted `#` starts a comment.
 To react *to* WLED, enable MQTT in WLED and use an `mqtt` trigger.
 
+### Philips Hue
+
+Talks to the Hue bridge directly over its local API (v2, HTTPS on the LAN, no cloud). Address lights, rooms,
+zones and scenes **by the names you see in the Hue app**; knx-actions looks them up on the bridge.
+
+**Once: get a key.** Press the round link button on the bridge, then within 60 s:
+
+```sh
+bun run hue pair 192.168.1.20                 # Docker: docker compose run --rm knx-actions bun run hue pair 192.168.1.20
+HUE_KEY=... bun run hue list 192.168.1.20     # shows the light / room / zone / scene names to use
+```
+
+Put the key in the environment (`.env`, Helm secret), never in the config: `key: "${HUE_KEY}"`.
+
+| Field | |
+| --- | --- |
+| `bridge` | IP or hostname of the bridge (required) |
+| `key` | application key from `bun run hue pair` (required), e.g. `"${HUE_KEY}"` |
+| `light` / `room` / `zone` | what to control, by name (case-insensitive) or id. Exactly one. |
+| `scene` | recall a scene; add `room` or `zone` when the same scene name exists in several rooms |
+| `on` | `true`, `false` or `"toggle"` |
+| `brightness` | 0–100 % (fits KNX DPT 5.001). `>0` switches on, `0` switches off |
+| `color` / `kelvin` | `"#rrggbb"` or `[r, g, b]`, or a color temperature 2000–6500 K (not both) |
+| `transition` | `"2s"` or seconds (`0.5`) |
+| `state` | raw [CLIP v2](https://developers.meethue.com/develop/hue-api-v2/) fields, merged last (e.g. `effects`) |
+| `timeout` | default `"5s"` |
+
+```yaml
+vars:
+  hue: &hue { bridge: 192.168.1.20, key: "${HUE_KEY}" }
+
+rules:
+  - name: Kitchen Hue on/off with the KNX switch
+    when: { type: telegram, ga: 6/0/1 }
+    then:
+      - { action: hue, <<: *hue, light: Kitchen, on: "{{value}}" }
+
+  - name: KNX dimmer -> living room (all its Hue lamps)
+    when: { type: telegram, ga: 6/0/2 }                 # DPT 5.001, 0..100 %
+    then:
+      - { action: hue, <<: *hue, room: Living room, brightness: "{{value}}", transition: 0.4 }
+
+  - name: "KNX scene 2 -> Hue scene Relax"              # KNX scenes are 0-based
+    when: { type: telegram, ga: 6/0/3, value: 1 }
+    then:
+      - { action: hue, <<: *hue, scene: Relax, room: Living room, transition: 2s }
+
+  - name: Evening warm white downstairs
+    when: { type: schedule, at: sunset-30m }
+    then:
+      - { action: hue, <<: *hue, zone: Downstairs, brightness: 60, kelvin: 2700 }
+```
+
+`<<: *hue` merges the shared bridge + key into each action (a YAML merge key). New or renamed lights are
+picked up automatically (names are re-read when one isn't found). The bridge uses a self-signed certificate;
+knx-actions accepts it, so address the bridge by its LAN IP. To react *to* Hue (motion sensors, Hue dimmer
+switches), go through Home Assistant or Zigbee2MQTT and an `mqtt` trigger.
+
 ### MQTT
 
 ```yaml
@@ -426,6 +485,104 @@ action through the REST API with a [long-lived access token](https://developers.
 ```
 
 The other way without MQTT (HA calling knx-actions over HTTP) isn't supported yet: use `mqtt.publish` as above.
+
+### Recipes: Shelly, Zigbee2MQTT, Tasmota, push messages
+
+No extra integration needed: these speak HTTP or MQTT, so `webhook`, `mqtt` and MQTT triggers cover them.
+Many devices publish JSON objects; match one field with `path`.
+
+**Shelly** (Gen2+ / Plus / Pro, local RPC over HTTP; MQTT can be switched on in the Shelly web UI):
+
+```yaml
+- name: KNX switch -> Shelly relay (garden pump)
+  when: { type: telegram, ga: 7/0/1 }
+  then:
+    - { action: webhook, url: "http://192.168.1.60/rpc/Switch.Set", body: { id: 0, on: "{{value}}" } }
+
+- name: Shelly relay state -> KNX status object        # Shelly MQTT: <prefix>/status/switch:0
+  when: { type: mqtt, topic: shelly-pump/status/switch:0, path: output }
+  then:
+    - { action: write, ga: 7/0/2, value: "{{value.output}}" }
+```
+
+**Zigbee2MQTT** (Zigbee buttons, sensors and lamps next to KNX):
+
+```yaml
+- name: Zigbee button single press -> KNX hallway light on
+  when: { type: mqtt, topic: zigbee2mqtt/hall_button, path: action, value: single }
+  then:
+    - { action: write, ga: 1/1/2, value: true }
+
+- name: Zigbee balcony sensor -> KNX temperature (DPT 9.001)
+  when: { type: mqtt, topic: zigbee2mqtt/balcony_sensor, path: temperature }
+  then:
+    - { action: write, ga: 4/2/1, value: "{{value.temperature}}" }
+
+- name: KNX button -> Zigbee lamp toggle
+  when: { type: telegram, ga: 1/1/5, value: true }
+  then:
+    - { action: mqtt, topic: zigbee2mqtt/desk_lamp/set, payload: { state: TOGGLE } }
+```
+
+**Tasmota** (plain `ON`/`OFF` payloads):
+
+```yaml
+- name: KNX switch -> Tasmota plug
+  when: { type: telegram, ga: 7/1/1, value: true }
+  then:
+    - { action: mqtt, topic: cmnd/coffee_plug/POWER, payload: "ON" }
+
+- name: Tasmota plug state -> KNX status
+  when: { type: mqtt, topic: stat/coffee_plug/POWER, value: "ON" }
+  then:
+    - { action: write, ga: 7/1/2, value: true }
+```
+
+**Push messages** (secrets from the environment, quoted because they sit inside `{ }`):
+
+```yaml
+# ntfy: the body is the message
+- { action: webhook, url: "https://ntfy.sh/my-knx-alerts", headers: { Title: "Doorbell" }, body: "Someone is at the door" }
+
+# Pushover
+- action: webhook
+  url: https://api.pushover.net/1/messages.json
+  body: { token: "${PUSHOVER_TOKEN}", user: "${PUSHOVER_USER}", message: "Water alarm in the basement!" }
+
+# Telegram bot
+- action: webhook
+  url: "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage"
+  body: { chat_id: "${TELEGRAM_CHAT}", text: "Window open and it's raining ({{value}})" }
+```
+
+### DALI
+
+DALI lighting in a KNX building usually sits behind a **KNX-DALI gateway** (MDT, ABB, Siemens, Gira, ...). The
+gateway exposes every DALI group and ballast as KNX group objects, so knx-actions already handles DALI like any
+other KNX light, no extra integration:
+
+| DALI function | Typical DPT on the gateway | In a rule |
+| --- | --- | --- |
+| switch, status | 1.001 | `value: true` |
+| brightness | 5.001 (0..100 %) | `value: 40`, `above: 50` |
+| relative dimming | 3.007 | `value: { decr_incr: 1, data: 5 }` |
+| color temperature (DALI DT8) | 7.600 (Kelvin) | `value: 2700` |
+| color | 232.600 RGB / 251.600 RGBW | `value: { red: 255, green: 120, blue: 0 }` |
+| scenes | 17.001 / 18.001 | `value: 0` (= scene 1) |
+| lamp / ballast failure | 1.005, 237.600 (diagnostics) | trigger on `value: true`, or `{{value.lampFailure}}` in a message |
+| emergency light tests | 20.611 / 20.612 | write `1` to start a function test |
+
+The [importer](#start-from-your-ets-project) picks these DPTs up from the ETS project like any other.
+
+```yaml
+- name: DALI lamp failure -> push message
+  when: { type: telegram, ga: 8/7/1, value: true }       # gateway's "lamp failure" object (DPT 1.005)
+  cooldown: 1d
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "DALI lamp failure in the office" }
+```
+
+DALI without KNX needs a DALI gateway with an IP side; if it offers MQTT or HTTP, use the recipes above.
 
 ### Verified writes
 

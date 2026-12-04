@@ -7,7 +7,7 @@
 const ONE = /^\{\{\s*([\w.]+)\s*\}\}$/;
 const ANY = /\{\{\s*([\w.]+)\s*\}\}/g;
 
-function lookup(ev: object | undefined, path: string): unknown {
+export function lookup(ev: unknown, path: string): unknown {
   let v: unknown = ev;
   for (const k of path.split(".")) v = v == null ? undefined : (v as Record<string, unknown>)[k];
   return v;

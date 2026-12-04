@@ -11,6 +11,7 @@ import {
   type TelegramTrigger,
 } from "./config";
 import { topicMatches } from "./mqtt";
+import { lookup } from "./template";
 import { resolveTime, type Location } from "./sun";
 import { metrics } from "./metrics";
 import { runAction, type ActionContext } from "./actions";
@@ -50,7 +51,10 @@ export function matchesTelegram(t: TelegramTrigger, msg: KnxTelegram): boolean {
 }
 
 export function matchesMqtt(t: MqttTrigger, msg: MqttMessage): boolean {
-  return topicMatches(t.topic, msg.topic) && matchesValue(t, msg.value);
+  if (!topicMatches(t.topic, msg.topic)) return false;
+  if (t.path === undefined) return matchesValue(t, msg.value);
+  const v = lookup(msg.value, t.path); // e.g. Zigbee2MQTT {"action":"single","battery":97} with path "action"
+  return v !== undefined && matchesValue(t, v);
 }
 
 function matchesValue(t: { value?: unknown; above?: number; below?: number }, v: unknown): boolean {

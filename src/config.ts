@@ -61,6 +61,8 @@ export interface ScheduleTrigger {
 export interface MqttTrigger {
   type: "mqtt";
   topic: string; // filter, + and # wildcards allowed
+  /** Match one field of a JSON payload instead of the whole payload, e.g. "action" or "state.temperature". */
+  path?: string;
   value?: unknown;
   above?: number;
   below?: number;
@@ -104,7 +106,29 @@ export type Action =
       timeout?: string; // default "10s"
     }
   | { action: "mqtt"; topic: string; payload?: unknown; retain?: boolean; qos?: 0 | 1 | 2 }
-  | WledAction;
+  | WledAction
+  | HueAction;
+
+/**
+ * Philips Hue via the bridge's local v2 API. Target: light, room or zone (name or id), or a scene
+ * (optionally with room/zone to pick among same-named scenes). Any field may be a {{placeholder}}.
+ */
+export interface HueAction {
+  action: "hue";
+  bridge: string; // bridge IP or hostname (https), or a full base URL
+  key: string; // application key from `bun run hue pair <bridge>`; use ${HUE_KEY}
+  light?: string;
+  room?: string;
+  zone?: string;
+  scene?: string;
+  on?: boolean | "toggle" | string;
+  brightness?: number | string; // 0..100 % (0 = off), fits KNX DPT 5.001
+  color?: string | [number, number, number]; // "#rrggbb" or [r,g,b]
+  kelvin?: number | string; // color temperature 2000..6500 K
+  transition?: string | number; // "2s" or seconds (0.5)
+  timeout?: string; // default "5s"
+  state?: Record<string, unknown>; // raw CLIP v2 fields, win over the friendly ones
+}
 
 /** WLED JSON API. Any field may be a {{placeholder}}. `state` is passed through raw and wins. */
 export interface WledAction {
@@ -219,6 +243,32 @@ function checkWled(a: WledAction, err: (m: string) => void) {
   if (a.state !== undefined && (typeof a.state !== "object" || Array.isArray(a.state))) err("wled state must be an object");
 }
 
+function checkHue(a: HueAction, err: (m: string) => void) {
+  if (typeof a.bridge !== "string" || !a.bridge.trim()) err('hue action needs "bridge" (e.g. "192.168.1.20")');
+  if (typeof a.key !== "string" || !a.key.trim()) err('hue action needs "key" (pair once: bun run hue pair <bridge>; then key: "${HUE_KEY}")');
+  if (a.timeout !== undefined && !parseDuration(a.timeout)) err('hue timeout must be a duration like "5s"');
+  const targets = (["light", "room", "zone"] as const).filter((f) => a[f] !== undefined);
+  if (a.scene !== undefined) {
+    if (a.light !== undefined) err("hue scene can't be combined with light (use room or zone to pick the scene)");
+    if (a.room !== undefined && a.zone !== undefined) err("hue scene: give room or zone, not both");
+    for (const f of ["on", "color", "kelvin"] as const) if (a[f] !== undefined) err(`hue ${f} can't be combined with scene`);
+  } else {
+    if (targets.length !== 1) err("hue action needs exactly one of: light, room, zone (or a scene)");
+    const fields = ["on", "brightness", "color", "kelvin", "state"] as const;
+    if (!fields.some((f) => a[f] !== undefined)) err(`hue action needs at least one of: ${fields.join(", ")}, or a scene`);
+  }
+  const lit = (v: unknown) => v !== undefined && !isPlaceholder(v);
+  if (lit(a.on) && ![true, false, "toggle"].includes(a.on as never)) err('hue on must be true, false or "toggle"');
+  if (lit(a.brightness) && !(typeof a.brightness === "number" && a.brightness >= 0 && a.brightness <= 100)) err("hue brightness must be 0-100 (%)");
+  if (lit(a.kelvin) && !(typeof a.kelvin === "number" && a.kelvin >= 2000 && a.kelvin <= 6500)) err("hue kelvin must be 2000-6500");
+  if (a.color !== undefined && a.kelvin !== undefined) err("hue: give color or kelvin, not both");
+  if (lit(a.color) && !(typeof a.color === "string" ? /^#?[0-9a-f]{6}$/i.test(a.color) : Array.isArray(a.color) && a.color.length === 3 && a.color.every((x) => Number.isInteger(x) && x >= 0 && x <= 255)))
+    err('hue color must be "#rrggbb" or [r,g,b] with 0-255');
+  if (lit(a.transition) && !(typeof a.transition === "number" ? a.transition >= 0 : parseDuration(a.transition as string) !== null))
+    err('hue transition must be a duration like "2s" or seconds as a number (0.5)');
+  if (a.state !== undefined && (typeof a.state !== "object" || Array.isArray(a.state))) err("hue state must be an object");
+}
+
 export function validate(cfg: Config): Config {
   const errs: string[] = [];
   if (cfg.timezone !== undefined) {
@@ -271,6 +321,7 @@ export function validate(cfg: Config): Config {
       if (a.timeout !== undefined && !parseDuration(a.timeout)) errs.push(`${where}: webhook timeout must be a duration like "10s"`);
     }
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
+    if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "mqtt") {
       if (!cfg.mqtt) errs.push(`${where}: mqtt action needs the top-level "mqtt" config`);
       if (!a.topic || /[+#]/.test(a.topic)) errs.push(`${where}: mqtt action needs a topic without wildcards`);
@@ -290,6 +341,8 @@ export function validate(cfg: Config): Config {
     if (r.when?.type === "mqtt") {
       if (!cfg.mqtt) errs.push(`${where}: mqtt trigger needs the top-level "mqtt" config`);
       if (!r.when.topic) errs.push(`${where}: mqtt trigger needs a topic`);
+      if (r.when.path !== undefined && !(typeof r.when.path === "string" && /^[\w-]+(\.[\w-]+)*$/.test(r.when.path)))
+        errs.push(`${where}: mqtt path must be a field name or dotted path like "action" or "state.temperature"`);
     }
     if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
       errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);

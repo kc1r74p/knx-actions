@@ -18,6 +18,7 @@ http:
 vars:
   stripe: &stripe 192.168.1.50                # WLED controller in the living room
   ntfy: &ntfy https://ntfy.sh/my-knx-alerts   # push notifications
+  hue: &hue { bridge: 192.168.1.20, key: "${HUE_KEY}" }   # key: bun run hue pair 192.168.1.20
 
 # KNX/IP interfaces to listen to and send through.
 interfaces:
@@ -126,3 +127,20 @@ rules:
     when: { type: telegram, ga: 5/1/5, value: false }
     then:
       - { action: wled, host: *stripe, state: { bri: "~-25" } }            # relative: -25
+
+  # --- Philips Hue (local bridge API; names as in the Hue app, list them: bun run hue list <bridge>) ---
+
+  - name: Kitchen Hue on/off with the KNX switch
+    when: { type: telegram, ga: 6/0/1 }
+    then:
+      - { action: hue, <<: *hue, light: Kitchen, on: "{{value}}" }   # <<: merges bridge + key
+
+  - name: Living room Hue lamps follow the KNX dimmer (0-100 %)
+    when: { type: telegram, ga: 6/0/2 }
+    then:
+      - { action: hue, <<: *hue, room: Living room, brightness: "{{value}}", transition: 0.4 }
+
+  - name: "KNX scene 2 -> Hue scene Relax"
+    when: { type: telegram, ga: 6/0/3, value: 1 }
+    then:
+      - { action: hue, <<: *hue, scene: Relax, room: Living room, transition: 2s }
