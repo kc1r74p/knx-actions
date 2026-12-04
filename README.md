@@ -113,6 +113,10 @@ Keep a single replica: KNX interfaces have few tunnel slots, and two instances w
 - Cooldowns are kept in memory: a restart clears them.
 - Config is read once at startup; restart to reload (Helm does this automatically on config change).
 
+## License
+
+MIT, see [LICENSE](LICENSE).
+
 ## Dev
 
 ```sh

@@ -1,0 +1,45 @@
+# knx-actions
+
+KNX automation rules server: Bun + TypeScript, `knxultimate` is the only runtime dependency.
+Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → `then` (actions). User docs: README.md.
+
+## Commands
+
+- `bun test` – unit tests (no KNX bus needed)
+- `bun run typecheck` – `tsc --noEmit`; run it and the tests after every change
+- `bun run dev` – runs with `config/config.json` (gitignored; copy from `config/config.example.json`)
+- `helm lint helm/knx-actions` – after chart changes
+- `docker build -t knx-actions .`
+
+## Layout
+
+- `src/config.ts` – config types, `validate()`, `parseDuration()`. All config errors are caught here at startup.
+- `src/rules.ts` – pure matching (`matchesTelegram`, `conditionsMet`), `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler.
+- `src/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`.
+- `src/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, implements `ActionContext`.
+- `src/waiters.ts` – await "next telegram matching X" with timeout (used by verify).
+- `src/index.ts` – wiring + HTTP (`/healthz`, `/status`).
+
+## Conventions
+
+- Keep it minimal: no new runtime deps without a strong reason; hand-written validation, no schema libs.
+- New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in README, update `config/config.example.json` and the Helm `values.yaml` example if relevant.
+- New config fields must be validated in `validate()` and documented in the README tables.
+- Rule engine and actions must stay testable without KNX: inject behaviour via `ActionContext`; test with stubs/fakes (see `src/verify.test.ts`).
+- Durations in config are strings like `"5s"`, `"30m"`, `"1h30m"` → `parseDuration()`.
+- Time logic uses local `Date` getters; the zone comes from `config.timezone` (sets `process.env.TZ`) or `TZ`.
+
+## knxultimate pitfalls
+
+Full notes: `node_modules/knxultimate/AGENTS.md`. The important ones:
+
+- Ignore `echoed` indications (our own telegrams), otherwise rules can loop.
+- DPTs can't be read from the bus; they come from `groupAddresses` in the config.
+- Don't pass `undefined` option values to `KNXClient` (e.g. `physAddr`): it breaks the library defaults.
+- `strictDatapoints: true` is set on purpose: invalid values throw instead of being sent as garbage.
+- Never send test telegrams to a real bus with made-up group addresses: writes switch real devices.
+
+## Deploy constraints
+
+- UDP tunnelling and multicast need host networking (`network_mode: host` / `hostNetwork: true`).
+- Exactly one replica (`Recreate` strategy): gateways have few tunnel slots, and two instances would run every action twice.
