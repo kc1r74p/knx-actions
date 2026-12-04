@@ -2,7 +2,7 @@
 
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { KNXClient, KNXClientEvents, dptlib } from "knxultimate";
+import { KNXClient, KNXClientEvents, dptlib, type KNXClientOptions, type SecureConfig } from "knxultimate";
 import type { Config, InterfaceConfig } from "./config";
 import type { KnxTelegram } from "./rules";
 import { log } from "./log";
@@ -23,6 +23,34 @@ export async function resolveHost(host: string): Promise<string> {
   if (isIP(host) === 4) return host;
   const { address } = await lookup(host, { family: 4 });
   return address;
+}
+
+/** Map our interface config to knxultimate options. Pure, so it's unit-testable. */
+export function clientOptions(cfg: InterfaceConfig, ip: string): KNXClientOptions {
+  const s = cfg.secure;
+  // passing undefined breaks the lib defaults, so only set what is configured
+  const secureTunnelConfig: SecureConfig | undefined = s && {
+    ...(s.keyring && { knxkeys_file_path: s.keyring }),
+    ...(s.keyringPassword && { knxkeys_password: s.keyringPassword }),
+    ...(s.tunnelAddress && { tunnelInterfaceIndividualAddress: s.tunnelAddress }),
+    ...(s.tunnelUserId !== undefined && { tunnelUserId: s.tunnelUserId }),
+    ...(s.tunnelPassword && { tunnelUserPassword: s.tunnelPassword }),
+    ...(s.deviceAuthenticationPassword && { deviceAuthenticationPassword: s.deviceAuthenticationPassword }),
+    ...(s.requireDeviceAuthentication !== undefined && { requireDeviceAuthentication: s.requireDeviceAuthentication }),
+    ...(s.strictSecurity !== undefined && { strictSecurity: s.strictSecurity }),
+    ...(s.groupKeys && { groupKeys: s.groupKeys }),
+  };
+  return {
+    hostProtocol: cfg.protocol ?? "TunnelUDP",
+    ipAddr: ip, // knxultimate needs an IP literal, hostnames break it
+    ipPort: cfg.port ?? 3671,
+    ...(cfg.physAddr && { physAddr: cfg.physAddr }),
+    ...(cfg.localAddress && { localIPAddress: cfg.localAddress }),
+    ...(secureTunnelConfig && { isSecureKNXEnabled: true, secureTunnelConfig }),
+    autoReconnect: true,
+    strictDatapoints: true, // throw on out-of-range values instead of sending garbage
+    loglevel: (process.env.KNX_LOGLEVEL as any) ?? "error",
+  };
 }
 
 export class KnxHub {
@@ -66,17 +94,7 @@ export class KnxHub {
     if (this.stopped) return;
 
     const via = conn.resolved !== cfg.host ? `${cfg.host} (${conn.resolved})` : cfg.host;
-    const client = new KNXClient({
-      hostProtocol: cfg.protocol ?? "TunnelUDP",
-      ipAddr: conn.resolved, // knxultimate needs an IP literal, hostnames break it
-      ipPort: port,
-      // passing undefined breaks the lib defaults, so only set what is configured
-      ...(cfg.physAddr && { physAddr: cfg.physAddr }),
-      ...(cfg.localAddress && { localIPAddress: cfg.localAddress }),
-      autoReconnect: true,
-      strictDatapoints: true, // throw on out-of-range values instead of sending garbage
-      loglevel: (process.env.KNX_LOGLEVEL as any) ?? "error",
-    });
+    const client = new KNXClient(clientOptions(cfg, conn.resolved!));
     conn.client = client;
 
     client.on(KNXClientEvents.error, (e) => log.error(`[${cfg.name}]`, e.name, e.message));
@@ -110,6 +128,7 @@ export class KnxHub {
 
     log.info(
       `[${cfg.name}] connecting to ${via}:${port} (${cfg.protocol ?? "TunnelUDP"}` +
+        (cfg.secure ? ", KNX Secure" : "") +
         (cfg.localAddress ? `, from ${cfg.localAddress}` : "") + ")",
     );
     client.Connect();
@@ -150,6 +169,7 @@ export class KnxHub {
     return [...this.conns.values()].map((c) => ({
       name: c.cfg.name,
       host: c.cfg.host,
+      secure: !!c.cfg.secure,
       ...(c.resolved && c.resolved !== c.cfg.host && { resolved: c.resolved }),
       port: c.cfg.port ?? 3671,
       connected: c.connected,

@@ -14,6 +14,8 @@ services:
     # env_file: .env
     volumes:
       - ./config/config.json:/config/config.json:ro
+      # KNX Secure keyring (ETS export); config: "keyring": "/secrets/knx/project.knxkeys"
+      # - ./secrets/project.knxkeys:/secrets/knx/project.knxkeys:ro
 
   # Optional local broker: docker compose --profile mqtt up -d
   # then set "mqtt": { "url": "mqtt://localhost:1883" } in config.json

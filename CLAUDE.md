@@ -46,6 +46,7 @@ Full notes: `node_modules/knxultimate/AGENTS.md`. The important ones:
 - UDP tunnelling uses NAT mode (NULL HPAI), so it works through port forwards; only Multicast needs host networking.
 - Don't pass `undefined` option values to `KNXClient` (e.g. `physAddr`): it breaks the library defaults.
 - `strictDatapoints: true` is set on purpose: invalid values throw instead of being sent as garbage.
+- KNX Secure only over `TunnelTCP`/`Multicast`; our `secure` config is mapped to the lib's `secureTunnelConfig` in `clientOptions()` (`src/knx.ts`). A public test keyring for local checks: KNXUltimate repo `examples/Secure Test.knxkeys`, password `passwordprogetto` (never commit keyrings).
 - Never send test telegrams to a real bus with made-up group addresses: writes switch real devices.
 
 ## Deploy constraints

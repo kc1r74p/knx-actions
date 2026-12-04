@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, type Location } from "./sun";
 
@@ -12,6 +13,24 @@ export interface InterfaceConfig {
   localAddress?: string; // local source IP to use (pick NIC / VPN interface)
   protocol?: Protocol; // default TunnelUDP
   physAddr?: string; // required for Multicast (routing)
+  /** KNX Secure. Only with TunnelTCP (secure tunnelling) or Multicast (secure routing). */
+  secure?: SecureInterfaceConfig;
+}
+
+/**
+ * Credentials come either from an ETS keyring (keyring + keyringPassword) or, for TunnelTCP,
+ * manually (tunnelUserId + tunnelPassword). Use ${ENV} for the secrets.
+ */
+export interface SecureInterfaceConfig {
+  keyring?: string; // path to the ETS .knxkeys export
+  keyringPassword?: string;
+  tunnelAddress?: string; // individual address of the secure tunnel, e.g. "1.1.254"; omit = try all from keyring
+  tunnelUserId?: number; // from ETS (per tunnel), required with tunnelPassword
+  tunnelPassword?: string; // overrides/replaces the keyring's tunnel password
+  deviceAuthenticationPassword?: string; // authenticates the gateway (keyring has it too)
+  requireDeviceAuthentication?: boolean; // refuse gateways we can't authenticate (recommended), default false
+  strictSecurity?: boolean; // drop plain telegrams to Data Secure GAs etc., default false
+  groupKeys?: Record<string, string>; // Data Secure keys: GA -> 32 hex chars or base64 (16 bytes)
 }
 
 export interface GroupAddressConfig {
@@ -128,6 +147,38 @@ export interface Config {
 }
 
 
+const INDIVIDUAL_ADDR = /^(1[0-5]|\d)\.(1[0-5]|\d)\.(25[0-5]|2[0-4]\d|1\d\d|\d\d?)$/;
+const GROUP_ADDR = /^\d{1,2}\/\d{1,2}\/\d{1,3}$/;
+
+/** 16-byte key as 32 hex chars or base64. */
+function isGroupKey(k: unknown): boolean {
+  if (typeof k !== "string") return false;
+  if (/^[0-9a-fA-F]{32}$/.test(k)) return true;
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(k) && Buffer.from(k, "base64").length === 16;
+}
+
+function checkSecure(i: InterfaceConfig, err: (m: string) => void) {
+  const s = i.secure!;
+  const proto = i.protocol ?? "TunnelUDP";
+  if (proto === "TunnelUDP") err('KNX Secure needs "protocol": "TunnelTCP" (secure tunnelling) or "Multicast" (secure routing); there is no secure UDP tunnel');
+  if (!!s.keyring !== !!s.keyringPassword) err("secure.keyring and secure.keyringPassword go together");
+  if (s.keyring && !existsSync(s.keyring)) err(`secure.keyring file not found: ${s.keyring}`);
+  // without a keyring the user ID can't be looked up, so manual credentials need both parts
+  if (!s.keyring && s.tunnelPassword && s.tunnelUserId === undefined)
+    err("secure.tunnelPassword needs secure.tunnelUserId (from ETS; a wrong ID fails with 'Secure Session Status = 1')");
+  if (!s.keyring && s.tunnelUserId !== undefined && !s.tunnelPassword) err("secure.tunnelUserId needs secure.tunnelPassword");
+  if (s.tunnelUserId !== undefined && !(Number.isInteger(s.tunnelUserId) && s.tunnelUserId >= 1 && s.tunnelUserId <= 127))
+    err("secure.tunnelUserId must be an integer 1-127");
+  if (s.tunnelAddress !== undefined && !INDIVIDUAL_ADDR.test(s.tunnelAddress)) err('secure.tunnelAddress must be an individual address like "1.1.254"');
+  if (proto === "TunnelTCP" && !s.keyring && !s.tunnelPassword)
+    err("secure tunnelling needs credentials: secure.keyring + keyringPassword, or secure.tunnelUserId + tunnelPassword");
+  if (proto === "Multicast" && !s.keyring) err("secure routing needs secure.keyring (it holds the backbone key)");
+  for (const [ga, key] of Object.entries(s.groupKeys ?? {})) {
+    if (!GROUP_ADDR.test(ga)) err(`secure.groupKeys: "${ga}" is not a group address`);
+    if (!isGroupKey(key)) err(`secure.groupKeys["${ga}"] must be 32 hex chars or base64 of 16 bytes`);
+  }
+}
+
 export function validate(cfg: Config): Config {
   const errs: string[] = [];
   if (cfg.timezone !== undefined) {
@@ -153,6 +204,7 @@ export function validate(cfg: Config): Config {
     if (i.localAddress !== undefined && isIP(i.localAddress) !== 4)
       errs.push(`interface "${i.name}": localAddress must be an IPv4 address`);
     if (i.protocol === "Multicast" && !i.physAddr) errs.push(`interface "${i.name}": physAddr required for Multicast`);
+    if (i.secure) checkSecure(i, (m) => errs.push(`interface "${i.name}": ${m}`));
   }
   if (cfg.mqtt && !/^(mqtts?|wss?):\/\/./.test(cfg.mqtt.url ?? ""))
     errs.push("mqtt.url must start with mqtt://, mqtts://, ws:// or wss://");

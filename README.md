@@ -6,7 +6,7 @@ Ever wanted to launch the nukes with the hallway light switch? Drop the producti
 detector notices you're *not* home? Page the on-call engineer every time someone opens the fridge after midnight?
 
 **Search no more.** knx-actions turns every button, sensor and thermostat on your KNX bus into a trigger for
-whatever you can imagine. If you can write it in JSON, your house can do it.
+whatever you can imagine.
 
 - 🔘 **Press a button** → close the blinds, ping a webhook, publish to MQTT, wake up Home Assistant
 - 🌡️ **Too hot?** → blinds down and a passive-aggressive push notification, at most once every 2 hours
@@ -51,7 +51,7 @@ curl localhost:8080/status
 | Part | Options |
 | --- | --- |
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
-| `interfaces[]` | `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional). See [Proxies](#proxies-port-forwards-and-tunnels). |
+| `interfaces[]` | `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export. Without a DPT, rules see the raw hex. |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`. Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
@@ -160,6 +160,48 @@ still run in order: a later action starts only after the verified write is confi
 
 **Adding an action type:** extend `Action` in [src/config.ts](src/config.ts) and add a `case` in [src/actions.ts](src/actions.ts).
 
+### KNX Secure
+
+Add `secure` to an interface. KNX/IP Secure runs over **`TunnelTCP`** (secure tunnelling) or **`Multicast`**
+(secure routing); there is no secure UDP tunnel. Telegrams to Data Secure group addresses are decrypted and
+encrypted automatically, so rules see plain values as usual.
+
+```jsonc
+// Secure tunnelling with the ETS keyring (recommended: also gives Data Secure keys)
+{ "name": "house", "host": "192.168.1.11", "protocol": "TunnelTCP",
+  "secure": {
+    "keyring": "/secrets/knx/project.knxkeys",
+    "keyringPassword": "${KNX_KEYRING_PASSWORD}",
+    "tunnelAddress": "1.1.254",            // optional: omit to try every tunnel in the keyring
+    "requireDeviceAuthentication": true    // refuse a gateway that can't prove it's the real one
+  } }
+
+// Secure tunnelling without a keyring (IP channel secured; Data Secure only via groupKeys)
+{ "name": "house", "host": "192.168.1.11", "protocol": "TunnelTCP",
+  "secure": { "tunnelUserId": 2, "tunnelPassword": "${KNX_TUNNEL_PASSWORD}", "tunnelAddress": "1.1.254" } }
+
+// Secure routing: keyring must contain the backbone key
+{ "name": "routing", "host": "224.0.23.12", "protocol": "Multicast", "physAddr": "1.1.250",
+  "secure": { "keyring": "/secrets/knx/project.knxkeys", "keyringPassword": "${KNX_KEYRING_PASSWORD}" } }
+```
+
+| `secure` field | |
+| --- | --- |
+| `keyring`, `keyringPassword` | ETS keyring export (`.knxkeys`) and its password. The file must exist at startup. |
+| `tunnelAddress` | Individual address of the secure tunnel (e.g. `1.1.254`). Omit with a keyring to auto-select. |
+| `tunnelUserId`, `tunnelPassword` | Manual tunnel credentials from ETS (user ID is per tunnel; a wrong one fails with `Secure Session Status = 1`). With a keyring, `tunnelPassword` overrides the keyring's. |
+| `deviceAuthenticationPassword` | Gateway authentication code, if not in the keyring. |
+| `requireDeviceAuthentication` | Refuse to connect when the gateway can't be authenticated. Default `false`; turn it on. |
+| `strictSecurity` | Drop plain telegrams to Data Secure GAs and Data Secure telegrams from unknown senders. Default `false`. |
+| `groupKeys` | Data Secure keys `{ "1/1/1": "<32 hex chars or base64>" }`, win over keyring keys. |
+
+Keep secrets out of the config with `${VAR}` ([see above](#secrets-from-environment-variables)) and the keyring
+out of git (`*.knxkeys` and `secrets/` are gitignored).
+
+- **Compose:** put the keyring in `./secrets/` and uncomment the keyring volume in `compose.yaml`.
+- **Helm:** `kubectl create secret generic knx-keyring --from-file=project.knxkeys`, set
+  `knxKeyring.secretName: knx-keyring` (mounted read-only at `/secrets/knx`), and pass the password with `envFrom`.
+
 ## HTTP
 
 - `GET /healthz` – liveness
@@ -247,7 +289,8 @@ HTTP and SOCKS proxies are not supported. For those, run a tunnel (e.g. `ssh -L`
 
 - Telegrams we send ourselves are ignored (no self-triggering), but if two configured interfaces sit on the
   same bus, a write via one is seen as a real telegram on the other. Avoid rules that can ping-pong.
-- No KNX Secure config wiring yet (knxultimate supports it: `TunnelTCP` + keyring).
+- KNX Secure is wired and checked against a real ETS test keyring, but not yet tested against secure hardware.
+  A wrong keyring password is logged and retried every 5s (auto-reconnect); watch `knx_actions_interface_connected`.
 - Cooldowns are kept in memory: a restart clears them.
 - Config is read once at startup; restart to reload (Helm does this automatically on config change).
 

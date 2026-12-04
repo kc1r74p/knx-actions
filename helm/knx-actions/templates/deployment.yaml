@@ -48,10 +48,19 @@ spec:
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - { name: config, mountPath: /config, readOnly: true }
+            {{- if .Values.knxKeyring.secretName }}
+            - { name: knx-keyring, mountPath: {{ .Values.knxKeyring.mountPath }}, readOnly: true }
+            {{- end }}
       volumes:
         - name: config
           configMap:
             name: {{ include "knx-actions.fullname" . }}
+        {{- if .Values.knxKeyring.secretName }}
+        - name: knx-keyring
+          secret:
+            secretName: {{ .Values.knxKeyring.secretName }}
+            defaultMode: 0400
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

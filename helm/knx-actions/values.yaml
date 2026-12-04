@@ -18,6 +18,14 @@ knxLogLevel: error
 envFrom: []
 env: []
 
+# KNX Secure: mount the ETS keyring from a Secret, reference it in config as
+# "keyring": "/secrets/knx/project.knxkeys" and pass the password via envFrom/env:
+#   kubectl create secret generic knx-keyring --from-file=project.knxkeys
+#   kubectl create secret generic knx-actions-secrets --from-literal=KNX_KEYRING_PASSWORD=...
+knxKeyring:
+  secretName: ""
+  mountPath: /secrets/knx
+
 metrics:
   # prometheus.io/scrape annotations on the pod (plain Prometheus kubernetes_sd)
   podAnnotations: true
