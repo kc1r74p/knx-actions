@@ -282,14 +282,20 @@ def sleeper(img: Image.Image, head, x1: float, top: float, bottom: float, breath
         return top - h * s
 
     # pyjama torso/shoulder peeking out between head and blanket
-    d.rounded_rectangle((hx + 18 * s, top - 58 * s - 6 * breathe * s, xs + 40 * s, top + 16 * s), radius=28 * s,
-                        fill=shirt, outline=INK, width=OUTLINE)
-    # head resting on the pillow
-    d.ellipse((hx - 40 * s, hy - 40 * s, hx + 40 * s, hy + 40 * s), fill=SKIN, outline=INK, width=OUTLINE)
-    d.chord((hx - 42 * s, hy - 44 * s, hx + 42 * s, hy + 16 * s), 180, 360, fill=INK)  # hair
-    _face(d, hx, hy + 4 * s, s * 0.95, 1, True, "o")
-    for ex in (-26, 26):  # sleepy blush
-        d.ellipse((hx + (ex - 8) * s, hy + 10 * s, hx + (ex + 8) * s, hy + 18 * s), fill=lerp_color(SKIN, RED, 0.35))
+    # (lies ON the sheet: flat bottom at the mattress top, nothing hangs over the sheet's edge)
+    d.rounded_rectangle((hx + 18 * s, top - 58 * s - 6 * breathe * s, xs + 40 * s, top), radius=28 * s,
+                        fill=shirt, outline=INK, width=OUTLINE, corners=(True, True, False, False))
+    # head in profile on the pillow, face turned up to the ceiling (forehead left, chin right)
+    r = 40 * s
+    nx, ny = hx + 2 * s, hy - r + 2 * s  # nose on top
+    d.ellipse((nx - 10 * s, ny - 12 * s, nx + 10 * s, ny + 8 * s), fill=SKIN, outline=INK, width=4)
+    d.ellipse((hx - r, hy - r, hx + r, hy + r), fill=SKIN, outline=INK, width=OUTLINE)
+    d.ellipse((nx - 7 * s, ny - 9 * s, nx + 7 * s, ny + 8 * s), fill=SKIN)  # merge nose into the head
+    d.chord((hx - r - 2 * s, hy - r - 2 * s, hx + r + 2 * s, hy + r + 2 * s), 85, 228, fill=INK)  # hair: back of the head, on the pillow
+    # features all along the upper edge: eye left of the nose, mouth right of it (toward the chin)
+    d.arc((hx - 22 * s, hy - 34 * s, hx - 6 * s, hy - 20 * s), 0, 180, fill=INK, width=5)  # closed eye
+    d.ellipse((hx + 17 * s, hy - 32 * s, hx + 26 * s, hy - 22 * s), fill=INK)  # small open mouth
+    d.ellipse((hx + 2 * s, hy - 16 * s, hx + 18 * s, hy - 8 * s), fill=lerp_color(SKIN, RED, 0.35))  # blush
     # blanket with the body's silhouette
     pts = [(xs + i * L / 40, blanket_y(xs + i * L / 40)) for i in range(41)]
     poly = [(xs, bottom)] + pts + [(x1, bottom)]
