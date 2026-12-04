@@ -56,6 +56,18 @@ export interface Rule {
   when: Trigger;
   if?: Conditions;
   then: Action[];
+  /** Lock time after firing, e.g. "90s", "30m", "2h", "1h30m", "1d". Triggers during the lock are ignored. */
+  cooldown?: string;
+}
+
+const DURATION = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/;
+
+/** "1h30m" -> milliseconds. Returns null if malformed. */
+export function parseDuration(s: string): number | null {
+  const m = DURATION.exec(s.trim());
+  if (!m || !s.trim()) return null;
+  const [d, h, min, sec] = m.slice(1).map((x) => Number(x ?? 0)) as [number, number, number, number];
+  return (((d * 24 + h) * 60 + min) * 60 + sec) * 1000;
 }
 
 export interface Config {
@@ -92,7 +104,9 @@ export function validate(cfg: Config): Config {
     if (r.when?.type === "schedule" && !HHMM.test(r.when.at)) errs.push(`${where}: schedule.at must be HH:MM`);
     if (r.when?.type === "telegram" && r.when.interface && !names.has(r.when.interface))
       errs.push(`${where}: unknown interface "${r.when.interface}"`);
-    for (const t of r.if?.between ?? []) if (!HHMM.test(t)) errs.push(`${where}: between times must be HH:MM`);
+    if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
+      errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);
+    for (const t of r.if?.between ?? [])if (!HHMM.test(t)) errs.push(`${where}: between times must be HH:MM`);
     for (const a of r.then ?? []) {
       if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
         errs.push(`${where}: unknown interface "${a.interface}"`);

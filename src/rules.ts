@@ -1,7 +1,7 @@
 // Rule engine: pure matching logic + dispatch to actions. No KNX dependency here,
 // so it is trivially testable.
 
-import type { Conditions, Day, Rule, TelegramEvent, TelegramTrigger } from "./config";
+import { parseDuration, type Conditions, type Day, type Rule, type TelegramEvent, type TelegramTrigger } from "./config";
 import { runAction, type ActionContext } from "./actions";
 import { log } from "./log";
 
@@ -47,6 +47,9 @@ export function conditionsMet(c: Conditions | undefined, now: Date): boolean {
 }
 
 export class RuleEngine {
+  /** rule name -> epoch ms until which the rule is locked (in memory: resets on restart) */
+  private lockedUntil = new Map<string, number>();
+
   constructor(
     private rules: Rule[],
     private ctx: ActionContext,
@@ -56,10 +59,29 @@ export class RuleEngine {
     return this.rules.filter((r) => r.enabled !== false);
   }
 
+  /** Remaining lock in ms per rule, for /status. */
+  locks(now = Date.now()) {
+    return Object.fromEntries(
+      [...this.lockedUntil].filter(([, until]) => until > now).map(([name, until]) => [name, until - now]),
+    );
+  }
+
+  /** True if the rule may fire now; if so, starts its cooldown. Checked before any await, so no races. */
+  private acquire(rule: Rule, now: Date): boolean {
+    if (!rule.cooldown) return true;
+    const t = now.getTime();
+    if ((this.lockedUntil.get(rule.name) ?? 0) > t) {
+      log.info(`rule "${rule.name}" skipped: cooldown active`);
+      return false;
+    }
+    this.lockedUntil.set(rule.name, t + parseDuration(rule.cooldown)!);
+    return true;
+  }
+
   /** Called for every incoming (non-echoed) telegram. */
   async onTelegram(msg: KnxTelegram, now = new Date()) {
     for (const r of this.active()) {
-      if (r.when.type === "telegram" && matchesTelegram(r.when, msg) && conditionsMet(r.if, now)) {
+      if (r.when.type === "telegram" && matchesTelegram(r.when, msg) && conditionsMet(r.if, now) && this.acquire(r, now)) {
         await this.fire(r, msg);
       }
     }
@@ -69,7 +91,7 @@ export class RuleEngine {
   async onTick(now = new Date()) {
     const cur = hhmm(now);
     for (const r of this.active()) {
-      if (r.when.type === "schedule" && r.when.at === cur && conditionsMet(r.if, now)) {
+      if (r.when.type === "schedule" && r.when.at === cur && conditionsMet(r.if, now) && this.acquire(r, now)) {
         await this.fire(r);
       }
     }

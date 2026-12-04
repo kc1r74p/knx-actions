@@ -23,6 +23,7 @@
     {
       "name": "Too hot: close blinds + notify",
       "when": { "type": "telegram", "ga": "2/1/1", "above": 26 },
+      "cooldown": "2h",
       "then": [
         { "action": "write", "ga": "3/1/1", "value": true },
         { "action": "webhook", "url": "http://example.invalid/hook" }

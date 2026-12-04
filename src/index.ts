@@ -24,7 +24,13 @@ const server = Bun.serve({
       Response.json({
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         interfaces: hub.status(),
-        rules: config.rules.map((r) => ({ name: r.name, enabled: r.enabled !== false, trigger: r.when.type })),
+        rules: config.rules.map((r) => ({
+          name: r.name,
+          enabled: r.enabled !== false,
+          trigger: r.when.type,
+          cooldown: r.cooldown,
+          lockedForSeconds: Math.ceil((engine.locks()[r.name] ?? 0) / 1000) || undefined,
+        })),
       }),
   },
   fetch: () => new Response("not found", { status: 404 }),

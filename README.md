@@ -40,6 +40,7 @@ curl localhost:8080/status
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
 | `when` schedule | `at: "HH:MM"`, daily, in `timezone` |
 | `if` | `between: ["HH:MM","HH:MM"]` (wraps midnight), `days: ["mon",...]` |
+| `cooldown` | Lock time after the rule fired: `"90s"`, `"30m"`, `"2h"`, `"1h30m"`, `"1d"`. Triggers during the lock are skipped (logged). |
 | `then[]` | `write {ga, value, dpt?, interface?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, body?}` |
 
 Actions default to the interface the telegram came from (schedules: the first interface).
@@ -50,7 +51,7 @@ Actions default to the interface the telegram came from (schedules: the first in
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state + loaded rules
+- `GET /status` – interface connection state + loaded rules (incl. remaining cooldown `lockedForSeconds`)
 
 ## Env
 
@@ -83,6 +84,7 @@ Keep a single replica: KNX interfaces have few tunnel slots, and two instances w
 - Telegrams we send ourselves are ignored (no self-triggering), but if two configured interfaces sit on the
   same bus, a write via one is seen as a real telegram on the other. Avoid rules that can ping-pong.
 - No KNX Secure config wiring yet (knxultimate supports it: `TunnelTCP` + keyring).
+- Cooldowns are kept in memory: a restart clears them.
 - Config is read once at startup; restart to reload (Helm does this automatically on config change).
 
 ## Dev

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { conditionsMet, matchesTelegram, RuleEngine, type KnxTelegram } from "./rules";
-import { validate, type Rule } from "./config";
+import { parseDuration, validate, type Rule } from "./config";
 
 const tg = (p: Partial<KnxTelegram> = {}): KnxTelegram => ({
   interface: "house", ga: "1/1/1", src: "1.1.5", event: "write", value: true, ...p,
@@ -62,5 +62,33 @@ describe("timezone config", () => {
   test("accepts IANA zone, rejects garbage", () => {
     expect(() => validate({ ...base, timezone: "America/New_York" })).not.toThrow();
     expect(() => validate({ ...base, timezone: "Mars/Olympus" })).toThrow(/unknown IANA zone/);
+  });
+});
+
+describe("cooldown", () => {
+  test("parseDuration", () => {
+    expect(parseDuration("90s")).toBe(90_000);
+    expect(parseDuration("1h30m")).toBe(5_400_000);
+    expect(parseDuration("1d")).toBe(86_400_000);
+    expect(parseDuration("2 hours")).toBeNull();
+    expect(parseDuration("")).toBeNull();
+  });
+  test("rule fires once, then is locked until cooldown expires", async () => {
+    let n = 0;
+    const ctx = { write: async () => void n++, read: async () => {} };
+    const e = new RuleEngine(
+      [{ name: "hot", cooldown: "2h", when: { type: "telegram", above: 26 }, then: [{ action: "write", ga: "3/1/1", value: true, dpt: "1.001" }] }],
+      ctx,
+    );
+    await e.onTelegram(tg({ value: 27 }), at(12, 0));
+    await e.onTelegram(tg({ value: 28 }), at(12, 30));
+    await e.onTelegram(tg({ value: 28 }), at(13, 59));
+    expect(n).toBe(1);
+    await e.onTelegram(tg({ value: 28 }), at(14, 0));
+    expect(n).toBe(2);
+  });
+  test("invalid cooldown rejected by validate", () => {
+    const cfg = { interfaces: [{ name: "a", host: "h" }], rules: [{ name: "r", cooldown: "soon", when: { type: "schedule" as const, at: "10:00" }, then: [] }] };
+    expect(() => validate(cfg)).toThrow(/cooldown/);
   });
 });
