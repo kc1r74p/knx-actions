@@ -290,6 +290,106 @@ mqtt:
   The broker must support MQTT v5 (Mosquitto 2, EMQX, HiveMQ, the Home Assistant add-on all do).
 - Local broker for testing: `docker compose --profile mqtt up -d` ([config/mosquitto.conf](config/mosquitto.conf), anonymous access, dev only).
 
+### Home Assistant
+
+No special integration needed: point knx-actions at the same broker as Home Assistant's MQTT integration
+(e.g. the Mosquitto add-on) and both sides can talk. For KNX devices as HA entities, HA's own KNX integration
+is the simpler route; knx-actions adds the rules, and MQTT is the glue.
+
+**HA → knx-actions:** an HA automation publishes, a rule reacts.
+
+```yaml
+# Home Assistant automation
+- alias: Movie mode
+  triggers:
+    - trigger: state
+      entity_id: media_player.living_room_tv
+      to: playing
+  actions:
+    - action: mqtt.publish
+      data: { topic: home/movie, payload: "start" }
+```
+
+```yaml
+# knx-actions rule
+- name: Movie starts -> blinds down, cinema blue
+  when: { type: mqtt, topic: home/movie, value: start }
+  then:
+    - { action: write, ga: 3/1/1, value: true }                        # blinds down
+    - { action: wled, host: 192.168.1.50, color: "#1030ff", brightness: 20, transition: 2s }
+```
+
+**knx-actions → HA:** a rule publishes, an HA automation reacts.
+
+```yaml
+# knx-actions rule
+- name: Doorbell -> Home Assistant
+  when: { type: telegram, ga: 1/2/3, value: true }
+  cooldown: 30s
+  then:
+    - { action: mqtt, topic: knx-actions/doorbell, payload: { ring: true, from: "{{src}}" } }
+```
+
+```yaml
+# Home Assistant automation
+- alias: Doorbell push
+  triggers:
+    - trigger: mqtt
+      topic: knx-actions/doorbell
+  actions:
+    - action: notify.mobile_app_my_phone
+      data: { message: "Someone is at the door" }
+```
+
+**KNX bus → HA sensors:** with `publishTelegrams` on, every group address is a topic, so a KNX value is a
+one-block MQTT sensor in HA (retained: HA shows the last value right after a restart):
+
+```yaml
+# Home Assistant configuration.yaml
+mqtt:
+  sensor:
+    - name: Living room temperature
+      state_topic: knx/house/3/1/0               # <prefix>/<interface>/<ga>
+      value_template: "{{ value_json.value }}"
+      unit_of_measurement: "°C"
+      device_class: temperature
+```
+
+**Without MQTT** (knx-actions → HA only): the `webhook` action can fire an HA
+[webhook trigger](https://www.home-assistant.io/docs/automation/trigger/#webhook-trigger), or call any HA
+action through the REST API with a [long-lived access token](https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token):
+
+```yaml
+# knx-actions rules
+- name: Doorbell -> HA webhook
+  when: { type: telegram, ga: 1/2/3, value: true }
+  then:
+    - { action: webhook, url: "http://homeassistant.local:8123/api/webhook/knx-doorbell", body: { value: "{{value}}" } }
+
+- name: KNX dimmer -> Hue lamp in HA
+  when: { type: telegram, ga: 1/1/2 }                   # DPT 5.001, 0..100 %
+  then:
+    - action: webhook
+      url: http://homeassistant.local:8123/api/services/light/turn_on
+      headers: { Authorization: "Bearer ${HA_TOKEN}" }
+      body: { entity_id: light.hue_kitchen, brightness_pct: "{{value}}" }
+```
+
+```yaml
+# Home Assistant automation for the webhook (the body is in trigger.json)
+- alias: Doorbell via webhook
+  triggers:
+    - trigger: webhook
+      webhook_id: knx-doorbell
+      allowed_methods: [POST]
+      local_only: true                                   # knx-actions must be on the local network
+  actions:
+    - action: notify.mobile_app_my_phone
+      data: { message: "Doorbell ({{ trigger.json.value }})" }
+```
+
+The other way without MQTT (HA calling knx-actions over HTTP) isn't supported yet: use `mqtt.publish` as above.
+
 ### Verified writes
 
 Add `verify` to a `write` to make sure the actuator actually switched, using its status group address:
