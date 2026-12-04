@@ -35,11 +35,13 @@ Full notes: `node_modules/knxultimate/AGENTS.md`. The important ones:
 
 - Ignore `echoed` indications (our own telegrams), otherwise rules can loop.
 - DPTs can't be read from the bus; they come from `groupAddresses` in the config.
+- `ipAddr` must be an IP literal (the lib does integer math on it): hostnames are resolved in `resolveHost()` (`src/knx.ts`) first.
+- UDP tunnelling uses NAT mode (NULL HPAI), so it works through port forwards; only Multicast needs host networking.
 - Don't pass `undefined` option values to `KNXClient` (e.g. `physAddr`): it breaks the library defaults.
 - `strictDatapoints: true` is set on purpose: invalid values throw instead of being sent as garbage.
 - Never send test telegrams to a real bus with made-up group addresses: writes switch real devices.
 
 ## Deploy constraints
 
-- UDP tunnelling and multicast need host networking (`network_mode: host` / `hostNetwork: true`).
+- Host networking (`network_mode: host` / `hostNetwork: true`) is the default; it's required for Multicast. Tunnelling should work without it (NAT mode), not yet verified on hardware.
 - Exactly one replica (`Recreate` strategy): gateways have few tunnel slots, and two instances would run every action twice.

@@ -1,11 +1,14 @@
+import { isIP } from "node:net";
+
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
 export type Protocol = "TunnelUDP" | "TunnelTCP" | "Multicast";
 
 export interface InterfaceConfig {
   name: string;
-  host: string;
+  host: string; // IP or hostname (resolved to IPv4 at startup; e.g. a reverse proxy / tunnel endpoint)
   port?: number; // default 3671
+  localAddress?: string; // local source IP to use (pick NIC / VPN interface)
   protocol?: Protocol; // default TunnelUDP
   physAddr?: string; // required for Multicast (routing)
 }
@@ -110,6 +113,10 @@ export function validate(cfg: Config): Config {
     if (!i.name || !i.host) errs.push(`interface ${JSON.stringify(i)}: name and host required`);
     if (names.has(i.name)) errs.push(`interface "${i.name}": duplicate name`);
     names.add(i.name);
+    if (i.port !== undefined && !(Number.isInteger(i.port) && i.port > 0 && i.port < 65536))
+      errs.push(`interface "${i.name}": port must be 1-65535`);
+    if (i.localAddress !== undefined && isIP(i.localAddress) !== 4)
+      errs.push(`interface "${i.name}": localAddress must be an IPv4 address`);
     if (i.protocol === "Multicast" && !i.physAddr) errs.push(`interface "${i.name}": physAddr required for Multicast`);
   }
   for (const r of cfg.rules ?? []) {

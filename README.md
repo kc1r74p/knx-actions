@@ -35,7 +35,7 @@ curl localhost:8080/status
 | Part | Options |
 | --- | --- |
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
-| `interfaces[]` | `name`, `host`, `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast) |
+| `interfaces[]` | `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export. Without a DPT, rules see the raw hex. |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
 | `when` schedule | `at: "HH:MM"`, daily, in `timezone` |
@@ -101,9 +101,40 @@ helm install knx helm/knx-actions -f my-values.yaml
 
 ### Networking note
 
-KNXnet/IP UDP tunnelling tells the gateway which IP to reply to, and routing uses multicast. Both break behind
-Docker bridge NAT / pod networking, so compose uses `network_mode: host` and the chart sets `hostNetwork: true`.
+- **Multicast (routing)** needs host networking: multicast does not cross Docker bridge / pod networks.
+- **Tunnelling (UDP and TCP)** should also work from a bridge network or a normal pod: knxultimate connects in
+  NAT mode (it announces `0.0.0.0:0`, so the gateway replies to the packet's source address).
+  Not yet verified against real hardware, which is why compose and Helm still default to host networking.
+  If you only tunnel, you can try removing `network_mode: host` / setting `hostNetwork: false`.
+
 Keep a single replica: KNX interfaces have few tunnel slots, and two instances would double every action.
+
+### Proxies, port forwards and tunnels
+
+`host` may be a hostname. It is resolved to IPv4 once when the server starts (retried every 30s while DNS fails),
+because knxultimate only accepts IP literals. If the name later points to a new IP (DynDNS), restart the server.
+
+| Setup | Config |
+| --- | --- |
+| TCP reverse proxy (nginx `stream`, HAProxy `mode tcp`, Traefik TCP router), `ssh -L`, `socat`, k8s Service | `"protocol": "TunnelTCP"`, `host`/`port` of the proxy. The gateway must support KNXnet/IP over TCP (KNX IP Secure-era devices do). |
+| UDP port forward / NAT router / UDP proxy (nginx `stream` with `udp`) | `"protocol": "TunnelUDP"`, `host`/`port` of the forward. Works because of NAT mode (see above). |
+| VPN (WireGuard, OpenVPN, Tailscale) | `host` = gateway IP on the VPN; `"localAddress": "10.8.0.2"` to send from the VPN interface's IP when the machine has several. |
+| Multicast routing | Proxies do not work; the server must be on the KNX IP network (or a multicast-capable VPN). |
+
+```jsonc
+{ "name": "cabin", "host": "knx.cabin.example.com", "port": 13671, "protocol": "TunnelTCP" }
+```
+
+Example nginx proxy in front of a gateway:
+
+```nginx
+stream {
+  server { listen 13671;      proxy_pass 192.168.1.10:3671; }  # TunnelTCP
+  server { listen 13671 udp;  proxy_pass 192.168.1.10:3671; }  # TunnelUDP (KNX heartbeat every 60s keeps the session alive)
+}
+```
+
+HTTP and SOCKS proxies are not supported. For those, run a tunnel (e.g. `ssh -L`, `socat`) as a sidecar and point `host` at it.
 
 ## Caveats (PoC)
 

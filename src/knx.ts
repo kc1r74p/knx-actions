@@ -1,5 +1,7 @@
 // One long-lived KNXClient per configured interface (tunnel slots are scarce).
 
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { KNXClient, KNXClientEvents, dptlib } from "knxultimate";
 import type { Config, InterfaceConfig } from "./config";
 import type { ActionContext } from "./actions";
@@ -9,13 +11,24 @@ import { TelegramWaiters } from "./waiters";
 
 interface Conn {
   cfg: InterfaceConfig;
-  client: KNXClient;
+  client?: KNXClient; // undefined until the host resolved
+  resolved?: string; // IP the host resolved to
   connected: boolean;
+}
+
+const DNS_RETRY_MS = 30_000;
+
+/** IP literal -> as is; hostname -> first IPv4 address (KNXnet/IP is IPv4 only). */
+export async function resolveHost(host: string): Promise<string> {
+  if (isIP(host) === 4) return host;
+  const { address } = await lookup(host, { family: 4 });
+  return address;
 }
 
 export class KnxHub implements ActionContext {
   private conns = new Map<string, Conn>();
   private waiters = new TelegramWaiters();
+  private stopped = false;
   readonly defaultInterface: string;
 
   constructor(
@@ -31,49 +44,74 @@ export class KnxHub implements ActionContext {
 
   start() {
     for (const cfg of this.config.interfaces) {
-      const client = new KNXClient({
-        hostProtocol: cfg.protocol ?? "TunnelUDP",
-        ipAddr: cfg.host,
-        ipPort: cfg.port ?? 3671,
-        ...(cfg.physAddr && { physAddr: cfg.physAddr }), // passing undefined breaks the lib default
-        autoReconnect: true,
-        strictDatapoints: true, // throw on out-of-range values instead of sending garbage
-        loglevel: (process.env.KNX_LOGLEVEL as any) ?? "error",
-      });
-      const conn: Conn = { cfg, client, connected: false };
+      const conn: Conn = { cfg, connected: false };
       this.conns.set(cfg.name, conn);
-
-      client.on(KNXClientEvents.error, (e) => log.error(`[${cfg.name}]`, e.name, e.message));
-      client.on(KNXClientEvents.connected, () => {
-        conn.connected = true;
-        log.info(`[${cfg.name}] connected to ${cfg.host}:${cfg.port ?? 3671}`);
-      });
-      client.on(KNXClientEvents.disconnected, (reason) => {
-        conn.connected = false;
-        log.warn(`[${cfg.name}] disconnected: ${reason}`);
-      });
-      client.on(KNXClientEvents.indication, (packet, echoed) => {
-        if (echoed) return; // our own telegrams — ignoring them prevents feedback loops
-        const cemi = packet.cEMIMessage;
-        const npdu = cemi.npdu;
-        const ga = cemi.dstAddress.toString();
-        const event = npdu.isGroupRead ? "read" : npdu.isGroupResponse ? "response" : npdu.isGroupWrite ? "write" : null;
-        if (!event) return;
-        const t: KnxTelegram = {
-          interface: cfg.name,
-          ga,
-          src: cemi.srcAddress.toString(),
-          event,
-          value: event === "read" ? null : this.decode(ga, npdu.dataValue),
-        };
-        log.info(`[${cfg.name}] ${t.src} -> ${ga} ${event} ${JSON.stringify(t.value)}`);
-        this.waiters.notify(t);
-        this.onTelegram(t);
-      });
-
-      log.info(`[${cfg.name}] connecting to ${cfg.host}:${cfg.port ?? 3671} (${cfg.protocol ?? "TunnelUDP"})`);
-      client.Connect();
+      void this.connect(conn);
     }
+  }
+
+  /** Resolve the host (retrying while DNS fails), then create the long-lived client. */
+  private async connect(conn: Conn) {
+    const { cfg } = conn;
+    const port = cfg.port ?? 3671;
+    while (!this.stopped) {
+      try {
+        conn.resolved = await resolveHost(cfg.host);
+        break;
+      } catch (e) {
+        log.error(`[${cfg.name}] cannot resolve "${cfg.host}": ${(e as Error).message}; retrying in ${DNS_RETRY_MS / 1000}s`);
+        await Bun.sleep(DNS_RETRY_MS);
+      }
+    }
+    if (this.stopped) return;
+
+    const via = conn.resolved !== cfg.host ? `${cfg.host} (${conn.resolved})` : cfg.host;
+    const client = new KNXClient({
+      hostProtocol: cfg.protocol ?? "TunnelUDP",
+      ipAddr: conn.resolved, // knxultimate needs an IP literal, hostnames break it
+      ipPort: port,
+      // passing undefined breaks the lib defaults, so only set what is configured
+      ...(cfg.physAddr && { physAddr: cfg.physAddr }),
+      ...(cfg.localAddress && { localIPAddress: cfg.localAddress }),
+      autoReconnect: true,
+      strictDatapoints: true, // throw on out-of-range values instead of sending garbage
+      loglevel: (process.env.KNX_LOGLEVEL as any) ?? "error",
+    });
+    conn.client = client;
+
+    client.on(KNXClientEvents.error, (e) => log.error(`[${cfg.name}]`, e.name, e.message));
+    client.on(KNXClientEvents.connected, () => {
+      conn.connected = true;
+      log.info(`[${cfg.name}] connected to ${via}:${port}`);
+    });
+    client.on(KNXClientEvents.disconnected, (reason) => {
+      conn.connected = false;
+      log.warn(`[${cfg.name}] disconnected: ${reason}`);
+    });
+    client.on(KNXClientEvents.indication, (packet, echoed) => {
+      if (echoed) return; // our own telegrams — ignoring them prevents feedback loops
+      const cemi = packet.cEMIMessage;
+      const npdu = cemi.npdu;
+      const ga = cemi.dstAddress.toString();
+      const event = npdu.isGroupRead ? "read" : npdu.isGroupResponse ? "response" : npdu.isGroupWrite ? "write" : null;
+      if (!event) return;
+      const t: KnxTelegram = {
+        interface: cfg.name,
+        ga,
+        src: cemi.srcAddress.toString(),
+        event,
+        value: event === "read" ? null : this.decode(ga, npdu.dataValue),
+      };
+      log.info(`[${cfg.name}] ${t.src} -> ${ga} ${event} ${JSON.stringify(t.value)}`);
+      this.waiters.notify(t);
+      this.onTelegram(t);
+    });
+
+    log.info(
+      `[${cfg.name}] connecting to ${via}:${port} (${cfg.protocol ?? "TunnelUDP"}` +
+        (cfg.localAddress ? `, from ${cfg.localAddress}` : "") + ")",
+    );
+    client.Connect();
   }
 
   private decode(ga: string, buf: Buffer): unknown {
@@ -86,11 +124,11 @@ export class KnxHub implements ActionContext {
     }
   }
 
-  private conn(name?: string): Conn {
+  private conn(name?: string): Conn & { client: KNXClient } {
     const c = name ? this.conns.get(name) : this.conns.values().next().value;
     if (!c) throw new Error(`unknown interface "${name}"`);
-    if (!c.connected) throw new Error(`interface "${c.cfg.name}" not connected`);
-    return c;
+    if (!c.connected || !c.client) throw new Error(`interface "${c.cfg.name}" not connected`);
+    return c as Conn & { client: KNXClient };
   }
 
   async write(iface: string | undefined, ga: string, value: unknown, dpt?: string) {
@@ -111,12 +149,14 @@ export class KnxHub implements ActionContext {
     return [...this.conns.values()].map((c) => ({
       name: c.cfg.name,
       host: c.cfg.host,
+      ...(c.resolved && c.resolved !== c.cfg.host && { resolved: c.resolved }),
       port: c.cfg.port ?? 3671,
       connected: c.connected,
     }));
   }
 
   async stop() {
-    await Promise.allSettled([...this.conns.values()].map((c) => c.client.Disconnect()));
+    this.stopped = true;
+    await Promise.allSettled([...this.conns.values()].map((c) => c.client?.Disconnect()));
   }
 }
