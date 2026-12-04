@@ -2,6 +2,10 @@
 
 > **Your light switch has been holding back. Time to give it ambition.**
 
+![knx-actions in 27 seconds: come home, press buttons, sleep, wake up to an automated morning](docs/promo/knx-actions.gif)
+
+<sub>[MP4 version](docs/promo/knx-actions.mp4) · [how it's made](docs/promo/README.md)</sub>
+
 Ever wanted to launch the nukes with the hallway light switch? Drop the production database when the presence
 detector notices you're *not* home? Page the on-call engineer every time someone opens the fridge after midnight?
 
@@ -16,7 +20,7 @@ whatever you can imagine.
 It works like Outlook mail rules for your building: *when* something happens, *if* conditions hold,
 *then* run actions. One small container, one config file, no cloud, no subscription.
 
-<sub>Nukes and database drops sold separately. Please do not connect your house to anything that can end the
+<sub>Nukes and database drops sold separately. Please do NOT connect your house to anything that can end the
 world (or your job). The authors accept no responsibility for lights turned on at 3 a.m. by over-eager rules.</sub>
 
 Built with [Bun](https://bun.sh) and [knxultimate](https://github.com/Supergiovane/KNXUltimate) (KNX/IP tunnelling UDP/TCP, routing, KNX Secure).
