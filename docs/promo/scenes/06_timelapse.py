@@ -3,9 +3,9 @@
 from style import *  # noqa: F401,F403
 from style import _text_size
 
-DURATION = 3.0
+DURATION = 2.5
 
-T0, T1 = 0.25, 2.55            # time-lapse runs between these seconds
+T0, T1 = 0.2, 1.95             # time-lapse runs between these seconds; 06:45 holds after
 START_MIN = 23 * 60 + 30       # 23:30
 END_MIN = 24 * 60 + 6 * 60 + 45  # 06:45 next day
 
@@ -39,7 +39,7 @@ def wall_clock(img, cx, cy, r, mins, t):
         d.line((cx + r0 * math.cos(a), cy + r0 * math.sin(a), cx + r * 0.92 * math.cos(a), cy + r * 0.92 * math.sin(a)), fill=INK, width=6 if i % 3 == 0 else 3)
     ma = mins / 60 * 2 * math.pi - math.pi / 2
     ha = (mins / 60) / 12 * 2 * math.pi - math.pi / 2
-    spinning = T0 < t < T1
+    spinning = T0 < t < T1 - 0.1
     if spinning:  # motion blur fan behind the minute hand
         for k in range(1, 4):
             a = ma - k * 0.35
@@ -56,15 +56,14 @@ def server_box(img, x, y, t):
     x0, y0 = x - bw / 2, y - bh
     d.rectangle((x0 + 6, y0 + 6, x0 + bw + 6, y + 6), fill=INK)
     d.rectangle((x0, y0, x0 + bw, y), fill=GREEN, outline=INK, width=OUTLINE)
-    # wide-open eyes looking around
-    look = 6 * math.sin(t * 5)
+    # wide-open eyes, calm
     for ex in (-24, 24):
         d.ellipse((x + ex - 16, y0 + 14, x + ex + 16, y0 + 50), fill=WHITE, outline=INK, width=4)
-        d.ellipse((x + ex - 7 + look, y0 + 24, x + ex + 7 + look, y0 + 40), fill=INK)
+        d.ellipse((x + ex - 7, y0 + 24, x + ex + 7, y0 + 40), fill=INK)
     f = font(20, "sfx")
     w, _ = _text_size("knx-actions", f)
     d.text((x - w / 2, y - 34), "knx-actions", font=f, fill=INK)
-    led = YELLOW if int(t * 6) % 2 == 0 else RED
+    led = GREEN
     d.ellipse((x0 + bw - 22, y0 - 26, x0 + bw - 6, y0 - 10), fill=led, outline=INK, width=3)
     d.line((x0 + bw - 14, y0 - 10, x0 + bw - 14, y0), fill=INK, width=4)
 
@@ -97,75 +96,59 @@ def ff_tag(img, x, y, t, scale):
 def frame(t: float) -> Image.Image:
     x = progress(t, T0, T1)              # 0 = deep night, 1 = morning
     sky = sky_at(x)
-    wall = lerp_color(lerp_color(WALL, NIGHT, 0.7), lerp_color(WALL, ORANGE, 0.15), progress(t, 1.4, 2.7))
+    light = progress(t, 1.1, 2.0)
+    wall = lerp_color(lerp_color(WALL, NIGHT, 0.7), lerp_color(WALL, ORANGE, 0.15), light)
     img = canvas(wall)
     d = ImageDraw.Draw(img)
 
     # floor
-    floor = lerp_color(lerp_color(FLOOR, NIGHT, 0.6), FLOOR, progress(t, 1.4, 2.7))
-    d.rectangle((0, 600, W, H), fill=floor, outline=INK, width=OUTLINE)
+    d.rectangle((0, 600, W, H), fill=lerp_color(lerp_color(FLOOR, NIGHT, 0.6), FLOOR, light), outline=INK, width=OUTLINE)
 
     # window: moon sets to the lower left, sun rises from the lower right
     x0, y0, x1, y1 = WIN
-    moon = (lerp(x0 + 90, x0 + 20, x), lerp(y0 + 90, y1 + 80, progress(t, T0, 1.6)))
-    sun = (lerp(x1 - 40, x1 - 110, x), lerp(y1 + 70, y0 + 110, progress(t, 1.5, T1)))
-    window(img, WIN, sky, sun=sun if t > 1.3 else None, moon=moon)
-    # stars fading into the sky
-    fade = progress(t, 0.5, 1.6)
-    if fade < 0.99:
+    moon = (lerp(x0 + 90, x0 + 20, x), lerp(y0 + 90, y1 + 80, progress(t, T0, 1.3)))
+    sun = (lerp(x1 - 40, x1 - 110, x), lerp(y1 + 70, y0 + 110, progress(t, 1.1, T1)))
+    window(img, WIN, sky, sun=sun if t > 1.0 else None, moon=moon)
+    fade = progress(t, 0.3, 1.2)
+    if fade < 0.99:  # stars fading into the sky (no twinkle: calm)
         sf = font(28)
         for sx, sy in STARS:
-            tw = 0.25 * (1 + math.sin(t * 9 + sx))
-            d.text((x0 + sx, y0 + sy), "*", font=sf, fill=lerp_color(YELLOW, sky, clamp(fade + tw * 0.4)))
+            d.text((x0 + sx, y0 + sy), "*", font=sf, fill=lerp_color(YELLOW, sky, fade))
         d.rectangle(WIN, outline=INK, width=OUTLINE + 4)
         d.line(((x0 + x1) / 2, y0, (x0 + x1) / 2, y1), fill=INK, width=OUTLINE)
         d.line((x0, (y0 + y1) / 2, x1, (y0 + y1) / 2), fill=INK, width=OUTLINE)
-    # sunlight sliver on the floor once the sun is up
-    sl = progress(t, 2.1, 2.9)
-    if sl > 0.01:
-        over = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(over).polygon([(x0, y1), (x1, y1), (x1 - 80, 640), (x0 - 260, 640)], fill=(*YELLOW, int(90 * sl)))
-        img.paste(Image.alpha_composite(img.convert("RGBA"), over).convert("RGB"))
-        d = ImageDraw.Draw(img)
 
-    # big wall clock spinning
+    # big wall clock spinning, with the digital time right under it
     mins = minutes_at(t)
-    if T0 < t < T1:  # speed lines around the spinning clock
-        speed_lines(img, (690, 250), color=lerp_color(wall, WHITE, 0.35), n=18, r0=125, r1=170, width=4)
-    wall_clock(img, 690, 250, 100, mins, t)
-    clock_badge(img, label(mins), (620, 370))
+    wall_clock(img, 640, 230, 120, mins, t)
+    clock_badge(img, label(mins), (562, 375))
 
-    # nightstand + awake knx-actions box
+    # nightstand + calm knx-actions box (awake, but quiet)
     d.rectangle((900, 500, 1080, 600), fill=lerp_color(FLOOR, INK, 0.25), outline=INK, width=OUTLINE)
     d.line((900, 545, 1080, 545), fill=INK, width=4)
-    d.ellipse((975, 565, 1005, 580), fill=YELLOW, outline=INK, width=3)
     server_box(img, 990, 500, t)
 
     # bed: headboard, mattress, pillow, sleeper, blanket
-    bx0, bx1 = 110, 600
-    d.rectangle((bx0 - 30, 400, bx0 + 10, 620), fill=lerp_color(FLOOR, INK, 0.3), outline=INK, width=OUTLINE)
-    d.rectangle((bx1 - 20, 520, bx1 + 10, 620), fill=lerp_color(FLOOR, INK, 0.3), outline=INK, width=OUTLINE)
+    bx0, bx1 = 110, 520
+    dark = lerp_color(FLOOR, INK, 0.3)
+    d.rectangle((bx0 - 30, 400, bx0 + 10, 620), fill=dark, outline=INK, width=OUTLINE)
+    d.rectangle((bx1 - 20, 520, bx1 + 10, 620), fill=dark, outline=INK, width=OUTLINE)
     d.rectangle((bx0, 500, bx1, 570), fill=WHITE, outline=INK, width=OUTLINE)
     d.rounded_rectangle((bx0 + 20, 445, bx0 + 150, 505), radius=26, fill=WHITE, outline=INK, width=OUTLINE)
     breathe = 4 * math.sin(t * 3.0)
     person(img, 315, 480, 1.0, lying=True, eyes_closed=True)
     d.rounded_rectangle((bx0 + 145, 455 - breathe, bx1 + 6, 560), radius=30, fill=BLUE, outline=INK, width=OUTLINE)
-    d.line((bx0 + 190, 470 - breathe, bx0 + 190, 556), fill=lerp_color(BLUE, INK, 0.3), width=5)
-    for k in range(4):  # blanket polka dots
-        cx = bx0 + 240 + k * 72
-        d.ellipse((cx - 12, 495 - breathe, cx + 12, 519 - breathe), fill=YELLOW, outline=INK, width=3)
     for i in range(3):  # light zzz (readable on the dark night wall)
-        ph = (t * 0.8 + i / 3) % 1.0
-        f = font(int(70 - i * 16), "sfx")
-        zx, zy = 230 + i * 34 + ph * 40, 330 - ph * 120
+        ph = (t * 0.6 + i / 3) % 1.0
+        f = font(int(64 - i * 14), "sfx")
+        zx, zy = 230 + i * 34 + ph * 40, 340 - ph * 110
         for dx, dy in ((-3, -3), (3, -3), (-3, 3), (3, 3)):
             d.text((zx + dx, zy + dy), "Z", font=f, fill=INK)
         d.text((zx, zy), "Z", font=f, fill=lerp_color(WHITE, wall, ph * 0.8))
 
-    # captions
-    caption(img, "Meanwhile... knx-actions\nnever sleeps.", (40, 36), bg=YELLOW, size=34)
-    ps = pop(t, 0.35, 0.4)
-    ff_tag(img, 300, 615, t, ps if ps >= 0.15 else 0.0)
+    # the one caption: fast-forward tag
+    ps = pop(t, 0.1, 0.35)
+    ff_tag(img, 40, 36, t, ps if ps >= 0.15 else 0.0)
 
     panel_border(img)
     return img

@@ -109,7 +109,7 @@ def halftone(img: Image.Image, color, box=None, spacing: int = 22, radius: int =
 
 def panel_border(img: Image.Image, width: int = 14):
     """Thick ink frame around the whole panel (call last)."""
-    ImageDraw.Draw(img).rectangle((width // 2, width // 2, W - width // 2 - 1, H - width // 2 - 1), outline=INK, width=width)
+    ImageDraw.Draw(img).rectangle((0, 0, W - 1, H - 1), outline=INK, width=width)  # PIL draws the outline inward
 
 
 def speed_lines(img: Image.Image, center, color=INK, n: int = 28, r0: int = 260, r1: int = 900, width: int = 5):
@@ -336,3 +336,84 @@ def zzz(img: Image.Image, x: float, y: float, t: float):
     for i in range(3):
         ph = (t * 0.8 + i / 3) % 1.0
         d.text((x + i * 34 + ph * 40, y - ph * 120), "Z", font=font(int(70 - i * 16), "sfx"), fill=lerp_color(INK, NIGHT, ph))
+
+
+# --- KNX focus elements (v2): make the telegram flow the star of every scene -------------------
+KNX_GREEN = (0, 150, 70)   # KNX bus cable is green
+
+
+def _poly_point(points, p: float):
+    """Point at fraction p (0..1) along a polyline."""
+    segs = [(a, b, math.dist(a, b)) for a, b in zip(points, points[1:])]
+    total = sum(s[2] for s in segs) or 1
+    d = clamp(p) * total
+    for a, b, L in segs:
+        if d <= L or (a, b, L) == segs[-1]:
+            x = 0 if L == 0 else min(1, d / L)
+            return (lerp(a[0], b[0], x), lerp(a[1], b[1], x))
+        d -= L
+    return points[-1]
+
+
+def bus_line(img: Image.Image, points, active: float = 0.0, width: int = 10):
+    """KNX bus cable as a green polyline between devices (e.g. switch -> lamp). active 0..1 brightens it."""
+    d = ImageDraw.Draw(img)
+    col = lerp_color(KNX_GREEN, GREEN, active)
+    d.line(points, fill=INK, width=width + 8, joint="curve")
+    d.line(points, fill=col, width=width, joint="curve")
+    for x, y in (points[0], points[-1]):
+        d.ellipse((x - 12, y - 12, x + 12, y + 12), fill=col, outline=INK, width=4)
+
+
+def telegram(img: Image.Image, points, p: float, label: str, trail: bool = True):
+    """A KNX telegram travelling along the bus polyline. p: 0..1 position (hidden outside 0..1).
+    label like '1/1/1 = ON'. Draw AFTER bus_line."""
+    if p <= 0 or p >= 1.0001:
+        return
+    d = ImageDraw.Draw(img)
+    if trail:
+        for k in range(1, 5):
+            tx, ty = _poly_point(points, p - k * 0.035)
+            r = 12 - k * 2
+            d.ellipse((tx - r, ty - r, tx + r, ty + r), fill=YELLOW, outline=INK, width=2)
+    x, y = _poly_point(points, p)
+    f = font(30, "mono")
+    w, h = _text_size(label, f)
+    bw, bh = w + 40, h + 30
+    d.rounded_rectangle((x - bw / 2 + 6, y - bh / 2 + 6, x + bw / 2 + 6, y + bh / 2 + 6), radius=bh / 2, fill=INK)
+    d.rounded_rectangle((x - bw / 2, y - bh / 2, x + bw / 2, y + bh / 2), radius=bh / 2, fill=YELLOW, outline=INK, width=OUTLINE)
+    d.text((x - w / 2, y - h / 2 - 6), label, font=f, fill=INK)
+
+
+def flow_strip(img: Image.Image, when: str, knx: str, then: str, step: float):
+    """The recurring narration bar at the bottom: WHEN -> KNX -> THEN.
+    step: 0 = nothing lit, 1 = WHEN lit, 2 = KNX lit, 3 = THEN lit (fractions fade in). Occupies y 600..700."""
+    d = ImageDraw.Draw(img)
+    y0, y1 = 606, 694
+    d.rectangle((14, y0 - 8, W - 14, H - 14), fill=INK)
+    chips = [("WHEN", when, BLUE), ("KNX", knx, YELLOW), ("THEN", then, GREEN)]
+    cw = (W - 28 - 2 * 60) / 3
+    for i, (tag, text, col) in enumerate(chips):
+        lit = clamp(step - i)
+        x0 = 14 + 10 + i * (cw + 60)
+        bg = lerp_color((70, 70, 70), col, lit)
+        fg = lerp_color((150, 150, 150), INK if col != BLUE else WHITE, lit)
+        s = 1 + 0.06 * math.sin(clamp(lit) * math.pi)  # small pop as it lights
+        cy, hh = (y0 + y1) / 2, (y1 - y0) / 2 * s
+        d.rounded_rectangle((x0, cy - hh, x0 + cw - 20, cy + hh), radius=18, fill=bg, outline=WHITE if lit > 0.5 else (90, 90, 90), width=4)
+        d.text((x0 + 16, cy - hh + 6), tag, font=font(24, "sfx"), fill=fg)
+        d.text((x0 + 16, cy - hh + 34), text, font=font(30), fill=fg)
+        if i < 2:
+            ax = x0 + cw - 4
+            arrow = lerp_color((90, 90, 90), WHITE, clamp(step - i - 0.5))
+            d.polygon([(ax, cy - 18), (ax + 30, cy), (ax, cy + 18)], fill=arrow)
+
+
+def dim(img: Image.Image, keep, amount: float = 0.55):
+    """Darken everything except the box `keep` (x0,y0,x1,y1) to pull the eye to it. amount 0..1."""
+    if amount <= 0.01:
+        return
+    over = Image.new("RGBA", img.size, (*INK, int(255 * amount)))
+    hole = ImageDraw.Draw(over)
+    hole.rounded_rectangle(keep, radius=30, fill=(0, 0, 0, 0))
+    img.paste(Image.alpha_composite(img.convert("RGBA"), over).convert("RGB"))

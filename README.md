@@ -2,7 +2,7 @@
 
 > **Your light switch has been holding back. Time to give it ambition.**
 
-![knx-actions in 27 seconds: come home, press buttons, sleep, wake up to an automated morning](docs/promo/knx-actions.gif)
+![knx-actions in 28 seconds: a button press, a schedule or the sunrise sends a KNX telegram, and the house reacts](docs/promo/knx-actions.gif)
 
 <sub>[MP4 version](docs/promo/knx-actions.mp4) · [how it's made](docs/promo/README.md)</sub>
 

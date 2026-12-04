@@ -1,8 +1,8 @@
-"""01 - Title card: knx-actions logo bursts in, a cocky light switch flexes, tagline caption."""
+"""01 - Title card: knx-actions logo pops in, a cocky light switch slides up, one tagline. Then hold."""
 
 from style import *
 
-DURATION = 2.5
+DURATION = 2.0
 
 RAY = lerp_color(RED, ORANGE, 0.45)
 
@@ -78,23 +78,12 @@ def switch_buddy(img, cx, cy, s, flex, smirk=True):
         d.ellipse((cx + ex * s - 10 * s, cy + 4 * s, cx + ex * s + 10 * s, cy + 14 * s), fill=lerp_color(YELLOW, RED, 0.5))
 
 
-def sburst(img, *a, scale=1.0, **k):
-    """burst() that skips tiny scales (style.burst crashes with font size 0 for scale < ~0.03)."""
-    if scale >= 0.08:
-        burst(img, *a, scale=scale, **k)
-
-
-def sbubble(img, *a, scale=1.0, **k):
-    if scale >= 0.08:
-        bubble(img, *a, scale=scale, **k)
-
-
 def frame(t: float) -> Image.Image:
     img = canvas(RED)
     d = ImageDraw.Draw(img)
-    # rotating sunburst rays
-    cx, cy = 520, 290
-    rot = t * 0.25
+    # slowly rotating sunburst rays (calm background)
+    cx, cy = 520, 260
+    rot = t * 0.12
     n = 16
     for i in range(n):
         a0 = rot + i * 2 * math.pi / n
@@ -102,43 +91,20 @@ def frame(t: float) -> Image.Image:
         d.polygon([(cx, cy), (cx + 1600 * math.cos(a0), cy + 1600 * math.sin(a0)), (cx + 1600 * math.cos(a1), cy + 1600 * math.sin(a1))], fill=RAY)
     halftone(img, YELLOW, spacing=26, radius=5, opacity=0.25)
 
-    # flash on impact
-    s_logo = pop(t, 0.12, 0.4)
-    if 0.12 <= t < 0.4:
-        speed_lines(img, (cx, cy), color=WHITE, n=36, r0=330, r1=900, width=7)
+    # beat 1 (0.0-0.35): burst + logo pop in
+    burst(img, "", (cx, cy), radius=380, color=YELLOW, scale=pop(t, 0.0, 0.3), spikes=18, rot=t * 0.2)
+    sfx_text(img, [("knx", RED), ("-actions", WHITE)], (cx, cy - 10), 170, scale=pop(t, 0.08, 0.35), rot=6)
 
-    # big jagged burst behind logo
-    sburst(img, "", (cx, cy), radius=400, color=YELLOW, scale=pop(t, 0.0, 0.3), spikes=18, rot=t * 0.4)
+    # beat 2 (0.4-0.75): cocky switch buddy slides up on the right, then flexes gently
+    up = progress(t, 0.4, 0.75)
+    if up > 0:
+        flex = 0.5 - 0.5 * math.cos((t - 0.75) * 7) if t > 0.75 else 0.0
+        switch_buddy(img, 1080, lerp(H + 260, 400, up) - flex * 6, 0.95, flex)
 
-    # logo
-    sfx_text(img, [("knx", RED), ("-actions", WHITE)], (cx + wobble(t, 2, 5), cy - 10), 170, scale=s_logo, rot=6 + wobble(t, 1.0, 4))
-
-    # "rules for KNX" ribbon
-    rs = pop(t, 0.55, 0.3)
-    if rs > 0.08:
-        f = font(int(36 * rs), "comic")
-        txt = "rules for your KNX house"
-        tw = f.getlength(txt)
-        rx, ry = cx - tw / 2 + 10, cy + 115
-        d = ImageDraw.Draw(img)
-        d.rectangle((rx - 20 + 7, ry - 8 + 7, rx + tw + 20 + 7, ry + 52 * rs + 7), fill=INK)
-        d.rectangle((rx - 20, ry - 8, rx + tw + 20, ry + 52 * rs), fill=NIGHT, outline=INK, width=OUTLINE)
-        d.text((rx, ry - 4), txt, font=f, fill=WHITE)
-
-    # cheeky switch slides up from the bottom and flexes
-    up = progress(t, 0.6, 1.0)
-    by = lerp(H + 260, 410, up) + (pop(t, 0.6, 0.5) - 1) * -20 if t >= 0.6 else H + 300
-    flex = 0.5 + 0.5 * math.sin((t - 1.0) * 9) if t > 1.0 else 0.0
-    if t >= 0.6:
-        switch_buddy(img, 1080, by - flex * 6, 0.95, flex)
-    # FLEX! sfx
-    fs = pop(t, 1.25, 0.3)
-    sburst(img, "FLEX!", (1125, 165), radius=100, color=WHITE, text_color=RED, scale=fs, spikes=12, rot=0.2)
-
-    # tagline caption slides in
-    cp = progress(t, 1.05, 1.35)
+    # beat 3 (0.7-0.95): the one line of copy; hold everything from ~1.0s to 2.0s
+    cp = progress(t, 0.7, 0.95)
     if cp > 0:
-        caption(img, "Your light switch has been holding back.", (lerp(-900, 60, cp), 600), bg=YELLOW, size=42)
+        caption(img, "Your light switch has been holding back.", (lerp(-900, 60, cp), 590), bg=YELLOW, size=44)
 
     panel_border(img)
     return img
