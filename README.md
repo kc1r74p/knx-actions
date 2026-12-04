@@ -72,6 +72,9 @@ Details and options: [cli/README.md](cli/README.md).
   - Docker with Compose (a mini PC, NAS or Raspberry Pi is plenty: the default limits are 256 MiB RAM and 10m CPU), or
   - a Kubernetes cluster with Helm 3 (exactly one replica, see [Deploy](#deploy)), or
   - Bun 1.3+ to run it straight from the repo.
+  - The host doesn't have to be at home: a cloud VM or a hosted cluster works too, as long as it can reach the
+    IP interface, e.g. through a site-to-site VPN or WireGuard into the home network. Keep the link stable
+    (knx-actions reconnects, but rules can't fire while it's down) and never expose port 3671 to the internet.
 - **Network access to the interface**: the host must reach its IP on port 3671 (UDP, or TCP for `TunnelTCP`).
   Being in the same network is simplest, but a routed network, VPN or port forward works too
   ([Proxies](#proxies-port-forwards-and-tunnels)). Only the optional multicast routing needs the host in the
