@@ -81,8 +81,8 @@ def main():
         print("wrote", prev / "contact.png")
         return
 
-    if total > 30:
-        sys.exit(f"total {total:.1f}s is over 30s")
+    if total > 40:
+        sys.exit(f"total {total:.1f}s is over 40s")
 
     imgs = [img for _, img in frames(scenes)]
     # GIF: one shared adaptive palette keeps colors stable between frames (no flicker); no dithering = flat comic look
@@ -91,7 +91,7 @@ def main():
     strip = Image.new("RGB", (style.OUT_W, style.OUT_H * len(sample)))
     for i, im in enumerate(sample):
         strip.paste(im, (0, i * style.OUT_H))
-    pal = strip.quantize(colors=128, method=Image.Quantize.MEDIANCUT)
+    pal = strip.quantize(colors=255, method=Image.Quantize.MEDIANCUT)  # max for GIF: soft LED glows need the shades
     gif = [im.quantize(palette=pal, dither=Image.Dither.NONE) for im in imgs]
     gif_path = HERE / "knx-actions.gif"
     gif[0].save(gif_path, save_all=True, append_images=gif[1:], duration=round(1000 / style.FPS / 10) * 10, loop=0, optimize=True)

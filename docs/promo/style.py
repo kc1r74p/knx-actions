@@ -14,7 +14,7 @@ import math
 import os
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 W, H = 1280, 720          # work resolution (2x of output)
 OUT_W, OUT_H = 640, 360   # GIF resolution
@@ -385,13 +385,13 @@ def telegram(img: Image.Image, points, p: float, label: str, trail: bool = True)
     d.text((x - w / 2, y - h / 2 - 6), label, font=f, fill=INK)
 
 
-def flow_strip(img: Image.Image, when: str, knx: str, then: str, step: float):
+def flow_strip(img: Image.Image, when: str, knx: str, then: str, step: float, mid_tag: str = "KNX"):
     """The recurring narration bar at the bottom: WHEN -> KNX -> THEN.
     step: 0 = nothing lit, 1 = WHEN lit, 2 = KNX lit, 3 = THEN lit (fractions fade in). Occupies y 600..700."""
     d = ImageDraw.Draw(img)
     y0, y1 = 606, 694
     d.rectangle((14, y0 - 8, W - 14, H - 14), fill=INK)
-    chips = [("WHEN", when, BLUE), ("KNX", knx, YELLOW), ("THEN", then, GREEN)]
+    chips = [("WHEN", when, BLUE), (mid_tag, knx, YELLOW), ("THEN", then, GREEN)]
     cw = (W - 28 - 2 * 60) / 3
     for i, (tag, text, col) in enumerate(chips):
         lit = clamp(step - i)
@@ -417,3 +417,113 @@ def dim(img: Image.Image, keep, amount: float = 0.55):
     hole = ImageDraw.Draw(over)
     hole.rounded_rectangle(keep, radius=30, fill=(0, 0, 0, 0))
     img.paste(Image.alpha_composite(img.convert("RGBA"), over).convert("RGB"))
+
+
+# --- v3: automation & WLED -----------------------------------------------------------------------
+def hub_box(img: Image.Image, box, look: float = 0.0, blink: bool = False):
+    """The knx-actions server as a little green box with eyes. box=(x0,y0,x1,y1); look -1..1 moves the pupils."""
+    d = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = box
+    cx = (x0 + x1) / 2
+    d.rectangle((x0 + 7, y0 + 7, x1 + 7, y1 + 7), fill=INK)
+    d.rectangle(box, fill=GREEN, outline=INK, width=OUTLINE)
+    for ex in (-26, 26):
+        if blink:
+            d.line((cx + ex - 15, y0 + 32, cx + ex + 15, y0 + 32), fill=INK, width=5)
+        else:
+            d.ellipse((cx + ex - 17, y0 + 12, cx + ex + 17, y0 + 50), fill=WHITE, outline=INK, width=4)
+            d.ellipse((cx + ex - 7 + 8 * look, y0 + 23, cx + ex + 7 + 8 * look, y0 + 39), fill=INK)
+    f = font(26, "sfx")
+    w, _ = _text_size("knx-actions", f)
+    d.text((cx - w / 2, y1 - 46), "knx-actions", font=f, fill=INK)
+
+
+def tagged_msg(img: Image.Image, points, p: float, label: str, fill, text_color, tag: str, tag_color, arcs: bool = True):
+    """A message pill with a small tag on top (e.g. MQTT, WLED) travelling along a polyline, p 0..1."""
+    if p <= 0 or p >= 1.0001:
+        return
+    d = ImageDraw.Draw(img)
+    x, y = _poly_point(points, p)
+    f, ft = font(28, "mono"), font(22, "sfx")
+    w, h = _text_size(label, f)
+    bw, bh = w + 40, h + 30
+    if arcs:  # wifi arcs: this one goes over the network, not the KNX bus
+        for k in range(3):
+            r = 26 + k * 18
+            ax = x + bw / 2 - 10
+            d.arc((ax - r, y - r, ax + r, y + r), -40, 40, fill=fill, width=6)
+    d.rounded_rectangle((x - bw / 2 + 6, y - bh / 2 + 6, x + bw / 2 + 6, y + bh / 2 + 6), radius=bh / 2, fill=INK)
+    d.rounded_rectangle((x - bw / 2, y - bh / 2, x + bw / 2, y + bh / 2), radius=bh / 2, fill=fill, outline=INK, width=OUTLINE)
+    d.text((x - w / 2, y - h / 2 - 6), label, font=f, fill=text_color)
+    tw, th = _text_size(tag, ft)
+    tx, ty = x - tw / 2 - 10, y - bh / 2 - th - 16
+    d.rounded_rectangle((tx, ty, tx + tw + 20, ty + th + 16), radius=8, fill=WHITE, outline=INK, width=3)
+    d.text((tx + 10, ty + 1), tag, font=ft, fill=tag_color)
+
+
+def wled_msg(img: Image.Image, points, p: float, label: str):
+    """WLED JSON API call (HTTP): purple pill, 'WLED' tag. Visually distinct from KNX (yellow) and MQTT (blue)."""
+    tagged_msg(img, points, p, label, PURPLE, WHITE, "WLED", PURPLE)
+
+
+def mqtt_msg(img: Image.Image, points, p: float, label: str):
+    """MQTT message: blue pill, 'MQTT' tag."""
+    tagged_msg(img, points, p, label, BLUE, WHITE, "MQTT", BLUE)
+
+
+def net_line(img: Image.Image, points, color, width: int = 6, dash: int = 22, gap: int = 16):
+    """Dashed line for network (non-KNX) links, e.g. to WLED or MQTT devices."""
+    d = ImageDraw.Draw(img)
+    for a, b in zip(points, points[1:]):
+        L = math.dist(a, b)
+        n = max(1, int(L // (dash + gap)))
+        for i in range(n + 1):
+            s0, s1 = i * (dash + gap) / L, min(1, (i * (dash + gap) + dash) / L)
+            if s0 >= 1:
+                break
+            d.line((lerp(a[0], b[0], s0), lerp(a[1], b[1], s0), lerp(a[0], b[0], s1), lerp(a[1], b[1], s1)), fill=color, width=width)
+
+
+def led_strip(img: Image.Image, x0: float, x1: float, y: float, color, level: float, t: float = 0.0,
+              effect: str | None = None, n: int = 18, glow: bool = True):
+    """WLED LED strip (e.g. under a shelf / behind the TV). level 0..1 brightness; color RGB.
+    effect: None (solid), 'chase' (running light), 'rainbow'. Draws a soft glow above the strip when lit."""
+    d = ImageDraw.Draw(img)
+    rainbow = [RED, ORANGE, YELLOW, GREEN, BLUE, PURPLE]
+    if glow and level > 0.02:
+        over = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        od = ImageDraw.Draw(over)
+        # soft light: a bright core band, blurred into a halo (no hard edges)
+        od.rounded_rectangle((x0 - 70, y - 110, x1 + 70, y + 70), radius=90, fill=(*color, int(255 * 0.75 * level)))
+        od.rounded_rectangle((x0 - 10, y - 34, x1 + 10, y + 30), radius=30, fill=(*lerp_color(color, WHITE, 0.5), int(255 * level)))
+        over = over.filter(ImageFilter.GaussianBlur(34))
+        img.paste(Image.alpha_composite(img.convert("RGBA"), over).convert("RGB"))
+        d = ImageDraw.Draw(img)
+    d.rounded_rectangle((x0 - 8, y - 14, x1 + 8, y + 14), radius=10, fill=(40, 40, 40), outline=INK, width=4)
+    for i in range(n):
+        x = lerp(x0 + 10, x1 - 10, i / (n - 1))
+        c = color
+        if effect == "rainbow":
+            c = rainbow[(i + int(t * 10)) % len(rainbow)]
+        lvl = level
+        if effect == "chase":
+            lvl = level * (0.35 + 0.65 * (1 if (i - int(t * 14)) % 6 < 2 else 0))
+        col = lerp_color((70, 70, 70), c, lvl)
+        d.ellipse((x - 10, y - 10, x + 10, y + 10), fill=col, outline=INK, width=2)
+        if lvl > 0.4:  # hot white core = "this LED is on"
+            core = lerp_color(c, WHITE, 0.75)
+            d.ellipse((x - 4, y - 4, x + 4, y + 4), fill=core)
+
+
+def presence_sensor(img: Image.Image, x: float, y: float, active: float = 0.0, t: float = 0.0):
+    """Ceiling presence/motion detector at (x, y = ceiling). active 0..1 shows detection waves + red LED."""
+    d = ImageDraw.Draw(img)
+    if active > 0.01:
+        for k in range(3):
+            ph = (t * 1.6 + k / 3) % 1.0
+            r = 50 + ph * 170
+            col = lerp_color(YELLOW, WALL, ph)
+            d.arc((x - r, y - r + 40, x + r, y + r + 40), 35, 145, fill=col, width=max(2, int(8 * active * (1 - ph))))
+    d.rectangle((x - 16, y, x + 16, y + 14), fill=WHITE, outline=INK, width=4)
+    d.chord((x - 52, y - 6, x + 52, y + 70), 0, 180, fill=WHITE, outline=INK, width=OUTLINE)
+    d.ellipse((x - 9, y + 30, x + 9, y + 48), fill=lerp_color(GREY, RED, active), outline=INK, width=3)

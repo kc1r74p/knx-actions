@@ -62,7 +62,7 @@ def frame(t: float) -> Image.Image:
     centered_box(img, ["If you can imagine it,", "your house can do it."], 380, 54, YELLOW, scale=pop(t, 0.5, 0.35))
     sp = progress(t, 1.0, 1.3)
     if sp > 0:
-        centered_box(img, ["Open source · MIT · KNX + MQTT + Webhooks"], lerp(H + 60, 565, sp), 30, NIGHT, fg=WHITE, kind="mono", pad=14)
+        centered_box(img, ["Open source · MIT · KNX + MQTT + WLED + Webhooks"], lerp(H + 60, 565, sp), 30, NIGHT, fg=WHITE, kind="mono", pad=14)
 
     # iris wipe to red -> loops into the title card
     ip = progress(t, 2.65, 2.97)

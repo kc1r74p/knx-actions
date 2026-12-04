@@ -2,13 +2,13 @@
 
 > **Your light switch has been holding back. Time to give it ambition.**
 
-![knx-actions in 28 seconds: a button press, a schedule or the sunrise sends a KNX telegram, and the house reacts](docs/promo/knx-actions.gif)
+![knx-actions in 38 seconds: sunset, a presence sensor and the sunrise trigger KNX, WLED and MQTT actions; one good-night button does the rest](docs/promo/knx-actions.gif)
 
 <sub>[MP4 version](docs/promo/knx-actions.mp4) · [how it's made](docs/promo/README.md)</sub>
 
-Ever wanted your hallway switch to launch the nukes?\
+Ever wanted your hallway switch to launch nukes?\
 Your fridge to snitch on midnight snackers?\
-Your bathroom light to deploy to production, but only on Fridays at 17:00?
+Your bathroom light to deploy to production, but only on Fridays after 17:00?
 
 **Search no more.** knx-actions turns every button, sensor and thermostat on your KNX bus into a trigger for
 whatever you can imagine.
@@ -21,7 +21,7 @@ whatever you can imagine.
 It works like Outlook mail rules for your building: *when* something happens, *if* conditions hold,
 *then* run actions. One small container, one config file, no cloud, no subscription.
 
-<sub>Nukes and Friday deploys sold separately. Please do NOT connect your house to anything that can end the
+<sub>Nukes and Friday deploys sold separately /s. Please do NOT connect your house to anything that can end the
 world (or your job). The authors accept no responsibility for lights turned on at 3 a.m. by over-eager rules.</sub>
 
 Built with [Bun](https://bun.sh) and [knxultimate](https://github.com/Supergiovane/KNXUltimate) (KNX/IP tunnelling UDP/TCP, routing, KNX Secure).
