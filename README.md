@@ -63,7 +63,7 @@ curl localhost:8080/status
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `["sunset", "sunrise"]`), `days: ["mon",...]` |
 | `cooldown` | Lock time after the rule fired: `"90s"`, `"30m"`, `"2h"`, `"1h30m"`, `"1d"`. Triggers during the lock are skipped (logged). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}` |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {device, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)) |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
 
@@ -116,6 +116,44 @@ Compose: put them in `.env` (gitignored) and uncomment `env_file`. Helm: create 
 Without `body` the trigger event is sent as JSON (`{"trigger": {...}}`). Non-2xx responses and timeouts fail
 the action (logged). This covers ntfy, Gotify, Pushover, Slack/Discord/Teams webhooks, n8n, Home Assistant
 webhooks, IFTTT and the like.
+
+### WLED
+
+Drive [WLED](https://kno.wled.ge) LED controllers through their JSON API (`POST /json/state`).
+Name your devices once, then use them in rules:
+
+```jsonc
+"wled": {
+  "stripe": "192.168.1.50",                           // IP or host[:port]
+  "tv": { "host": "wled-tv.local", "timeout": "3s" }  // default timeout 5s
+}
+```
+
+```jsonc
+// KNX party button -> WLED preset 7
+{ "when": { "type": "telegram", "ga": "1/1/5", "value": true },
+  "then": [{ "action": "wled", "device": "stripe", "preset": 7 }] }
+
+// KNX dimmer (DPT 5.001, 0-100 %) -> WLED brightness, warm white, 1 s fade
+{ "when": { "type": "telegram", "ga": "4/1/1" },
+  "then": [{ "action": "wled", "device": "stripe", "brightness": "{{value}}", "color": "#ffb46b", "transition": "1s" }] }
+```
+
+| Field | Maps to | |
+| --- | --- | --- |
+| `on` | `on` | `true`, `false` or `"toggle"` |
+| `brightness` | `bri` | 0–100 %, scaled to 0–255. Switches on (> 0) or off (0) unless `on` is given. |
+| `preset` | `ps` | preset id |
+| `color` | `seg[].col` | `"#rrggbb"` or `[r, g, b]` |
+| `effect` | `seg[].fx` | effect id |
+| `segment` | `seg[].id` | which segment `color`/`effect` apply to (default: WLED's main segment) |
+| `transition` | `tt` | `"2s"` or seconds as a number (`0.5`) |
+| `state` | – | raw [JSON API](https://kno.wled.ge/interfaces/json-api/) fields, merged last (e.g. `{ "nl": { "on": true, "dur": 30 } }` for the nightlight) |
+
+Every field can be a `{{placeholder}}`. Literal values are validated at startup, placeholders when the action
+runs. A non-2xx response, a timeout or `"success": false` from WLED fails the action (logged, counted in
+`knx_actions_actions_total{action="wled",result="error"}`). To react *to* WLED, enable MQTT in WLED and use an
+`mqtt` trigger.
 
 ### MQTT
 

@@ -26,6 +26,7 @@ const ctx: ActionContext = {
   write: (...a) => hub.write(...a),
   read: (...a) => hub.read(...a),
   waitFor: (...a) => hub.waitFor(...a),
+  wledDevices: config.wled,
   publish: async (...a) => {
     if (!mqtt) throw new Error("mqtt not configured");
     return mqtt.publish(...a);
