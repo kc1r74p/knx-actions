@@ -7,18 +7,18 @@ services:
     # without it (not yet verified on hardware) - see README "Networking note".
     network_mode: host
     environment:
-      TZ: Europe/Berlin        # fallback; "timezone" in config.json wins if set
+      TZ: Europe/Berlin        # fallback; "timezone" in config.yaml wins if set
       PORT: "8080"
       KNX_LOGLEVEL: error      # knxultimate internals: disable|error|warn|info|debug|trace
-    # secrets referenced as ${VAR} in config.json (e.g. MQTT_PASSWORD, NTFY_TOKEN)
+    # secrets referenced as ${VAR} in config.yaml (e.g. MQTT_PASSWORD, NTFY_TOKEN)
     # env_file: .env
     volumes:
-      - ./config/config.json:/config/config.json:ro
-      # KNX Secure keyring (ETS export); config: "keyring": "/secrets/knx/project.knxkeys"
+      - ./config/config.yaml:/config/config.yaml:ro
+      # KNX Secure keyring (ETS export); in config.yaml: keyring: /secrets/knx/project.knxkeys
       # - ./secrets/project.knxkeys:/secrets/knx/project.knxkeys:ro
 
   # Optional local broker: docker compose --profile mqtt up -d
-  # then set "mqtt": { "url": "mqtt://localhost:1883" } in config.json
+  # then set mqtt.url: mqtt://localhost:1883 in config.yaml
   mosquitto:
     image: eclipse-mosquitto:2
     profiles: [mqtt]

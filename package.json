@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "bun src/index.ts",
-    "dev": "CONFIG_PATH=config/config.json bun --watch src/index.ts",
+    "dev": "CONFIG_PATH=config/config.yaml bun --watch src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "licenses": "bun scripts/check-licenses.ts"

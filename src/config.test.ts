@@ -1,0 +1,64 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig, parseConfig, validate } from "./config";
+
+const dir = mkdtempSync(join(tmpdir(), "knx-config-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const file = (name: string, text: string) => {
+  const p = join(dir, name);
+  writeFileSync(p, text);
+  return p;
+};
+
+describe("YAML config", () => {
+  test("comments, anchors, unquoted GAs/times, quoted placeholders", () => {
+    const cfg = parseConfig(`
+# a comment
+vars:
+  stripe: &stripe 192.168.1.50
+interfaces:
+  - { name: house, host: 192.168.1.10 }   # inline comment
+groupAddresses:
+  1/1/2: { dpt: "1.001" }
+rules:
+  - name: night
+    when: { type: schedule, at: 23:30 }
+    then:
+      - { action: write, ga: 1/1/2, value: no }
+      - { action: wled, host: *stripe, brightness: "{{value}}" }
+`);
+    expect(cfg.rules[0]!.when).toEqual({ type: "schedule", at: "23:30" }); // YAML 1.2: not sexagesimal
+    expect(cfg.rules[0]!.then[0]).toEqual({ action: "write", ga: "1/1/2", value: "no" }); // not the "Norway problem"
+    expect(cfg.rules[0]!.then[1]).toMatchObject({ host: "192.168.1.50", brightness: "{{value}}" });
+    expect(() => validate(cfg)).not.toThrow();
+  });
+
+  test("unquoted placeholders get a helpful error with the location", () => {
+    expect(() => parseConfig(`rules:\n  - then:\n      - { action: log, message: x }\n      - action: write\n        value: {{value}}\n`)).toThrow(
+      /unquoted .* at rules\[0\]\.then\[1\]\.value.*value: "\{\{value\}\}"/,
+    );
+  });
+
+  test("syntax errors and non-mappings name the file", () => {
+    expect(() => parseConfig("a: [1, 2", "my.yaml")).toThrow(/cannot parse my\.yaml/);
+    expect(() => parseConfig("- just\n- a list", "my.yaml")).toThrow(/must contain a mapping/);
+  });
+});
+
+describe("loadConfig", () => {
+  const yaml = "interfaces:\n  - { name: house, host: 10.0.0.1 }\nrules: []\n";
+  test("loads .yaml, .yml and still .json", async () => {
+    expect((await loadConfig(file("a.yaml", yaml))).interfaces[0]!.name).toBe("house");
+    expect((await loadConfig(file("b.yml", yaml))).interfaces[0]!.name).toBe("house");
+    expect((await loadConfig(file("c.json", '{"interfaces":[{"name":"j","host":"10.0.0.1"}]}'))).interfaces[0]!.name).toBe("j");
+  });
+  test("env substitution works in YAML", async () => {
+    process.env.KNX_TEST_HOST = "10.9.9.9";
+    // block style may stay unquoted; inside { } it must be quoted
+    const cfg = await loadConfig(file("env.yaml", 'interfaces:\n  - name: h\n    host: ${KNX_TEST_HOST}\n  - { name: i, host: "${KNX_TEST_HOST}" }\n'));
+    expect(cfg.interfaces.map((i) => i.host)).toEqual(["10.9.9.9", "10.9.9.9"]);
+    await expect(loadConfig(file("env-bad.yaml", "interfaces:\n  - { name: h, host: ${KNX_TEST_HOST} }\n"))).rejects.toThrow(/quote values with braces/);
+  });
+});

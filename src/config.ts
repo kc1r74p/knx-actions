@@ -151,6 +151,8 @@ export function parseDuration(s: string): number | null {
 }
 
 export interface Config {
+  /** Free-form, ignored by the server: a place for YAML anchors (&name) to reuse values, e.g. WLED hosts. */
+  vars?: unknown;
   /** IANA zone, e.g. "Europe/Berlin". Used by schedules and `between`. Falls back to TZ env / system. */
   timezone?: string;
   /** Needed for sunrise/sunset/dawn/dusk times. */
@@ -321,9 +323,39 @@ export function substituteEnv<T>(v: T, env: Record<string, string | undefined>, 
   return v;
 }
 
+/** Parse config text: YAML (.yaml/.yml, default) or JSON (.json). */
+export function parseConfig(text: string, path = "config.yaml"): Config {
+  let raw: unknown;
+  try {
+    raw = /\.json$/i.test(path) ? JSON.parse(text) : Bun.YAML.parse(text);
+  } catch (e) {
+    throw new Error(`Invalid config: cannot parse ${path}: ${(e as Error).message}`);
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Invalid config: ${path} must contain a mapping (key: value pairs)`);
+  const unquoted = findUnquotedPlaceholders(raw);
+  if (unquoted.length)
+    throw new Error(
+      `Invalid config: unquoted {{placeholder}} or \${VAR} at ${unquoted.join(", ")}. ` +
+        `In YAML, quote values with braces: value: "{{value}}", host: "\${WLED_HOST}"`,
+    );
+  return raw as Config;
+}
+
+/** YAML reads an unquoted {{value}} as a nested map {"[object Object]": null}; find those spots. */
+function findUnquotedPlaceholders(v: unknown, path = ""): string[] {
+  if (Array.isArray(v)) return v.flatMap((x, i) => findUnquotedPlaceholders(x, `${path}[${i}]`));
+  if (!v || typeof v !== "object") return [];
+  const out: string[] = [];
+  for (const [k, x] of Object.entries(v)) {
+    if (k === "[object Object]") out.push(path || "(top level)");
+    else out.push(...findUnquotedPlaceholders(x, path ? `${path}.${k}` : k));
+  }
+  return out;
+}
+
 export async function loadConfig(path: string): Promise<Config> {
   const missing = new Set<string>();
-  const cfg = substituteEnv((await Bun.file(path).json()) as Config, process.env, missing);
+  const cfg = substituteEnv(parseConfig(await Bun.file(path).text(), path), process.env, missing);
   if (missing.size) throw new Error(`Invalid config: environment variable(s) not set: ${[...missing].join(", ")}`);
   cfg.rules ??= [];
   validate(cfg);

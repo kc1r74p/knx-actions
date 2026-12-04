@@ -8,13 +8,13 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `bun test` – unit tests (no KNX bus needed)
 - `bun run typecheck` – `tsc --noEmit`; run it and the tests after every change
 - `bun run licenses` – fails if any production dependency (transitively) isn't permissively licensed; run after adding/upgrading deps
-- `bun run dev` – runs with `config/config.json` (gitignored; copy from `config/config.example.json`)
+- `bun run dev` – runs with `config/config.yaml` (gitignored; copy from `config/config.example.yaml`)
 - `helm lint helm/knx-actions` – after chart changes
 - `docker build -t knx-actions .`
 
 ## Layout
 
-- `src/config.ts` – config types, `validate()`, `parseDuration()`. All config errors are caught here at startup.
+- `src/config.ts` – config types, `parseConfig()` (YAML via built-in `Bun.YAML`, or JSON by extension), `validate()`, `parseDuration()`. All config errors are caught here at startup.
 - `src/rules.ts` – pure matching (`matchesTelegram`, `conditionsMet`), `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler.
 - `src/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`.
 - `src/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, write/read/waitFor (index.ts wraps these into the `ActionContext`).
@@ -30,9 +30,10 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 
 - Keep it minimal: no new runtime deps without a strong reason; hand-written validation, no schema libs.
 - The project is MIT: new dependencies must be permissively licensed (MIT/ISC/BSD/Apache-2.0/...). No GPL/LGPL/AGPL/SSPL. Check with `bun run licenses`.
-- New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in README, update `config/config.example.json` and the Helm `values.yaml` example if relevant.
+- New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in README, update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
 - New config fields must be validated in `validate()` and documented in the README tables.
 - Rule engine and actions must stay testable without KNX: inject behaviour via `ActionContext`; test with stubs/fakes (see `src/verify.test.ts`).
+- Config is YAML, maintained by humans: keep `config.example.yaml` commented. Docs/examples use YAML; quote `{{placeholders}}`, `${VAR}` inside `{ }`, colors (`"#ff0000"`) and DPTs (`"1.001"`). `parseConfig()` rejects unquoted `{{...}}` (YAML turns it into a `[object Object]` key).
 - `${VAR}` in any config string is replaced from the environment at load (`substituteEnv`). Never put real secrets in examples; use `${VAR}`.
 - Durations in config are strings like `"5s"`, `"30m"`, `"1h30m"` → `parseDuration()`.
 - Time logic uses local `Date` getters; the zone comes from `config.timezone` (sets `process.env.TZ`) or `TZ`.

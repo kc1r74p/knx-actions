@@ -29,28 +29,51 @@ Built with [Bun](https://bun.sh) and [knxultimate](https://github.com/Supergiova
 
 ```sh
 bun install
-cp config/config.example.json config/config.json   # edit: your gateway IP, group addresses, rules
+cp config/config.example.yaml config/config.yaml   # edit: your gateway IP, group addresses, rules
 bun run dev                                          # or: docker compose up --build
 curl localhost:8080/status
 ```
 
 ## Config
 
-`CONFIG_PATH` (default `./config/config.json`). See [config/config.example.json](config/config.example.json).
+A YAML file, `CONFIG_PATH` (default `./config/config.yaml`). The commented
+[config/config.example.yaml](config/config.example.yaml) shows every feature. (`.json` files still load.)
 
-```jsonc
-{
-  "timezone": "Europe/Berlin",
-  "interfaces": [{ "name": "house", "host": "192.168.1.10", "port": 3671, "protocol": "TunnelUDP" }],
-  "groupAddresses": { "1/1/1": { "name": "Hallway button", "dpt": "1.001" } },
-  "rules": [{
-    "name": "Hallway button -> garden light at night",
-    "when": { "type": "telegram", "ga": "1/1/1", "value": true },
-    "if":   { "between": ["18:00", "06:00"], "days": ["mon", "tue"] },
-    "then": [{ "action": "write", "ga": "1/1/2", "value": true }]
-  }]
-}
+```yaml
+timezone: Europe/Berlin
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+groupAddresses:
+  1/1/1: { name: Hallway button, dpt: "1.001" }
+  1/1/2: { name: Garden light,   dpt: "1.001" }
+
+rules:
+  - name: Hallway button -> garden light at night
+    when: { type: telegram, ga: 1/1/1, value: true }
+    if:   { between: ["18:00", "06:00"], days: [mon, tue] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
 ```
+
+### YAML tips
+
+- **Quote anything with braces:** placeholders and env variables, e.g. `value: "{{value}}"`, `host: "${WLED_HOST}"`.
+  Unquoted, YAML reads `{...}` as a nested map; the server refuses to start and names the spot.
+- `1/1/2`, `23:30`, `sunset+15m`, `yes`/`no` are plain strings (YAML 1.2), no quotes needed. Quote DPTs
+  (`"1.001"`), otherwise `1.010` becomes the number `1.01`.
+- **Reuse values** with anchors: define once under `vars:` (ignored by the server), reference with `*name`:
+
+  ```yaml
+  vars:
+    stripe: &stripe 192.168.1.50
+  rules:
+    - name: Stripe on
+      when: { type: telegram, ga: 5/1/1, value: true }
+      then:
+        - { action: wled, host: *stripe, on: true }
+  ```
 
 | Part | Options |
 | --- | --- |
@@ -59,10 +82,11 @@ curl localhost:8080/status
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export. Without a DPT, rules see the raw hex. |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`. Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
-| `location` | `{ "latitude": 52.52, "longitude": 13.405 }`. Needed for sun times. |
+| `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `["sunset", "sunrise"]`), `days: ["mon",...]` |
-| `cooldown` | Lock time after the rule fired: `"90s"`, `"30m"`, `"2h"`, `"1h30m"`, `"1d"`. Triggers during the lock are skipped (logged). |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]` |
+| `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
+| `vars` | Anything; ignored by the server. A home for YAML anchors (see above). |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)) |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
@@ -73,10 +97,10 @@ Actions default to the interface the telegram came from (MQTT and schedules: the
 
 | Time | Meaning |
 | --- | --- |
-| `"07:30"` | fixed local time |
-| `"sunrise"`, `"sunset"` | sun crosses the horizon |
-| `"dawn"`, `"dusk"` | civil twilight (sun 6° below horizon): first light / last light |
-| `"sunset-30m"`, `"sunrise+1h"`, `"dusk+1h30m"` | with an offset |
+| `07:30` | fixed local time |
+| `sunrise`, `sunset` | sun crosses the horizon |
+| `dawn`, `dusk` | civil twilight (sun 6° below horizon): first light / last light |
+| `sunset-30m`, `sunrise+1h`, `dusk+1h30m` | with an offset |
 
 Sun times need `location` and follow the seasons; they're computed for each day in `timezone`
 (via [suncalc](https://github.com/mourner/suncalc)) and fire in the minute the event falls in.
@@ -88,29 +112,35 @@ doesn't fire, and a `between` using it counts as not met.
 Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
 telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`.
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
-as is. Dotted paths work: `{{value.brightness}}`.
+as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
 
 ### Secrets from environment variables
 
 Any string in the config can contain `${VAR}`; it is replaced with the environment variable when the config is
 loaded. A missing variable is a startup error. Write `$${` for a literal `${`.
 
-```jsonc
-"mqtt": { "url": "mqtts://broker:8883", "username": "knx", "password": "${MQTT_PASSWORD}" }
-"headers": { "Authorization": "Bearer ${NTFY_TOKEN}" }
+```yaml
+mqtt:
+  url: mqtts://broker:8883
+  username: knx
+  password: ${MQTT_PASSWORD}          # block style: quotes optional
+# inside { } quotes are required:
+#   headers: { Authorization: "Bearer ${NTFY_TOKEN}" }
 ```
 
 Compose: put them in `.env` (gitignored) and uncomment `env_file`. Helm: create a Secret and set `envFrom`.
 
 ### Webhooks
 
-```jsonc
-{ "action": "webhook",
-  "url": "https://ntfy.sh/my-knx-alerts",
-  "method": "POST",                                   // default POST
-  "headers": { "Authorization": "Bearer ${NTFY_TOKEN}", "Title": "KNX" },
-  "body": "Living room is {{value}} °C",              // string: sent as is; object: JSON
-  "timeout": "10s" }                                  // default 10s
+```yaml
+- action: webhook
+  url: https://ntfy.sh/my-knx-alerts
+  method: POST                                     # default POST
+  headers:
+    Authorization: Bearer ${NTFY_TOKEN}
+    Title: KNX
+  body: "Living room is {{value}} °C"              # string: sent as is; object: JSON
+  timeout: 10s                                     # default 10s
 ```
 
 Without `body` the trigger event is sent as JSON (`{"trigger": {...}}`). Non-2xx responses and timeouts fail
@@ -122,8 +152,8 @@ webhooks, IFTTT and the like.
 Drive [WLED](https://kno.wled.ge) LED controllers through their JSON API (`POST http://<host>/json/state`).
 Like a webhook's `url`, the controller's address goes right into the action:
 
-```jsonc
-{ "action": "wled", "host": "192.168.1.50", "on": true }
+```yaml
+- { action: wled, host: 192.168.1.50, on: true }
 ```
 
 | Field | Maps to | |
@@ -145,75 +175,93 @@ runs. A non-2xx response, a timeout or `"success": false` from WLED fails the ac
 
 **On / off** — mirror a KNX switch object (DPT 1.001) to the strip:
 
-```jsonc
-{ "name": "Stripe on/off",
-  "when": { "type": "telegram", "ga": "5/1/1" },
-  "then": [{ "action": "wled", "host": "192.168.1.50", "on": "{{value}}" }] }
+The examples use an anchor for the controller address (`vars: { stripe: &stripe 192.168.1.50 }`, see
+[YAML tips](#yaml-tips)); `host: 192.168.1.50` works just as well.
+
+**On / off** — mirror a KNX switch object (DPT 1.001) to the strip:
+
+```yaml
+- name: Stripe on/off
+  when: { type: telegram, ga: 5/1/1 }
+  then:
+    - { action: wled, host: *stripe, on: "{{value}}" }
 ```
 
 **Toggle** — one push button, react to the press only:
 
-```jsonc
-{ "name": "Stripe toggle",
-  "when": { "type": "telegram", "ga": "5/1/2", "value": true },
-  "then": [{ "action": "wled", "host": "192.168.1.50", "on": "toggle" }] }
+```yaml
+- name: Stripe toggle
+  when: { type: telegram, ga: 5/1/2, value: true }
+  then:
+    - { action: wled, host: *stripe, on: toggle }
 ```
 
 **Scene switch** — KNX scene number (DPT 17.001, 0-based: "scene 1" is `0`) to WLED presets, one rule per scene:
 
-```jsonc
-{ "name": "Scene 1: relax",  "when": { "type": "telegram", "ga": "5/1/3", "value": 0 },
-  "then": [{ "action": "wled", "host": "192.168.1.50", "preset": 1, "transition": "1s" }] },
-{ "name": "Scene 2: movie",  "when": { "type": "telegram", "ga": "5/1/3", "value": 1 },
-  "then": [{ "action": "wled", "host": "192.168.1.50", "preset": 2, "transition": "1s" }] },
-{ "name": "Scene 3: party",  "when": { "type": "telegram", "ga": "5/1/3", "value": 2 },
-  "then": [{ "action": "wled", "host": "192.168.1.50", "preset": 5 }] }
+```yaml
+- name: "Scene 1: relax"
+  when: { type: telegram, ga: 5/1/3, value: 0 }
+  then: [{ action: wled, host: *stripe, preset: 1, transition: 1s }]
+
+- name: "Scene 2: movie"
+  when: { type: telegram, ga: 5/1/3, value: 1 }
+  then: [{ action: wled, host: *stripe, preset: 2, transition: 1s }]
+
+- name: "Scene 3: party"
+  when: { type: telegram, ga: 5/1/3, value: 2 }
+  then: [{ action: wled, host: *stripe, preset: 5 }]
 ```
 
 **Dimming** — absolute from a dimmer/visu slider (DPT 5.001, 0–100 %), or brighter/darker buttons using WLED's
 relative brightness (`"~25"` = +25, `"~-25"` = −25):
 
-```jsonc
-{ "name": "Stripe dimmer",
-  "when": { "type": "telegram", "ga": "5/1/4" },
-  "then": [{ "action": "wled", "host": "192.168.1.50", "brightness": "{{value}}", "transition": 0.5 }] },
-{ "name": "Stripe brighter",
-  "when": { "type": "telegram", "ga": "5/1/5", "value": true },
-  "then": [{ "action": "wled", "host": "192.168.1.50", "state": { "on": true, "bri": "~25" } }] },
-{ "name": "Stripe darker",
-  "when": { "type": "telegram", "ga": "5/1/5", "value": false },
-  "then": [{ "action": "wled", "host": "192.168.1.50", "state": { "bri": "~-25" } }] }
+```yaml
+- name: Stripe dimmer
+  when: { type: telegram, ga: 5/1/4 }
+  then:
+    - { action: wled, host: *stripe, brightness: "{{value}}", transition: 0.5 }
+
+- name: Stripe brighter
+  when: { type: telegram, ga: 5/1/5, value: true }
+  then:
+    - { action: wled, host: *stripe, state: { on: true, bri: "~25" } }
+
+- name: Stripe darker
+  when: { type: telegram, ga: 5/1/5, value: false }
+  then:
+    - { action: wled, host: *stripe, state: { bri: "~-25" } }
 ```
 
 **More** — color + effect, the nightlight, and MQTT-driven colors:
 
-```jsonc
-// doorbell: blink red (effect 1 = Blink)
-{ "action": "wled", "host": "192.168.1.50", "color": "#ff0000", "effect": 1 }
+```yaml
+# doorbell: blink red (effect 1 = Blink)
+- { action: wled, host: *stripe, color: "#ff0000", effect: 1 }
 
-// good night: WLED nightlight fades to off over 30 minutes (mode 1 = fade)
-{ "action": "wled", "host": "192.168.1.50", "state": { "nl": { "on": true, "dur": 30, "mode": 1 } } }
+# good night: WLED nightlight fades to off over 30 minutes (mode 1 = fade)
+- { action: wled, host: *stripe, state: { nl: { on: true, dur: 30, mode: 1 } } }
 
-// any color from MQTT, e.g. Home Assistant publishing "#00ff88" to home/stripe/color
-{ "when": { "type": "mqtt", "topic": "home/stripe/color" },
-  "then": [{ "action": "wled", "host": "192.168.1.50", "on": true, "color": "{{value}}" }] }
+# any color from MQTT, e.g. Home Assistant publishing "#00ff88" to home/stripe/color
+- name: Stripe color from MQTT
+  when: { type: mqtt, topic: home/stripe/color }
+  then:
+    - { action: wled, host: *stripe, on: true, color: "{{value}}" }
 ```
 
-Same controller in many rules? Put the address in an environment variable once and write
-`"host": "${WLED_STRIPE}"` ([env substitution](#secrets-from-environment-variables)).
+Colors need quotes (`"#ff0000"`): in YAML an unquoted `#` starts a comment.
 To react *to* WLED, enable MQTT in WLED and use an `mqtt` trigger.
 
 ### MQTT
 
-```jsonc
-"mqtt": {
-  "url": "mqtt://broker:1883",            // mqtts://, ws://, wss:// also work
-  "username": "knx", "password": "secret", // optional
-  "publishTelegrams": { "prefix": "knx", "retain": true } // optional
-}
+```yaml
+mqtt:
+  url: mqtt://broker:1883                # mqtts://, ws://, wss:// also work
+  username: knx                          # optional
+  password: ${MQTT_PASSWORD}             # optional
+  publishTelegrams: { prefix: knx, retain: true }   # optional
 ```
 
-- **Triggers** (`when.type: "mqtt"`) subscribe automatically.
+- **Triggers** (`when.type: mqtt`) subscribe automatically.
 - **Action** `mqtt`: `payload` defaults to `"{{value}}"`; non-strings are sent as JSON.
 - **publishTelegrams** mirrors every bus telegram (write/response) to `knx/<interface>/<main>/<middle>/<sub>`
   as `{"value":…, "src":…, "event":…, "name":…, "ts":…}`. Retained by default, so subscribers see the last state.
@@ -225,9 +273,11 @@ To react *to* WLED, enable MQTT in WLED and use an `mqtt` trigger.
 
 Add `verify` to a `write` to make sure the actuator actually switched, using its status group address:
 
-```jsonc
-{ "action": "write", "ga": "1/1/2", "value": false,
-  "verify": { "ga": "1/1/12", "timeout": "5s", "retries": 2 } }
+```yaml
+- action: write
+  ga: 1/1/2
+  value: false
+  verify: { ga: 1/1/12, timeout: 5s, retries: 2 }
 ```
 
 Each attempt: write → wait `timeout` for a status telegram (write or response) on `verify.ga` with the expected
@@ -256,23 +306,35 @@ Add `secure` to an interface. KNX/IP Secure runs over **`TunnelTCP`** (secure tu
 (secure routing); there is no secure UDP tunnel. Telegrams to Data Secure group addresses are decrypted and
 encrypted automatically, so rules see plain values as usual.
 
-```jsonc
-// Secure tunnelling with the ETS keyring (recommended: also gives Data Secure keys)
-{ "name": "house", "host": "192.168.1.11", "protocol": "TunnelTCP",
-  "secure": {
-    "keyring": "/secrets/knx/project.knxkeys",
-    "keyringPassword": "${KNX_KEYRING_PASSWORD}",
-    "tunnelAddress": "1.1.254",            // optional: omit to try every tunnel in the keyring
-    "requireDeviceAuthentication": true    // refuse a gateway that can't prove it's the real one
-  } }
+```yaml
+interfaces:
+  # Secure tunnelling with the ETS keyring (recommended: also gives Data Secure keys)
+  - name: house
+    host: 192.168.1.11
+    protocol: TunnelTCP
+    secure:
+      keyring: /secrets/knx/project.knxkeys
+      keyringPassword: ${KNX_KEYRING_PASSWORD}
+      tunnelAddress: 1.1.254               # optional: omit to try every tunnel in the keyring
+      requireDeviceAuthentication: true    # refuse a gateway that can't prove it's the real one
 
-// Secure tunnelling without a keyring (IP channel secured; Data Secure only via groupKeys)
-{ "name": "house", "host": "192.168.1.11", "protocol": "TunnelTCP",
-  "secure": { "tunnelUserId": 2, "tunnelPassword": "${KNX_TUNNEL_PASSWORD}", "tunnelAddress": "1.1.254" } }
+  # Secure tunnelling without a keyring (IP channel secured; Data Secure only via groupKeys)
+  - name: house2
+    host: 192.168.1.12
+    protocol: TunnelTCP
+    secure:
+      tunnelUserId: 2
+      tunnelPassword: ${KNX_TUNNEL_PASSWORD}
+      tunnelAddress: 1.1.254
 
-// Secure routing: keyring must contain the backbone key
-{ "name": "routing", "host": "224.0.23.12", "protocol": "Multicast", "physAddr": "1.1.250",
-  "secure": { "keyring": "/secrets/knx/project.knxkeys", "keyringPassword": "${KNX_KEYRING_PASSWORD}" } }
+  # Secure routing: keyring must contain the backbone key
+  - name: routing
+    host: 224.0.23.12
+    protocol: Multicast
+    physAddr: 1.1.250
+    secure:
+      keyring: /secrets/knx/project.knxkeys
+      keyringPassword: ${KNX_KEYRING_PASSWORD}
 ```
 
 | `secure` field | |
@@ -322,14 +384,14 @@ Helm adds `prometheus.io/scrape` pod annotations by default (`metrics.podAnnotat
 
 | Var | Default | |
 | --- | --- | --- |
-| `CONFIG_PATH` | `./config/config.json` | |
+| `CONFIG_PATH` | `./config/config.yaml` | `.yaml`/`.yml`, or `.json` |
 | `PORT` | `8080` (or `http.port`) | |
 | `TZ` | container default | fallback when config has no `timezone` |
 | `KNX_LOGLEVEL` | `error` | knxultimate internal logs |
 
 ## Deploy
 
-**Docker Compose:** `docker compose up -d --build` (mounts `./config/config.json`).
+**Docker Compose:** `docker compose up -d --build` (mounts `./config/config.yaml`).
 
 **Helm:** config lives in `values.yaml` under `config:` and is rendered into a ConfigMap.
 
@@ -355,13 +417,14 @@ because knxultimate only accepts IP literals. If the name later points to a new 
 
 | Setup | Config |
 | --- | --- |
-| TCP reverse proxy (nginx `stream`, HAProxy `mode tcp`, Traefik TCP router), `ssh -L`, `socat`, k8s Service | `"protocol": "TunnelTCP"`, `host`/`port` of the proxy. The gateway must support KNXnet/IP over TCP (KNX IP Secure-era devices do). |
-| UDP port forward / NAT router / UDP proxy (nginx `stream` with `udp`) | `"protocol": "TunnelUDP"`, `host`/`port` of the forward. Works because of NAT mode (see above). |
-| VPN (WireGuard, OpenVPN, Tailscale) | `host` = gateway IP on the VPN; `"localAddress": "10.8.0.2"` to send from the VPN interface's IP when the machine has several. |
+| TCP reverse proxy (nginx `stream`, HAProxy `mode tcp`, Traefik TCP router), `ssh -L`, `socat`, k8s Service | `protocol: TunnelTCP`, `host`/`port` of the proxy. The gateway must support KNXnet/IP over TCP (KNX IP Secure-era devices do). |
+| UDP port forward / NAT router / UDP proxy (nginx `stream` with `udp`) | `protocol: TunnelUDP`, `host`/`port` of the forward. Works because of NAT mode (see above). |
+| VPN (WireGuard, OpenVPN, Tailscale) | `host` = gateway IP on the VPN; `localAddress: 10.8.0.2` to send from the VPN interface's IP when the machine has several. |
 | Multicast routing | Proxies do not work; the server must be on the KNX IP network (or a multicast-capable VPN). |
 
-```jsonc
-{ "name": "cabin", "host": "knx.cabin.example.com", "port": 13671, "protocol": "TunnelTCP" }
+```yaml
+interfaces:
+  - { name: cabin, host: knx.cabin.example.com, port: 13671, protocol: TunnelTCP }
 ```
 
 Example nginx proxy in front of a gateway:

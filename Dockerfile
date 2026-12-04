@@ -6,7 +6,7 @@ RUN bun install --frozen-lockfile --production
 FROM oven/bun:1-slim
 WORKDIR /app
 ENV NODE_ENV=production \
-    CONFIG_PATH=/config/config.json \
+    CONFIG_PATH=/config/config.yaml \
     PORT=8080
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./

@@ -4,5 +4,10 @@ metadata:
   name: {{ include "knx-actions.fullname" . }}
   labels: {{- include "knx-actions.labels" . | nindent 4 }}
 data:
-  config.json: |
-    {{- .Values.config | toPrettyJson | nindent 4 }}
+  # .Values.config is either a YAML block string (keeps your comments) or a plain object
+  config.yaml: |
+    {{- if kindIs "string" .Values.config }}
+    {{- .Values.config | nindent 4 }}
+    {{- else }}
+    {{- .Values.config | toYaml | nindent 4 }}
+    {{- end }}

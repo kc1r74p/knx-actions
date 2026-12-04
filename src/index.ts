@@ -7,7 +7,7 @@ import { sunToday } from "./sun";
 import { gauge, renderMetrics } from "./metrics";
 import { log } from "./log";
 
-const configPath = process.env.CONFIG_PATH ?? "./config/config.json";
+const configPath = process.env.CONFIG_PATH ?? "./config/config.yaml";
 const config = await loadConfig(configPath);
 log.info(`loaded ${configPath}: ${config.interfaces.length} interface(s), ${config.rules.length} rule(s)`);
 log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local time ${new Date().toString()}`);

@@ -19,7 +19,7 @@ envFrom: []
 env: []
 
 # KNX Secure: mount the ETS keyring from a Secret, reference it in config as
-# "keyring": "/secrets/knx/project.knxkeys" and pass the password via envFrom/env:
+# keyring: /secrets/knx/project.knxkeys and pass the password via envFrom/env:
 #   kubectl create secret generic knx-keyring --from-file=project.knxkeys
 #   kubectl create secret generic knx-actions-secrets --from-literal=KNX_KEYRING_PASSWORD=...
 knxKeyring:
@@ -42,20 +42,24 @@ resources:
 nodeSelector: {}
 tolerations: []
 
-# Rendered as /config/config.json. Mirrors config/config.example.json.
-config:
+# Rendered as /config/config.yaml. Same format as config/config.example.yaml.
+# Write it as a block string (config: |) to keep comments, or as a plain YAML object.
+config: |
   timezone: Europe/Berlin
+
   interfaces:
     - name: house
-      host: 192.168.1.10
+      host: 192.168.1.10          # your KNX/IP interface
       port: 3671
       protocol: TunnelUDP
+
   groupAddresses:
-    "1/1/1": { name: Hallway button, dpt: "1.001" }
-    "1/1/2": { name: Garden light, dpt: "1.001" }
+    1/1/1: { name: Hallway button, dpt: "1.001" }
+    1/1/2: { name: Garden light,   dpt: "1.001" }
+
   rules:
     - name: Hallway button switches garden light
-      when: { type: telegram, ga: "1/1/1", value: true }
+      when: { type: telegram, ga: 1/1/1, value: true }
       then:
-        - { action: write, ga: "1/1/2", value: true }
-        - { action: log, message: "{{src}} pressed {{ga}}" }
+        - { action: write, ga: 1/1/2, value: true }
+        - { action: log, message: "{{src}} pressed {{ga}}" }   # placeholders must be quoted

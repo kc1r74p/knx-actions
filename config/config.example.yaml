@@ -1,0 +1,128 @@
+# knx-actions configuration
+#
+# Copy to config/config.yaml and adapt. Full reference: README.md ("Config").
+#
+# YAML tips:
+#   - Placeholders MUST be quoted:  value: "{{value}}"   (unquoted {{...}} is YAML syntax, not text)
+#   - Group addresses like 1/1/2 and times like 23:30 are fine unquoted.
+#   - ${VAR} anywhere is replaced from the environment at startup (use it for secrets).
+#   - Define a value once with an anchor (&name) and reuse it with an alias (*name), see "vars".
+
+timezone: Europe/Berlin                       # schedules and "between" use this zone
+location: { latitude: 52.52, longitude: 13.405 }  # needed for sunrise/sunset/dawn/dusk
+
+http:
+  port: 8080                                  # /healthz, /status, /metrics
+
+# Ignored by the server: a place to define reusable values with YAML anchors.
+vars:
+  stripe: &stripe 192.168.1.50                # WLED controller in the living room
+  ntfy: &ntfy https://ntfy.sh/my-knx-alerts   # push notifications
+
+# KNX/IP interfaces to listen to and send through.
+interfaces:
+  - name: house
+    host: 192.168.1.10                        # IP or hostname of the KNX/IP interface
+    port: 3671
+    protocol: TunnelUDP                       # TunnelUDP | TunnelTCP | Multicast
+    # KNX Secure (needs TunnelTCP or Multicast):
+    # secure:
+    #   keyring: /secrets/knx/project.knxkeys
+    #   keyringPassword: ${KNX_KEYRING_PASSWORD}
+
+# Optional MQTT broker: mqtt triggers, mqtt actions, and mirroring the bus to knx/<interface>/<ga>.
+mqtt:
+  url: mqtt://localhost:1883
+  # username: knx
+  # password: ${MQTT_PASSWORD}
+  publishTelegrams: { prefix: knx, retain: true }
+
+# Datapoint types per group address (from your ETS project). Needed to decode values and to write.
+groupAddresses:
+  1/1/1:  { name: Hallway button,             dpt: "1.001" }
+  1/1/2:  { name: Garden light,               dpt: "1.001" }
+  1/1/12: { name: Garden light status,        dpt: "1.001" }
+  2/1/1:  { name: Living room temperature,    dpt: "9.001" }
+  3/1/1:  { name: Blinds living room,         dpt: "1.008" }
+  4/1/1:  { name: Living room dimmer,         dpt: "5.001" }
+  5/1/1:  { name: LED stripe on/off,          dpt: "1.001" }
+  5/1/3:  { name: LED stripe scene,           dpt: "17.001" }
+  5/1/5:  { name: LED stripe brighter/darker, dpt: "1.007" }
+
+# Rules: WHEN (trigger) -> IF (optional conditions) -> THEN (actions, run in order).
+rules:
+
+  # --- Lights & bus --------------------------------------------------------------------------
+
+  - name: Hallway button switches garden light (only at night)
+    when: { type: telegram, interface: house, ga: 1/1/1, value: true }
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+      - { action: log, message: "{{src}} pressed {{ga}} -> garden light on" }
+
+  - name: MQTT switches garden light (e.g. from Home Assistant)
+    when: { type: mqtt, topic: home/garden/light/set }
+    then:
+      - { action: write, ga: 1/1/2, value: "{{value}}" }   # payload true/false goes straight to KNX
+
+  - name: Garden light off at 23:30 on weekdays
+    when: { type: schedule, at: "23:30" }
+    if: { days: [mon, tue, wed, thu, fri] }
+    then:
+      - action: write
+        interface: house
+        ga: 1/1/2
+        value: false
+        verify:                               # make sure the relay really switched
+          ga: 1/1/12                          # its status feedback object
+          timeout: 5s
+          retries: 2
+          onFail:
+            - { action: webhook, url: *ntfy, body: "Garden light stuck: {{error}}" }
+
+  # --- Blinds & climate -----------------------------------------------------------------------
+
+  - name: Too hot - close blinds and notify
+    when: { type: telegram, ga: 2/1/1, above: 26 }
+    cooldown: 2h                              # at most once every 2 hours
+    then:
+      - { action: write, ga: 3/1/1, value: true }
+      - { action: webhook, url: *ntfy, body: "Living room is {{value}} °C, closing blinds" }
+
+  - name: Close blinds 15 minutes after sunset
+    when: { type: schedule, at: sunset+15m }
+    then:
+      - { action: write, ga: 3/1/1, value: true }
+
+  # --- WLED LED stripe ------------------------------------------------------------------------
+
+  - name: WLED stripe on/off                  # mirrors the KNX switch object
+    when: { type: telegram, ga: 5/1/1 }
+    then:
+      - { action: wled, host: *stripe, on: "{{value}}" }
+
+  - name: "WLED scene 1: relax"               # KNX scenes are 0-based: scene 1 = 0
+    when: { type: telegram, ga: 5/1/3, value: 0 }
+    then:
+      - { action: wled, host: *stripe, preset: 1, transition: 1s }
+
+  - name: "WLED scene 2: party"
+    when: { type: telegram, ga: 5/1/3, value: 1 }
+    then:
+      - { action: wled, host: *stripe, preset: 5 }
+
+  - name: WLED dimming from the living room dimmer (0-100 %)
+    when: { type: telegram, ga: 4/1/1 }
+    then:
+      - { action: wled, host: *stripe, brightness: "{{value}}", color: "#ffb46b", transition: 0.5 }
+
+  - name: WLED brighter
+    when: { type: telegram, ga: 5/1/5, value: true }
+    then:
+      - { action: wled, host: *stripe, state: { on: true, bri: "~25" } }   # relative: +25
+
+  - name: WLED darker
+    when: { type: telegram, ga: 5/1/5, value: false }
+    then:
+      - { action: wled, host: *stripe, state: { bri: "~-25" } }            # relative: -25
