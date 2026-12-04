@@ -59,6 +59,7 @@ Full notes: `node_modules/knxultimate/AGENTS.md`. The important ones:
 ## CI / releases
 
 - `.github/workflows/ci.yml`: PRs run tests + typecheck + licenses + cli tests + helm lint + docker build; every push to `main` also releases: next version `X.Y.<patch+1>` (X.Y from package.json `version`, patch from the last `vX.Y.*` tag), multi-arch image and Helm chart to GHCR, then the git tag. Bump minor/major only via package.json.
+- Dependabot (`.github/dependabot.yml`: bun `/` and `/cli`, docker, github-actions) + the `automerge` job: green Dependabot PRs merge themselves; runtime-dependency majors are held for a human (`HOLD_RUNTIME_MAJORS`). A daily scheduled run releases untagged `main` (merges via `GITHUB_TOKEN` don't trigger workflows). The Bun version comes from the Dockerfile `FROM oven/bun:<x.y.z>-slim` (pinned so Dependabot can bump it); keep it pinned.
 - The image gets the version as build arg `VERSION` → env `APP_VERSION` (startup log, `/status`).
 
 ## Deploy constraints

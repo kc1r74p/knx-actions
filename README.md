@@ -98,7 +98,7 @@ Details and options: [cli/README.md](cli/README.md).
 - **[Config](#config):** [YAML tips](#yaml-tips) · [Times](#times) · [Placeholders](#placeholders) · [Secrets](#secrets-from-environment-variables)
 - **Actions and integrations:** [Webhooks](#webhooks) · [WLED](#wled) · [Philips Hue](#philips-hue) · [MQTT](#mqtt) · [Home Assistant](#home-assistant) · [Shelly, Zigbee2MQTT, Tasmota, push](#recipes-shelly-zigbee2mqtt-tasmota-push-messages) · [DALI](#dali)
 - **KNX:** [Verified writes](#verified-writes) · [KNX Secure](#knx-secure)
-- **Running it:** [HTTP](#http) · [Env](#env) · [Deploy](#deploy) · [Proxies and tunnels](#proxies-port-forwards-and-tunnels) · [Caveats](#caveats-poc) · [Dev](#dev)
+- **Running it:** [HTTP](#http) · [Env](#env) · [Deploy](#deploy) · [Proxies and tunnels](#proxies-port-forwards-and-tunnels) · [Caveats](#caveats-poc) · [Maintenance](#maintenance) · [Dev](#dev)
 
 ## Config
 
@@ -785,6 +785,33 @@ HTTP and SOCKS proxies are not supported. For those, run a tunnel (e.g. `ssh -L`
   A wrong keyring password is logged and retried every 5s (auto-reconnect); watch `knx_actions_interface_connected`.
 - Cooldowns are kept in memory: a restart clears them.
 - Config is read once at startup; restart to reload (Helm does this automatically on config change).
+
+## Maintenance
+
+Meant to run without a maintainer:
+
+- **Dependabot** ([.github/dependabot.yml](.github/dependabot.yml)) proposes updates weekly: npm packages of the
+  server and the importer, the Docker base image (which also sets the Bun version CI uses) and GitHub Actions.
+- **Auto-merge:** when CI is green (tests, typecheck, license check, helm lint, image build), the update is merged
+  automatically. Exception: major updates of runtime dependencies (knxultimate, mqtt, suncalc) get a comment and
+  wait for a human, because no test can replace a real KNX bus. Set `HOLD_RUNTIME_MAJORS: "false"` in
+  [ci.yml](.github/workflows/ci.yml) to merge those too.
+- **Release:** every merged change is released as a new patch version (image + Helm chart + git tag). A daily run
+  re-tests `main` and releases anything not released yet, which covers merges that don't trigger workflows themselves.
+- **License guard:** an update that pulls in a non-permissive license fails `bun run licenses`, so it isn't merged.
+
+**One-time setup on GitHub** (repository *Settings*):
+
+1. *Code security*: enable **Dependabot alerts** and **Dependabot security updates** (security fixes then come
+   immediately instead of weekly, and go through the same auto-merge).
+2. Optional but recommended, *Secrets and variables → Dependabot*: add `AUTOMERGE_TOKEN`, a fine-grained personal
+   access token for this repository with read/write on *Contents*, *Pull requests* and *Workflows*. Without it,
+   GitHub Actions updates (they change `.github/workflows`) can't be merged automatically and get a comment
+   instead, and other merges are released by the daily run rather than immediately.
+3. After the first release: make the `knx-actions` image and chart packages **public** (*Packages*).
+
+Things that still need a person: held major updates, a failing CI run (Dependabot rebases and retries, but a real
+break needs a fix), and renewing `AUTOMERGE_TOKEN` before it expires.
 
 ## License
 

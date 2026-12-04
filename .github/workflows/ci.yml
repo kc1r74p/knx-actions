@@ -1,10 +1,14 @@
-# CI + release.
-#   Pull requests: tests, typecheck, license check, Docker build (not pushed).
-#   Push to main:  the same, then a new version is tagged automatically and released:
+# CI + release + dependency auto-merge. Hands-off by design:
+#   Pull requests:  tests, typecheck, license check, importer CLI, helm lint, Docker build (not pushed).
+#   Dependabot PRs: merged automatically once all of that is green (see "automerge" for the policy).
+#   main (push, daily schedule, manual): if HEAD isn't released yet, release it:
 #     - git tag vX.Y.Z (X.Y from package.json "version", Z = next patch for that X.Y)
 #     - image ghcr.io/<owner>/knx-actions:{X.Y.Z, X.Y, latest, sha-<short>} for amd64 + arm64
 #     - Helm chart oci://ghcr.io/<owner>/charts/knx-actions:X.Y.Z (appVersion X.Y.Z)
+#   The daily run matters: merges done by the workflow token don't trigger new workflow runs, so
+#   auto-merged dependency updates are released by the next scheduled run (and main is re-tested daily).
 #   Bump major/minor by editing "version" in package.json (e.g. 0.2.0); patches count up by themselves.
+#   Bun version: taken from the Dockerfile base image (one place, bumped by Dependabot).
 
 name: ci
 
@@ -12,6 +16,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "23 4 * * *" # daily: re-test main, release unreleased commits (e.g. auto-merged updates)
   workflow_dispatch:
 
 permissions:
@@ -22,13 +28,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: bun version from the Dockerfile
+        id: bun
+        run: echo "version=$(sed -nE 's|^FROM oven/bun:([0-9.]+).*|\1|p' Dockerfile | head -n1)" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.8" # keep in step with the local toolchain
+          bun-version: ${{ steps.bun.outputs.version }}
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test
-      - run: bun run licenses
+      - run: bun run licenses # new/updated deps must stay permissively licensed
       - name: importer CLI
         working-directory: cli
         run: bun install --frozen-lockfile && bun run typecheck && bun test
@@ -50,32 +59,92 @@ jobs:
           build-args: VERSION=pr-${{ github.event.number }}
           cache-from: type=gha
 
-  release:
+  # Dependabot PRs merge themselves when test + build pass. Policy:
+  #   patch/minor: always. major: GitHub Actions, Docker base image and dev dependencies too;
+  #   major updates of runtime dependencies (knxultimate, mqtt, ...) get a comment and wait for a human,
+  #   because tests can't catch every behaviour change against real KNX hardware.
+  #   To merge those as well, set HOLD_RUNTIME_MAJORS to "false".
+  # Optional Dependabot secret AUTOMERGE_TOKEN (fine-grained PAT: contents + pull requests + workflows, read/write):
+  #   - needed to merge updates that touch .github/workflows (GitHub Actions bumps): GITHUB_TOKEN may not;
+  #   - merges made with it trigger the release right away instead of at the next daily run.
+  automerge:
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      HOLD_RUNTIME_MAJORS: "true"
+      PR: ${{ github.event.pull_request.html_url }}
+      GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: dependabot/fetch-metadata@v2
+        id: meta
+      - name: merge or hold
+        env:
+          UPDATE: ${{ steps.meta.outputs.update-type }}
+          DEPTYPE: ${{ steps.meta.outputs.dependency-type }}
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
+          DEPS: ${{ steps.meta.outputs.dependency-names }}
+        run: |
+          echo "update=$UPDATE type=$DEPTYPE ecosystem=$ECOSYSTEM deps=$DEPS"
+          if [ "$UPDATE" = "version-update:semver-major" ] && [ "$HOLD_RUNTIME_MAJORS" = "true" ] \
+             && [ "$DEPTYPE" = "direct:production" ] && [ "$ECOSYSTEM" != "github_actions" ] && [ "$ECOSYSTEM" != "docker" ]; then
+            gh pr comment "$PR" --body "Major update of a runtime dependency ($DEPS): CI is green, but please check the changelog and merge by hand (or set HOLD_RUNTIME_MAJORS=false in ci.yml)."
+            exit 0
+          fi
+          if ! gh pr merge "$PR" --squash --delete-branch; then
+            gh pr comment "$PR" --body "CI is green but auto-merge failed. Updates that change .github/workflows need the AUTOMERGE_TOKEN Dependabot secret (see README, Maintenance). Please merge by hand."
+            exit 1
+          fi
+
+  # decide whether main needs a release (HEAD not tagged yet) and which version it gets
+  version:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.v.outputs.release }}
+      version: ${{ steps.v.outputs.version }}
+      series: ${{ steps.v.outputs.series }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # all tags
+      - id: v
+        run: |
+          if git tag --points-at HEAD | grep -q '^v'; then
+            echo "HEAD is already released as $(git tag --points-at HEAD | grep '^v'), nothing to do"
+            echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          base=$(jq -r .version package.json)          # e.g. 0.1.0 -> series 0.1
+          series=${base%.*}
+          last=$(git tag --list "v${series}.*" --sort=-v:refname | head -n1)
+          if [ -z "$last" ]; then next="${base}"; else next="${series}.$(( ${last##*.} + 1 ))"; fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+          echo "version=${next}" >> "$GITHUB_OUTPUT"
+          echo "series=${series}" >> "$GITHUB_OUTPUT"
+          echo "release ${next} (last tag: ${last:-none})"
+
+  release:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     concurrency: release # one version number at a time
     permissions:
       contents: write # push the version tag
       packages: write # push image + chart to ghcr.io
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      SERIES: ${{ needs.version.outputs.series }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # all tags, to find the last version
-
-      - name: next version
-        id: v
+      - id: names
         run: |
-          base=$(jq -r .version package.json)          # e.g. 0.1.0 -> series 0.1
-          series=${base%.*}
-          last=$(git tag --list "v${series}.*" --sort=-v:refname | head -n1)
-          if [ -z "$last" ]; then next="${base}"; else next="${series}.$(( ${last##*.} + 1 ))"; fi
-          echo "version=${next}" >> "$GITHUB_OUTPUT"
-          echo "series=${series}" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/knx-actions" >> "$GITHUB_OUTPUT"
-          echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "charts=oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts" >> "$GITHUB_OUTPUT"
-          echo "release ${next} (last tag: ${last:-none})"
+          echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -90,15 +159,15 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ steps.v.outputs.version }}
+          build-args: VERSION=${{ env.VERSION }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           tags: |
-            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
-            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.series }}
-            ${{ steps.v.outputs.image }}:latest
-            ${{ steps.v.outputs.image }}:sha-${{ steps.v.outputs.short }}
+            ${{ steps.names.outputs.image }}:${{ env.VERSION }}
+            ${{ steps.names.outputs.image }}:${{ env.SERIES }}
+            ${{ steps.names.outputs.image }}:latest
+            ${{ steps.names.outputs.image }}:sha-${{ steps.names.outputs.short }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -106,14 +175,14 @@ jobs:
       - name: helm chart
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm package helm/knx-actions --version "${{ steps.v.outputs.version }}" --app-version "${{ steps.v.outputs.version }}" -d dist
-          helm push "dist/knx-actions-${{ steps.v.outputs.version }}.tgz" "${{ steps.v.outputs.charts }}"
+          helm package helm/knx-actions --version "$VERSION" --app-version "$VERSION" -d dist
+          helm push "dist/knx-actions-$VERSION.tgz" "${{ steps.names.outputs.charts }}"
 
       # tag last: if a push above fails, the version number is retried on the next run
       - name: tag
         run: |
-          git tag "v${{ steps.v.outputs.version }}" "${{ github.sha }}"
-          git push origin "v${{ steps.v.outputs.version }}"
-          echo "### released v${{ steps.v.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- image: \`${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- chart: \`${{ steps.v.outputs.charts }}/knx-actions --version ${{ steps.v.outputs.version }}\`" >> "$GITHUB_STEP_SUMMARY"
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "v$VERSION"
+          echo "### released v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "- image: \`${{ steps.names.outputs.image }}:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- chart: \`${{ steps.names.outputs.charts }}/knx-actions --version $VERSION\`" >> "$GITHUB_STEP_SUMMARY"

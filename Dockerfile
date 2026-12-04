@@ -1,9 +1,9 @@
-FROM oven/bun:1-slim AS deps
+FROM oven/bun:1.3.8-slim AS deps
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production
 
-FROM oven/bun:1-slim
+FROM oven/bun:1.3.8-slim
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="knx-actions" \
       org.opencontainers.image.description="KNX automation rules server" \
