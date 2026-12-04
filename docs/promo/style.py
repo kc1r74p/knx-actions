@@ -285,17 +285,13 @@ def sleeper(img: Image.Image, head, x1: float, top: float, bottom: float, breath
     # (lies ON the sheet: flat bottom at the mattress top, nothing hangs over the sheet's edge)
     d.rounded_rectangle((hx + 18 * s, top - 58 * s - 6 * breathe * s, xs + 40 * s, top), radius=28 * s,
                         fill=shirt, outline=INK, width=OUTLINE, corners=(True, True, False, False))
-    # head in profile on the pillow, face turned up to the ceiling (forehead left, chin right)
-    r = 40 * s
-    nx, ny = hx + 2 * s, hy - r + 2 * s  # nose on top
-    d.ellipse((nx - 10 * s, ny - 12 * s, nx + 10 * s, ny + 8 * s), fill=SKIN, outline=INK, width=4)
+    # same head as style.person (skin circle, black hair cap, closed-eye arc, "o" mouth), turned so the
+    # crown points to the headboard and the face points up at the ceiling
+    r = 42 * s
     d.ellipse((hx - r, hy - r, hx + r, hy + r), fill=SKIN, outline=INK, width=OUTLINE)
-    d.ellipse((nx - 7 * s, ny - 9 * s, nx + 7 * s, ny + 8 * s), fill=SKIN)  # merge nose into the head
-    d.chord((hx - r - 2 * s, hy - r - 2 * s, hx + r + 2 * s, hy + r + 2 * s), 85, 228, fill=INK)  # hair: back of the head, on the pillow
-    # features all along the upper edge: eye left of the nose, mouth right of it (toward the chin)
-    d.arc((hx - 22 * s, hy - 34 * s, hx - 6 * s, hy - 20 * s), 0, 180, fill=INK, width=5)  # closed eye
-    d.ellipse((hx + 17 * s, hy - 32 * s, hx + 26 * s, hy - 22 * s), fill=INK)  # small open mouth
-    d.ellipse((hx + 2 * s, hy - 16 * s, hx + 18 * s, hy - 8 * s), fill=lerp_color(SKIN, RED, 0.35))  # blush
+    d.chord((hx - r - 4 * s, hy - r - 2 * s, hx + 18 * s, hy + r + 2 * s), 90, 270, fill=INK)  # hair
+    d.arc((hx - 2 * s, hy - 30 * s, hx + 16 * s, hy - 16 * s), 0, 180, fill=INK, width=4)  # closed eye
+    d.ellipse((hx + 18 * s, hy - 12 * s, hx + 30 * s, hy + 2 * s), outline=INK, width=4)  # "o" mouth
     # blanket with the body's silhouette
     pts = [(xs + i * L / 40, blanket_y(xs + i * L / 40)) for i in range(41)]
     poly = [(xs, bottom)] + pts + [(x1, bottom)]
