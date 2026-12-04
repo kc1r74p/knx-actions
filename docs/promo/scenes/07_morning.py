@@ -129,8 +129,7 @@ def bed(img, lying):
     d.rectangle((bx0, 490, bx1, 545), fill=WHITE, outline=INK, width=OUTLINE)
     d.rounded_rectangle((bx0 + 16, 440, bx0 + 140, 496), radius=24, fill=WHITE, outline=INK, width=OUTLINE)
     if lying:
-        person(img, 260, 475, 0.95, lying=True, eyes_closed=True)
-        d.rounded_rectangle((bx0 + 135, 448, bx1 + 6, 540), radius=30, fill=BLUE, outline=INK, width=OUTLINE)
+        sleeper(img, (bx0 + 78, 452), bx1 + 6, 492, 540, s=0.95)
     else:  # blanket thrown back
         d.rounded_rectangle((bx0 + 250, 470, bx1 + 6, 540), radius=26, fill=BLUE, outline=INK, width=OUTLINE)
 

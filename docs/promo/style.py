@@ -261,6 +261,51 @@ def person(img: Image.Image, x: float, y: float, scale: float = 1.0, shirt=BLUE,
     _face(d, hx + facing * 10 * s, hy + 6 * s, s, facing, eyes_closed, mouth)
 
 
+def sleeper(img: Image.Image, head, x1: float, top: float, bottom: float, breathe: float = 0.0, s: float = 1.0,
+            shirt=PURPLE, blanket=BLUE):
+    """
+    Person asleep on their back: head on the pillow at `head` (center), pyjama shoulder, a blanket that shows
+    the body (chest, knees, feet) from the shoulder to x1, one arm resting on top. top/bottom: mattress top and
+    where the blanket ends. breathe 0..1 lifts the chest.
+    """
+    d = ImageDraw.Draw(img)
+    hx, hy = head
+    xs = hx + 58 * s  # blanket hem (chest)
+    L = x1 - xs
+
+    def bump(u, c, w):
+        return math.exp(-((u - c) / w) ** 2)
+
+    def blanket_y(x):
+        u = clamp((x - xs) / L)
+        h = 26 + (30 + 8 * breathe) * bump(u, 0.14, 0.22) + 10 * bump(u, 0.45, 0.2) + 16 * bump(u, 0.7, 0.13) + 22 * bump(u, 0.93, 0.1)
+        return top - h * s
+
+    # pyjama torso/shoulder peeking out between head and blanket
+    d.rounded_rectangle((hx + 18 * s, top - 58 * s - 6 * breathe * s, xs + 40 * s, top + 16 * s), radius=28 * s,
+                        fill=shirt, outline=INK, width=OUTLINE)
+    # head resting on the pillow
+    d.ellipse((hx - 40 * s, hy - 40 * s, hx + 40 * s, hy + 40 * s), fill=SKIN, outline=INK, width=OUTLINE)
+    d.chord((hx - 42 * s, hy - 44 * s, hx + 42 * s, hy + 16 * s), 180, 360, fill=INK)  # hair
+    _face(d, hx, hy + 4 * s, s * 0.95, 1, True, "o")
+    for ex in (-26, 26):  # sleepy blush
+        d.ellipse((hx + (ex - 8) * s, hy + 10 * s, hx + (ex + 8) * s, hy + 18 * s), fill=lerp_color(SKIN, RED, 0.35))
+    # blanket with the body's silhouette
+    pts = [(xs + i * L / 40, blanket_y(xs + i * L / 40)) for i in range(41)]
+    poly = [(xs, bottom)] + pts + [(x1, bottom)]
+    d.polygon(poly, fill=blanket)
+    d.line(poly + [poly[0]], fill=INK, width=OUTLINE, joint="curve")
+    hem = lerp_color(blanket, WHITE, 0.45)  # turned-down top edge
+    d.rounded_rectangle((xs - 6 * s, blanket_y(xs) - 4 * s, xs + 30 * s, bottom), radius=12 * s, fill=hem, outline=INK, width=4)
+    # arm resting on the blanket: shoulder -> elbow -> hand
+    p0 = (xs + 8 * s, top - 40 * s)
+    p1 = (xs + 52 * s, blanket_y(xs + 52 * s) + 26 * s)
+    p2 = (xs + 98 * s, blanket_y(xs + 98 * s) + 12 * s)
+    for w, col in ((26 * s, INK), (16 * s, shirt)):
+        d.line((*p0, *p1, *p2), fill=col, width=int(w), joint="curve")
+    d.ellipse((p2[0] - 14 * s, p2[1] - 12 * s, p2[0] + 14 * s, p2[1] + 12 * s), fill=SKIN, outline=INK, width=4)
+
+
 def _face(d, x, y, s, facing, closed, mouth):
     for ex in (-16, 16):
         if closed:

@@ -39,43 +39,48 @@ def thick(d, p0, p1, w, col):
         d.ellipse((p[0] - r, p[1] - r, p[0] + r, p[1] + r), fill=col)
 
 
-def switch_buddy(img, cx, cy, s, flex, smirk=True):
-    """Cartoon KNX push button with face and arms flexing (flex 0..1)."""
+def box_buddy(img, cx, cy, s, wave):
+    """The knx-actions green box as a cute mascot: big sparkly eyes, blush, stubby legs, one arm waving (wave -1..1)."""
     d = ImageDraw.Draw(img)
-    # legs
+    bw, bh = 120 * s, 100 * s  # half width / height of the box
+    # stubby legs
     for sx in (-1, 1):
-        d.line((cx + sx * 34 * s, cy + 100 * s, cx + sx * 46 * s, cy + 178 * s), fill=INK, width=int(14 * s))
-        d.ellipse((cx + sx * 46 * s - 26 * s, cy + 166 * s, cx + sx * 46 * s + 26 * s, cy + 190 * s), fill=INK)
-    # arms (behind plate at the shoulder)
-    for sx in (-1, 1):
-        sh = (cx + sx * 70 * s, cy - 5 * s)
-        el = (cx + sx * 165 * s, cy + 10 * s - flex * 10 * s)
-        hand = (cx + sx * (150 - flex * 15) * s, cy - (60 + flex * 50) * s)
-        thick(d, sh, el, 26 * s, WHITE)
-        # biceps bump
-        bx, by = (sh[0] + el[0]) / 2, (sh[1] + el[1]) / 2 - (14 + flex * 16) * s
-        br = (22 + flex * 14) * s
-        d.ellipse((bx - br - 6, by - br - 6, bx + br + 6, by + br * 0.8 + 6), fill=INK)
-        d.ellipse((bx - br, by - br, bx + br, by + br * 0.8), fill=WHITE)
-        thick(d, el, hand, 24 * s, WHITE)
-        fr = 26 * s
-        d.ellipse((hand[0] - fr, hand[1] - fr, hand[0] + fr, hand[1] + fr), fill=WHITE, outline=INK, width=OUTLINE)
-    # plate
-    d.rounded_rectangle((cx - 88 * s + 8, cy - 118 * s + 8, cx + 88 * s + 8, cy + 118 * s + 8), radius=20 * s, fill=INK)
-    d.rounded_rectangle((cx - 88 * s, cy - 118 * s, cx + 88 * s, cy + 118 * s), radius=20 * s, fill=WHITE, outline=INK, width=OUTLINE)
-    d.rounded_rectangle((cx - 60 * s, cy - 88 * s, cx + 60 * s, cy + 88 * s), radius=12 * s, fill=YELLOW, outline=INK, width=OUTLINE)
-    # face
-    for ex, brow in ((-24, -1), (24, 1)):
-        x = cx + ex * s
-        d.ellipse((x - 10 * s, cy - 38 * s, x + 10 * s, cy - 14 * s), fill=INK)
-        lift = 14 * s if (smirk and brow == 1) else 0
-        d.line((x - 16 * s, cy - 52 * s - lift + brow * 4 * s, x + 16 * s, cy - 52 * s - lift - brow * 4 * s), fill=INK, width=int(7 * s))
-    # cheeky smirk
-    d.arc((cx - 30 * s, cy - 6 * s, cx + 34 * s, cy + 40 * s), 15, 150, fill=INK, width=int(7 * s))
-    d.line((cx + 26 * s, cy + 18 * s, cx + 38 * s, cy + 10 * s), fill=INK, width=int(6 * s))
-    # blush
-    for ex in (-38, 38):
-        d.ellipse((cx + ex * s - 10 * s, cy + 4 * s, cx + ex * s + 10 * s, cy + 14 * s), fill=lerp_color(YELLOW, RED, 0.5))
+        lx = cx + sx * 48 * s
+        d.rounded_rectangle((lx - 16 * s, cy + bh - 10 * s, lx + 16 * s, cy + bh + 52 * s), radius=10 * s, fill=GREEN, outline=INK, width=OUTLINE)
+        d.ellipse((lx - 30 * s, cy + bh + 38 * s, lx + 26 * s, cy + bh + 66 * s), fill=INK)
+    # arms: left one rests on the hip, right one waves hello
+    thick(d, (cx - bw + 6 * s, cy + 20 * s), (cx - bw - 38 * s, cy + 58 * s), 18 * s, GREEN)
+    d.ellipse((cx - bw - 58 * s, cy + 40 * s, cx - bw - 22 * s, cy + 76 * s), fill=GREEN, outline=INK, width=OUTLINE)
+    sh = (cx + bw - 6 * s, cy + 10 * s)
+    ang = -math.pi / 2 + 0.55 + 0.35 * wave  # mostly up, swinging
+    hand = (sh[0] + 92 * s * math.cos(ang), sh[1] + 92 * s * math.sin(ang))
+    thick(d, sh, hand, 18 * s, GREEN)
+    d.ellipse((hand[0] - 20 * s, hand[1] - 20 * s, hand[0] + 20 * s, hand[1] + 20 * s), fill=GREEN, outline=INK, width=OUTLINE)
+    for k in range(2):  # little wave lines next to the hand
+        r = (34 + 14 * k) * s
+        d.arc((hand[0] - r, hand[1] - r, hand[0] + r, hand[1] + r), -60 + 25 * wave, -10 + 25 * wave, fill=INK, width=int(5 * s))
+    # antenna with a bobbing ball
+    ax, atop = cx + 40 * s, cy - bh - 46 * s + 4 * wave * s
+    d.line((ax, cy - bh, ax, atop), fill=INK, width=int(6 * s))
+    d.ellipse((ax - 13 * s, atop - 13 * s, ax + 13 * s, atop + 13 * s), fill=YELLOW, outline=INK, width=int(5 * s))
+    # the box (same look as the server box in the story, rounded a bit)
+    d.rounded_rectangle((cx - bw + 9, cy - bh + 9, cx + bw + 9, cy + bh + 9), radius=22 * s, fill=INK)
+    d.rounded_rectangle((cx - bw, cy - bh, cx + bw, cy + bh), radius=22 * s, fill=GREEN, outline=INK, width=OUTLINE)
+    # big round eyes with sparkles
+    for ex in (-42, 42):
+        x, y = cx + ex * s, cy - 38 * s
+        d.ellipse((x - 30 * s, y - 32 * s, x + 30 * s, y + 32 * s), fill=WHITE, outline=INK, width=OUTLINE)
+        d.ellipse((x - 18 * s, y - 14 * s, x + 18 * s, y + 24 * s), fill=INK)
+        d.ellipse((x - 10 * s, y - 8 * s, x + 2 * s, y + 4 * s), fill=WHITE)
+        d.ellipse((x + 5 * s, y + 8 * s, x + 11 * s, y + 14 * s), fill=WHITE)
+    # happy open mouth + blush
+    d.chord((cx - 22 * s, cy - 6 * s, cx + 22 * s, cy + 34 * s), 0, 180, fill=INK)
+    d.chord((cx - 12 * s, cy + 14 * s, cx + 12 * s, cy + 32 * s), 0, 180, fill=lerp_color(RED, WHITE, 0.3))
+    for ex in (-80, 80):
+        d.ellipse((cx + (ex - 16) * s, cy + 2 * s, cx + (ex + 16) * s, cy + 18 * s), fill=lerp_color(RED, WHITE, 0.45))
+    f = font(int(30 * s), "sfx")
+    w = d.textlength("knx-actions", font=f)
+    d.text((cx - w / 2, cy + bh - 52 * s), "knx-actions", font=f, fill=INK)
 
 
 def frame(t: float) -> Image.Image:
@@ -95,11 +100,12 @@ def frame(t: float) -> Image.Image:
     burst(img, "", (cx, cy), radius=380, color=YELLOW, scale=pop(t, 0.0, 0.3), spikes=18, rot=t * 0.2)
     sfx_text(img, [("knx", RED), ("-actions", WHITE)], (cx, cy - 10), 170, scale=pop(t, 0.08, 0.35), rot=6)
 
-    # beat 2 (0.4-0.75): cocky switch buddy slides up on the right, then flexes gently
+    # beat 2 (0.4-0.75): the knx-actions box hops up on the right and waves hello
     up = progress(t, 0.4, 0.75)
     if up > 0:
-        flex = 0.5 - 0.5 * math.cos((t - 0.75) * 7) if t > 0.75 else 0.0
-        switch_buddy(img, 1080, lerp(H + 260, 400, up) - flex * 6, 0.95, flex)
+        wave = math.sin((t - 0.75) * 9) if t > 0.75 else 0.0
+        hop = abs(math.sin((t - 0.75) * 4.5)) * 8 if t > 0.75 else 0.0
+        box_buddy(img, 1075, lerp(H + 260, 380, up) - hop, 0.95, wave)
 
     # beat 3 (0.7-0.95): the one line of copy; hold everything from ~1.0s to 2.0s
     cp = progress(t, 0.7, 0.95)

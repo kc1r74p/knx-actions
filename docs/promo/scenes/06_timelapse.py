@@ -135,9 +135,8 @@ def frame(t: float) -> Image.Image:
     d.rectangle((bx1 - 20, 520, bx1 + 10, 620), fill=dark, outline=INK, width=OUTLINE)
     d.rectangle((bx0, 500, bx1, 570), fill=WHITE, outline=INK, width=OUTLINE)
     d.rounded_rectangle((bx0 + 20, 445, bx0 + 150, 505), radius=26, fill=WHITE, outline=INK, width=OUTLINE)
-    breathe = 4 * math.sin(t * 3.0)
-    person(img, 315, 480, 1.0, lying=True, eyes_closed=True)
-    d.rounded_rectangle((bx0 + 145, 455 - breathe, bx1 + 6, 560), radius=30, fill=BLUE, outline=INK, width=OUTLINE)
+    breathe = 0.5 + 0.5 * math.sin(t * 3.0)
+    sleeper(img, (bx0 + 85, 458), bx1 + 6, 502, 560, breathe)
     for i in range(3):  # light zzz (readable on the dark night wall)
         ph = (t * 0.6 + i / 3) % 1.0
         f = font(int(64 - i * 14), "sfx")
