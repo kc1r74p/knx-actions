@@ -1,5 +1,6 @@
 {
   "timezone": "Europe/Berlin",
+  "location": { "latitude": 52.52, "longitude": 13.405 },
   "http": { "port": 8080 },
   "interfaces": [
     { "name": "house", "host": "192.168.1.10", "port": 3671, "protocol": "TunnelUDP" }
@@ -24,7 +25,7 @@
     {
       "name": "Hallway button switches garden light (only at night)",
       "when": { "type": "telegram", "interface": "house", "ga": "1/1/1", "value": true },
-      "if": { "between": ["18:00", "06:00"] },
+      "if": { "between": ["sunset", "sunrise"] },
       "then": [
         { "action": "write", "ga": "1/1/2", "value": true },
         { "action": "log", "message": "{{src}} pressed {{ga}} -> garden light on" }
@@ -38,6 +39,11 @@
         { "action": "write", "ga": "3/1/1", "value": true },
         { "action": "webhook", "url": "https://ntfy.sh/my-knx-alerts", "body": "Living room is {{value}} °C, closing blinds" }
       ]
+    },
+    {
+      "name": "Close blinds 15 minutes after sunset",
+      "when": { "type": "schedule", "at": "sunset+15m" },
+      "then": [{ "action": "write", "ga": "3/1/1", "value": true }]
     },
     {
       "name": "Garden light off at 23:30 on weekdays",

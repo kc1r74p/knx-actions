@@ -3,6 +3,7 @@ import { KnxHub } from "./knx";
 import { RuleEngine, startScheduler } from "./rules";
 import { MqttBridge } from "./mqtt";
 import type { ActionContext } from "./actions";
+import { sunToday } from "./sun";
 import { log } from "./log";
 
 const configPath = process.env.CONFIG_PATH ?? "./config/config.json";
@@ -29,7 +30,7 @@ const ctx: ActionContext = {
     return mqtt.publish(...a);
   },
 };
-engine = new RuleEngine(config.rules, ctx);
+engine = new RuleEngine(config.rules, ctx, config.location);
 
 hub.start();
 mqtt?.start();
@@ -42,6 +43,7 @@ const server = Bun.serve({
     "/status": () =>
       Response.json({
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...(config.location && { sun: sunToday(config.location) }),
         interfaces: hub.status(),
         ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: config.rules.map((r) => ({

@@ -11,6 +11,7 @@ import {
   type TelegramTrigger,
 } from "./config";
 import { topicMatches } from "./mqtt";
+import { resolveTime, type Location } from "./sun";
 import { runAction, type ActionContext } from "./actions";
 import { log } from "./log";
 
@@ -35,10 +36,6 @@ export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
-const minutes = (hhmm: string) => {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h! * 60 + m!;
-};
 
 export const hhmm = (d: Date) =>
   `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -62,11 +59,13 @@ function matchesValue(t: { value?: unknown; above?: number; below?: number }, v:
   return true;
 }
 
-export function conditionsMet(c: Conditions | undefined, now: Date): boolean {
+export function conditionsMet(c: Conditions | undefined, now: Date, loc?: Location): boolean {
   if (!c) return true;
   if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return false;
   if (c.between) {
-    const [from, to] = c.between.map(minutes) as [number, number];
+    const from = resolveTime(c.between[0], now, loc);
+    const to = resolveTime(c.between[1], now, loc);
+    if (from === null || to === null) return false; // sun event doesn't occur today (polar day/night)
     const cur = now.getHours() * 60 + now.getMinutes();
     const inside = from <= to ? cur >= from && cur < to : cur >= from || cur < to; // wraps midnight
     if (!inside) return false;
@@ -81,6 +80,7 @@ export class RuleEngine {
   constructor(
     private rules: Rule[],
     private ctx: ActionContext,
+    private location?: Location, // for sunrise/sunset times
   ) {}
 
   private active() {
@@ -110,7 +110,7 @@ export class RuleEngine {
   // Matching rules run in parallel: a rule waiting on a verify must not hold up the others.
   async onTelegram(msg: KnxTelegram, now = new Date()) {
     const hits = this.active().filter(
-      (r) => r.when.type === "telegram" && matchesTelegram(r.when, msg) && conditionsMet(r.if, now) && this.acquire(r, now),
+      (r) => r.when.type === "telegram" && matchesTelegram(r.when, msg) && conditionsMet(r.if, now, this.location) && this.acquire(r, now),
     );
     await Promise.all(hits.map((r) => this.fire(r, msg)));
   }
@@ -118,16 +118,16 @@ export class RuleEngine {
   /** Called for every incoming MQTT message on a subscribed topic. */
   async onMqtt(msg: MqttMessage, now = new Date()) {
     const hits = this.active().filter(
-      (r) => r.when.type === "mqtt" && matchesMqtt(r.when, msg) && conditionsMet(r.if, now) && this.acquire(r, now),
+      (r) => r.when.type === "mqtt" && matchesMqtt(r.when, msg) && conditionsMet(r.if, now, this.location) && this.acquire(r, now),
     );
     await Promise.all(hits.map((r) => this.fire(r, msg)));
   }
 
   /** Called once per minute by the scheduler. */
   async onTick(now = new Date()) {
-    const cur = hhmm(now);
+    const cur = now.getHours() * 60 + now.getMinutes();
     const hits = this.active().filter(
-      (r) => r.when.type === "schedule" && r.when.at === cur && conditionsMet(r.if, now) && this.acquire(r, now),
+      (r) => r.when.type === "schedule" && resolveTime(r.when.at, now, this.location) === cur && conditionsMet(r.if, now, this.location) && this.acquire(r, now),
     );
     await Promise.all(hits.map((r) => this.fire(r)));
   }

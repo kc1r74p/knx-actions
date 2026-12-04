@@ -39,12 +39,29 @@ curl localhost:8080/status
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export. Without a DPT, rules see the raw hex. |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`. Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
-| `when` schedule | `at: "HH:MM"`, daily, in `timezone` |
-| `if` | `between: ["HH:MM","HH:MM"]` (wraps midnight), `days: ["mon",...]` |
+| `location` | `{ "latitude": 52.52, "longitude": 13.405 }`. Needed for sun times. |
+| `when` schedule | `at`: a [time](#times), daily, in `timezone` |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `["sunset", "sunrise"]`), `days: ["mon",...]` |
 | `cooldown` | Lock time after the rule fired: `"90s"`, `"30m"`, `"2h"`, `"1h30m"`, `"1d"`. Triggers during the lock are skipped (logged). |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}` |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
+
+### Times
+
+`schedule.at` and `if.between` accept:
+
+| Time | Meaning |
+| --- | --- |
+| `"07:30"` | fixed local time |
+| `"sunrise"`, `"sunset"` | sun crosses the horizon |
+| `"dawn"`, `"dusk"` | civil twilight (sun 6° below horizon): first light / last light |
+| `"sunset-30m"`, `"sunrise+1h"`, `"dusk+1h30m"` | with an offset |
+
+Sun times need `location` and follow the seasons; they're computed for each day in `timezone`
+(via [suncalc](https://github.com/mourner/suncalc)) and fire in the minute the event falls in.
+`/status` shows today's values. Near the poles a sun event may not happen on some days: a schedule then
+doesn't fire, and a `between` using it counts as not met.
 
 ### Placeholders
 

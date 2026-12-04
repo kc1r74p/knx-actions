@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { checkTimeSpec, type Location } from "./sun";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
@@ -34,7 +35,7 @@ export interface TelegramTrigger {
 /** Fires once a day at HH:MM (local time of the container, set TZ). */
 export interface ScheduleTrigger {
   type: "schedule";
-  at: string; // "HH:MM"
+  at: string; // "HH:MM", "sunrise", "sunset", "dawn", "dusk", optional offset: "sunset-30m"
 }
 
 /** Fires on an MQTT message. Payload is JSON-parsed when possible ("true" -> true, "21.5" -> 21.5). */
@@ -50,7 +51,7 @@ export type Trigger = TelegramTrigger | ScheduleTrigger | MqttTrigger;
 
 /** Extra conditions checked after the trigger matched. */
 export interface Conditions {
-  between?: [string, string]; // ["22:00", "06:00"] — wraps over midnight
+  between?: [string, string]; // ["22:00", "06:00"] or ["sunset", "sunrise"] — wraps over midnight
   days?: Day[];
 }
 
@@ -117,6 +118,8 @@ export function parseDuration(s: string): number | null {
 export interface Config {
   /** IANA zone, e.g. "Europe/Berlin". Used by schedules and `between`. Falls back to TZ env / system. */
   timezone?: string;
+  /** Needed for sunrise/sunset/dawn/dusk times. */
+  location?: Location;
   http?: { port?: number };
   interfaces: InterfaceConfig[];
   groupAddresses?: Record<string, GroupAddressConfig>;
@@ -124,7 +127,6 @@ export interface Config {
   rules: Rule[];
 }
 
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function validate(cfg: Config): Config {
   const errs: string[] = [];
@@ -134,6 +136,11 @@ export function validate(cfg: Config): Config {
     } catch {
       errs.push(`timezone: unknown IANA zone "${cfg.timezone}"`);
     }
+  }
+  if (cfg.location) {
+    const { latitude: lat, longitude: lng } = cfg.location;
+    if (typeof lat !== "number" || lat < -90 || lat > 90) errs.push("location.latitude must be a number between -90 and 90");
+    if (typeof lng !== "number" || lng < -180 || lng > 180) errs.push("location.longitude must be a number between -180 and 180");
   }
   if (!Array.isArray(cfg.interfaces) || cfg.interfaces.length === 0) errs.push("interfaces: at least one required");
   const names = new Set<string>();
@@ -180,7 +187,11 @@ export function validate(cfg: Config): Config {
   for (const r of cfg.rules ?? []) {
     const where = `rule "${r.name}"`;
     if (!r.when || !Array.isArray(r.then)) errs.push(`${where}: needs "when" and "then"`);
-    if (r.when?.type === "schedule" && !HHMM.test(r.when.at)) errs.push(`${where}: schedule.at must be HH:MM`);
+    const timeErr = (t: string) => checkTimeSpec(t, !!cfg.location);
+    if (r.when?.type === "schedule") {
+      const e = timeErr(r.when.at);
+      if (e) errs.push(`${where}: schedule.at ${e}`);
+    }
     if (r.when?.type === "telegram" && r.when.interface && !names.has(r.when.interface))
       errs.push(`${where}: unknown interface "${r.when.interface}"`);
     if (r.when?.type === "mqtt") {
@@ -189,7 +200,12 @@ export function validate(cfg: Config): Config {
     }
     if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
       errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);
-    for (const t of r.if?.between ?? [])if (!HHMM.test(t)) errs.push(`${where}: between times must be HH:MM`);
+    if (r.if?.between && !(Array.isArray(r.if.between) && r.if.between.length === 2))
+      errs.push(`${where}: between needs exactly two times`);
+    for (const t of r.if?.between ?? []) {
+      const e = timeErr(t);
+      if (e) errs.push(`${where}: between ${e}`);
+    }
     for (const a of r.then ?? []) checkAction(a, where);
   }
   if (errs.length) throw new Error("Invalid config:\n  - " + errs.join("\n  - "));

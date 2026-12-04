@@ -6,6 +6,14 @@ import { dirname, join } from "node:path";
 
 const ALLOWED = new Set(["MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "Apache-2.0", "BlueOak-1.0.0", "Unlicense", "CC0-1.0"]);
 
+/**
+ * Packages whose package.json lacks a license field, checked by hand against their LICENSE file.
+ * Keyed by name@version so an upgrade forces a re-check.
+ */
+const VERIFIED: Record<string, string> = {
+  "suncalc@2.1.4": "BSD-2-Clause", // LICENSE file: standard 2-clause BSD text, (c) 2026 Volodymyr Agafonkin
+};
+
 const seen = new Map<string, string>(); // package dir -> "name@version license"
 const bad: string[] = [];
 
@@ -38,7 +46,7 @@ function visit(name: string, from: string) {
   const pkgDir = dirname(pj);
   if (seen.has(pkgDir)) return;
   const pkg = JSON.parse(readFileSync(pj, "utf8"));
-  const lic = licenseOf(pkg);
+  const lic = VERIFIED[`${pkg.name}@${pkg.version}`] ?? licenseOf(pkg);
   seen.set(pkgDir, `${pkg.name}@${pkg.version} ${lic}`);
   if (!allowed(lic)) bad.push(`${pkg.name}@${pkg.version}: ${lic}`);
   for (const d of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) visit(d, pkgDir);

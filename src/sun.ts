@@ -1,0 +1,60 @@
+// Time specs used by schedule.at and if.between:
+//   "HH:MM"                      fixed local time
+//   "sunrise" | "sunset"         sun events (need config.location)
+//   "dawn" | "dusk"              civil twilight (sun 6° below horizon)
+//   "sunset-30m", "sunrise+1h"   with an offset (duration, see parseDuration)
+
+import { getTimes } from "suncalc";
+import { parseDuration } from "./config";
+
+export interface Location {
+  latitude: number;
+  longitude: number;
+}
+
+export const SUN_EVENTS = ["sunrise", "sunset", "dawn", "dusk"] as const;
+const SPEC = /^(?:([01]\d|2[0-3]):([0-5]\d)|(sunrise|sunset|dawn|dusk)(?:([+-])(\w+))?)$/;
+
+export const isSunSpec = (spec: string) => SPEC.exec(spec)?.[3] !== undefined;
+
+/** Returns an error message, or null if the spec is valid. */
+export function checkTimeSpec(spec: string, hasLocation: boolean): string | null {
+  const m = SPEC.exec(spec ?? "");
+  if (!m) return `"${spec}" is not a time: use "HH:MM", "sunrise", "sunset", "dawn", "dusk", optionally with an offset like "sunset-30m"`;
+  if (m[5] !== undefined && !parseDuration(m[5])) return `"${spec}": bad offset "${m[5]}"`;
+  if (m[3] && !hasLocation) return `"${spec}" needs "location": { "latitude", "longitude" } in the config`;
+  return null;
+}
+
+const minutesOf = (d: Date) => d.getHours() * 60 + d.getMinutes();
+
+/**
+ * Minutes after local midnight that `spec` means on the local day of `day`.
+ * Null if the sun event doesn't happen that day (polar day/night). Offsets wrap around midnight.
+ */
+export function resolveTime(spec: string, day: Date, loc?: Location): number | null {
+  const m = SPEC.exec(spec);
+  if (!m) return null;
+  if (m[1] !== undefined) return Number(m[1]) * 60 + Number(m[2]);
+  if (!loc) return null;
+  const event = sunTimes(day, loc)[m[3] as (typeof SUN_EVENTS)[number]];
+  if (!event) return null;
+  const offset = m[5] ? Math.trunc(parseDuration(m[5])! / 60_000) * (m[4] === "-" ? -1 : 1) : 0;
+  return (((minutesOf(event) + offset) % 1440) + 1440) % 1440;
+}
+
+/** Today's sun events as Dates (null when they don't occur), for the local civil day of `day`. */
+export function sunTimes(day: Date, loc: Location) {
+  const noon = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12);
+  const t = getTimes(noon, loc.latitude, loc.longitude, 0, -noon.getTimezoneOffset());
+  return { sunrise: t.sunrise, sunset: t.sunset, dawn: t.dawn, dusk: t.dusk };
+}
+
+const hhmmOf = (d: Date | null) =>
+  d ? `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : null;
+
+/** For /status. */
+export function sunToday(loc: Location, now = new Date()) {
+  const t = sunTimes(now, loc);
+  return Object.fromEntries(SUN_EVENTS.map((k) => [k, hhmmOf(t[k])]));
+}
