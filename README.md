@@ -1,7 +1,23 @@
 # knx-actions
 
-Small KNX automation server. Connects to one or more KNX/IP interfaces, listens to the bus, and runs
-**rules** that work a bit like Outlook mail rules: *when* something happens, *if* conditions hold, *then* run actions.
+> **Your light switch has been holding back. Time to give it ambition.**
+
+Ever wanted to launch the nukes with the hallway light switch? Drop the production database when the presence
+detector notices you're *not* home? Page the on-call engineer every time someone opens the fridge after midnight?
+
+**Search no more.** knx-actions turns every button, sensor and thermostat on your KNX bus into a trigger for
+whatever you can imagine. If you can write it in JSON, your house can do it.
+
+- 🔘 **Press a button** → close the blinds, ping a webhook, publish to MQTT, wake up Home Assistant
+- 🌡️ **Too hot?** → blinds down and a passive-aggressive push notification, at most once every 2 hours
+- 🌇 **Sunset minus 30 minutes** → garden lights on, adjusted for the seasons, no cron arithmetic required
+- ✅ **"Did the light actually turn off?"** → it checks, retries, and tattles on the relay if it didn't
+
+It works like Outlook mail rules for your building: *when* something happens, *if* conditions hold,
+*then* run actions. One small container, one config file, no cloud, no subscription.
+
+<sub>Nukes and database drops sold separately. Please do not connect your house to anything that can end the
+world (or your job). The authors accept no responsibility for lights turned on at 3 a.m. by over-eager rules.</sub>
 
 Built with [Bun](https://bun.sh) and [knxultimate](https://github.com/Supergiovane/KNXUltimate) (KNX/IP tunnelling UDP/TCP, routing, KNX Secure).
 
