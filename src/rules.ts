@@ -79,22 +79,21 @@ export class RuleEngine {
   }
 
   /** Called for every incoming (non-echoed) telegram. */
+  // Matching rules run in parallel: a rule waiting on a verify must not hold up the others.
   async onTelegram(msg: KnxTelegram, now = new Date()) {
-    for (const r of this.active()) {
-      if (r.when.type === "telegram" && matchesTelegram(r.when, msg) && conditionsMet(r.if, now) && this.acquire(r, now)) {
-        await this.fire(r, msg);
-      }
-    }
+    const hits = this.active().filter(
+      (r) => r.when.type === "telegram" && matchesTelegram(r.when, msg) && conditionsMet(r.if, now) && this.acquire(r, now),
+    );
+    await Promise.all(hits.map((r) => this.fire(r, msg)));
   }
 
   /** Called once per minute by the scheduler. */
   async onTick(now = new Date()) {
     const cur = hhmm(now);
-    for (const r of this.active()) {
-      if (r.when.type === "schedule" && r.when.at === cur && conditionsMet(r.if, now) && this.acquire(r, now)) {
-        await this.fire(r);
-      }
-    }
+    const hits = this.active().filter(
+      (r) => r.when.type === "schedule" && r.when.at === cur && conditionsMet(r.if, now) && this.acquire(r, now),
+    );
+    await Promise.all(hits.map((r) => this.fire(r)));
   }
 
   private async fire(rule: Rule, trigger?: KnxTelegram) {

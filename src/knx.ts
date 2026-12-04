@@ -5,6 +5,7 @@ import type { Config, InterfaceConfig } from "./config";
 import type { ActionContext } from "./actions";
 import type { KnxTelegram } from "./rules";
 import { log } from "./log";
+import { TelegramWaiters } from "./waiters";
 
 interface Conn {
   cfg: InterfaceConfig;
@@ -14,11 +15,19 @@ interface Conn {
 
 export class KnxHub implements ActionContext {
   private conns = new Map<string, Conn>();
+  private waiters = new TelegramWaiters();
+  readonly defaultInterface: string;
 
   constructor(
     private config: Config,
     private onTelegram: (t: KnxTelegram) => void,
-  ) {}
+  ) {
+    this.defaultInterface = config.interfaces[0]!.name;
+  }
+
+  waitFor(match: (t: KnxTelegram) => boolean, timeoutMs: number) {
+    return this.waiters.wait(match, timeoutMs);
+  }
 
   start() {
     for (const cfg of this.config.interfaces) {
@@ -58,6 +67,7 @@ export class KnxHub implements ActionContext {
           value: event === "read" ? null : this.decode(ga, npdu.dataValue),
         };
         log.info(`[${cfg.name}] ${t.src} -> ${ga} ${event} ${JSON.stringify(t.value)}`);
+        this.waiters.notify(t);
         this.onTelegram(t);
       });
 

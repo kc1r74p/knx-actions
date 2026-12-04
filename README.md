@@ -41,10 +41,36 @@ curl localhost:8080/status
 | `when` schedule | `at: "HH:MM"`, daily, in `timezone` |
 | `if` | `between: ["HH:MM","HH:MM"]` (wraps midnight), `days: ["mon",...]` |
 | `cooldown` | Lock time after the rule fired: `"90s"`, `"30m"`, `"2h"`, `"1h30m"`, `"1d"`. Triggers during the lock are skipped (logged). |
-| `then[]` | `write {ga, value, dpt?, interface?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, body?}` |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, body?}` |
 
 Actions default to the interface the telegram came from (schedules: the first interface).
 `log` messages support `{{ga}} {{value}} {{src}} {{interface}} {{event}}`.
+
+### Verified writes
+
+Add `verify` to a `write` to make sure the actuator actually switched, using its status group address:
+
+```jsonc
+{ "action": "write", "ga": "1/1/2", "value": false,
+  "verify": { "ga": "1/1/12", "timeout": "5s", "retries": 2 } }
+```
+
+Each attempt: write → wait `timeout` for a status telegram (write or response) on `verify.ga` with the expected
+value → if none came (e.g. status is only sent on change and the relay was already off), send a read to the
+status GA and wait `timeout` again → still nothing: log a warning and retry the write.
+After `retries` + 1 failed attempts the action fails and the rule logs an error.
+
+| `verify` field | Default | |
+| --- | --- | --- |
+| `ga` | required | status GA, must be in `groupAddresses` |
+| `value` | written value | expected status value (if status uses a different DPT/meaning) |
+| `interface` | write's interface | |
+| `timeout` | `"5s"` | per wait |
+| `retries` | `2` | extra attempts after the first |
+| `read` | `true` | send a read when no status arrives on its own |
+
+Matching rules run in parallel, so a rule waiting on a verify doesn't delay other rules. Actions inside one rule
+still run in order: a later action starts only after the verified write is confirmed or has given up.
 
 **Adding an action type:** extend `Action` in [src/config.ts](src/config.ts) and add a `case` in [src/actions.ts](src/actions.ts).
 

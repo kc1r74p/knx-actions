@@ -44,8 +44,22 @@ export interface Conditions {
 
 export type Day = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
 
+/**
+ * Confirm a write via the actuator's status GA. Per attempt: write, wait `timeout` for a
+ * status telegram with the expected value; if none, send a read to the status GA and wait
+ * `timeout` again. Still nothing -> log, retry the write (up to `retries` more times).
+ */
+export interface Verify {
+  ga: string; // status GA, must be in groupAddresses (needs a DPT to decode)
+  value?: unknown; // expected status, default: the written value
+  interface?: string; // default: the write's interface
+  timeout?: string; // per wait, default "5s"
+  retries?: number; // extra attempts after the first, default 2
+  read?: boolean; // send a GroupValue_Read when no status came on its own, default true
+}
+
 export type Action =
-  | { action: "write"; interface?: string; ga: string; value: unknown; dpt?: string }
+  | { action: "write"; interface?: string; ga: string; value: unknown; dpt?: string; verify?: Verify }
   | { action: "read"; interface?: string; ga: string }
   | { action: "log"; message: string }
   | { action: "webhook"; url: string; method?: string; body?: unknown };
@@ -112,6 +126,14 @@ export function validate(cfg: Config): Config {
         errs.push(`${where}: unknown interface "${a.interface}"`);
       if (a.action === "write" && !a.dpt && !cfg.groupAddresses?.[a.ga])
         errs.push(`${where}: write to ${a.ga} needs a dpt (inline or in groupAddresses)`);
+      if (a.action === "write" && a.verify) {
+        const v = a.verify;
+        if (!cfg.groupAddresses?.[v.ga]) errs.push(`${where}: verify status GA ${v.ga} must be listed in groupAddresses`);
+        if (v.interface && !names.has(v.interface)) errs.push(`${where}: unknown verify interface "${v.interface}"`);
+        if (v.timeout !== undefined && !parseDuration(v.timeout)) errs.push(`${where}: verify.timeout must be a duration like "5s"`);
+        if (v.retries !== undefined && !(Number.isInteger(v.retries) && v.retries >= 0))
+          errs.push(`${where}: verify.retries must be an integer >= 0`);
+      }
     }
   }
   if (errs.length) throw new Error("Invalid config:\n  - " + errs.join("\n  - "));
