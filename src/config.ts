@@ -1,0 +1,102 @@
+// Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
+
+export type Protocol = "TunnelUDP" | "TunnelTCP" | "Multicast";
+
+export interface InterfaceConfig {
+  name: string;
+  host: string;
+  port?: number; // default 3671
+  protocol?: Protocol; // default TunnelUDP
+  physAddr?: string; // required for Multicast (routing)
+}
+
+export interface GroupAddressConfig {
+  name?: string;
+  dpt: string; // e.g. "1.001", "9.001" — DPT is not discoverable from the bus
+}
+
+export type TelegramEvent = "write" | "response" | "read";
+
+/** Fires when a matching telegram arrives. All fields optional = match everything. */
+export interface TelegramTrigger {
+  type: "telegram";
+  interface?: string;
+  ga?: string;
+  event?: TelegramEvent | TelegramEvent[]; // default: write
+  value?: unknown; // exact match (deep for objects)
+  above?: number;
+  below?: number;
+}
+
+/** Fires once a day at HH:MM (local time of the container, set TZ). */
+export interface ScheduleTrigger {
+  type: "schedule";
+  at: string; // "HH:MM"
+}
+
+export type Trigger = TelegramTrigger | ScheduleTrigger;
+
+/** Extra conditions checked after the trigger matched. */
+export interface Conditions {
+  between?: [string, string]; // ["22:00", "06:00"] — wraps over midnight
+  days?: Day[];
+}
+
+export type Day = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
+
+export type Action =
+  | { action: "write"; interface?: string; ga: string; value: unknown; dpt?: string }
+  | { action: "read"; interface?: string; ga: string }
+  | { action: "log"; message: string }
+  | { action: "webhook"; url: string; method?: string; body?: unknown };
+
+export interface Rule {
+  name: string;
+  enabled?: boolean; // default true
+  when: Trigger;
+  if?: Conditions;
+  then: Action[];
+}
+
+export interface Config {
+  http?: { port?: number };
+  interfaces: InterfaceConfig[];
+  groupAddresses?: Record<string, GroupAddressConfig>;
+  rules: Rule[];
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function validate(cfg: Config): Config {
+  const errs: string[] = [];
+  if (!Array.isArray(cfg.interfaces) || cfg.interfaces.length === 0) errs.push("interfaces: at least one required");
+  const names = new Set<string>();
+  for (const i of cfg.interfaces ?? []) {
+    if (!i.name || !i.host) errs.push(`interface ${JSON.stringify(i)}: name and host required`);
+    if (names.has(i.name)) errs.push(`interface "${i.name}": duplicate name`);
+    names.add(i.name);
+    if (i.protocol === "Multicast" && !i.physAddr) errs.push(`interface "${i.name}": physAddr required for Multicast`);
+  }
+  for (const r of cfg.rules ?? []) {
+    const where = `rule "${r.name}"`;
+    if (!r.when || !Array.isArray(r.then)) errs.push(`${where}: needs "when" and "then"`);
+    if (r.when?.type === "schedule" && !HHMM.test(r.when.at)) errs.push(`${where}: schedule.at must be HH:MM`);
+    if (r.when?.type === "telegram" && r.when.interface && !names.has(r.when.interface))
+      errs.push(`${where}: unknown interface "${r.when.interface}"`);
+    for (const t of r.if?.between ?? []) if (!HHMM.test(t)) errs.push(`${where}: between times must be HH:MM`);
+    for (const a of r.then ?? []) {
+      if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
+        errs.push(`${where}: unknown interface "${a.interface}"`);
+      if (a.action === "write" && !a.dpt && !cfg.groupAddresses?.[a.ga])
+        errs.push(`${where}: write to ${a.ga} needs a dpt (inline or in groupAddresses)`);
+    }
+  }
+  if (errs.length) throw new Error("Invalid config:\n  - " + errs.join("\n  - "));
+  return cfg;
+}
+
+export async function loadConfig(path: string): Promise<Config> {
+  const cfg = (await Bun.file(path).json()) as Config;
+  cfg.rules ??= [];
+  return validate(cfg);
+}

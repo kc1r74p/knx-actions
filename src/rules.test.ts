@@ -1,0 +1,58 @@
+import { describe, expect, test } from "bun:test";
+import { conditionsMet, matchesTelegram, RuleEngine, type KnxTelegram } from "./rules";
+import type { Rule } from "./config";
+
+const tg = (p: Partial<KnxTelegram> = {}): KnxTelegram => ({
+  interface: "house", ga: "1/1/1", src: "1.1.5", event: "write", value: true, ...p,
+});
+const at = (h: number, m = 0, day = 1 /* mon */) => new Date(2026, 10, 29 + day, h, m); // 2026-11-29 is a Sunday
+
+describe("matchesTelegram", () => {
+  test("ga + value", () => {
+    expect(matchesTelegram({ type: "telegram", ga: "1/1/1", value: true }, tg())).toBe(true);
+    expect(matchesTelegram({ type: "telegram", ga: "1/1/1", value: false }, tg())).toBe(false);
+    expect(matchesTelegram({ type: "telegram", ga: "1/1/2" }, tg())).toBe(false);
+  });
+  test("defaults to write events only", () => {
+    expect(matchesTelegram({ type: "telegram" }, tg({ event: "response" }))).toBe(false);
+    expect(matchesTelegram({ type: "telegram", event: ["write", "response"] }, tg({ event: "response" }))).toBe(true);
+  });
+  test("numeric thresholds", () => {
+    const t = { type: "telegram" as const, above: 25 };
+    expect(matchesTelegram(t, tg({ value: 26.1 }))).toBe(true);
+    expect(matchesTelegram(t, tg({ value: 24 }))).toBe(false);
+  });
+});
+
+describe("conditionsMet", () => {
+  test("between wraps midnight", () => {
+    const c = { between: ["22:00", "06:00"] as [string, string] };
+    expect(conditionsMet(c, at(23))).toBe(true);
+    expect(conditionsMet(c, at(3))).toBe(true);
+    expect(conditionsMet(c, at(12))).toBe(false);
+  });
+  test("days", () => {
+    expect(conditionsMet({ days: ["sat", "sun"] }, at(12, 0, 0))).toBe(true);
+    expect(conditionsMet({ days: ["sat", "sun"] }, at(12, 0, 1))).toBe(false);
+  });
+});
+
+describe("RuleEngine", () => {
+  test("telegram rule writes to target, schedule rule fires at HH:MM", async () => {
+    const writes: unknown[][] = [];
+    const ctx = { write: async (...a: unknown[]) => void writes.push(a), read: async () => {} };
+    const rules: Rule[] = [
+      { name: "mirror", when: { type: "telegram", ga: "1/1/1" }, then: [{ action: "write", ga: "1/1/2", value: true, dpt: "1.001" }] },
+      { name: "night", when: { type: "schedule", at: "23:30" }, then: [{ action: "write", interface: "house", ga: "1/1/2", value: false, dpt: "1.001" }] },
+      { name: "off", enabled: false, when: { type: "telegram" }, then: [{ action: "write", ga: "9/9/9", value: 1, dpt: "5.010" }] },
+    ];
+    const e = new RuleEngine(rules, ctx);
+    await e.onTelegram(tg());
+    await e.onTick(at(23, 30));
+    await e.onTick(at(23, 31));
+    expect(writes).toEqual([
+      ["house", "1/1/2", true, "1.001"],
+      ["house", "1/1/2", false, "1.001"],
+    ]);
+  });
+});

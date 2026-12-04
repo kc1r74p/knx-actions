@@ -1,0 +1,15 @@
+services:
+  knx-actions:
+    build: .
+    image: knx-actions:latest
+    restart: unless-stopped
+    # KNXnet/IP UDP tunnelling: the gateway sends replies to the IP we announce,
+    # so the container must sit on the host network (bridge/NAT breaks it).
+    # Multicast routing also needs host networking.
+    network_mode: host
+    environment:
+      TZ: Europe/Berlin        # schedules + time conditions use local time
+      PORT: "8080"
+      KNX_LOGLEVEL: error      # knxultimate internals: disable|error|warn|info|debug|trace
+    volumes:
+      - ./config/config.json:/config/config.json:ro

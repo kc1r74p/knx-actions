@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "knx-actions.fullname" . }}
+  labels: {{- include "knx-actions.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # never run two instances against the same KNX bus
+  selector:
+    matchLabels: {{- include "knx-actions.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "knx-actions.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      {{- if .Values.hostNetwork }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      containers:
+        - name: knx-actions
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - { name: TZ, value: {{ .Values.timezone | quote }} }
+            - { name: PORT, value: {{ .Values.port | quote }} }
+            - { name: KNX_LOGLEVEL, value: {{ .Values.knxLogLevel | quote }} }
+            - { name: CONFIG_PATH, value: /config/config.json }
+          ports:
+            - { name: http, containerPort: {{ .Values.port }} }
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "knx-actions.fullname" . }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}

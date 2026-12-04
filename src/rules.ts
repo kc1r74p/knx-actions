@@ -1,0 +1,101 @@
+// Rule engine: pure matching logic + dispatch to actions. No KNX dependency here,
+// so it is trivially testable.
+
+import type { Conditions, Day, Rule, TelegramEvent, TelegramTrigger } from "./config";
+import { runAction, type ActionContext } from "./actions";
+import { log } from "./log";
+
+export interface KnxTelegram {
+  interface: string;
+  ga: string;
+  src: string;
+  event: TelegramEvent;
+  value: unknown; // decoded if the GA's DPT is known, else hex string
+}
+
+const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+const minutes = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h! * 60 + m!;
+};
+
+export const hhmm = (d: Date) =>
+  `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+
+export function matchesTelegram(t: TelegramTrigger, msg: KnxTelegram): boolean {
+  const events = [t.event ?? "write"].flat();
+  if (!events.includes(msg.event)) return false;
+  if (t.interface && t.interface !== msg.interface) return false;
+  if (t.ga && t.ga !== msg.ga) return false;
+  if (t.value !== undefined && !Bun.deepEquals(t.value, msg.value)) return false;
+  if (t.above !== undefined && !(typeof msg.value === "number" && msg.value > t.above)) return false;
+  if (t.below !== undefined && !(typeof msg.value === "number" && msg.value < t.below)) return false;
+  return true;
+}
+
+export function conditionsMet(c: Conditions | undefined, now: Date): boolean {
+  if (!c) return true;
+  if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return false;
+  if (c.between) {
+    const [from, to] = c.between.map(minutes) as [number, number];
+    const cur = now.getHours() * 60 + now.getMinutes();
+    const inside = from <= to ? cur >= from && cur < to : cur >= from || cur < to; // wraps midnight
+    if (!inside) return false;
+  }
+  return true;
+}
+
+export class RuleEngine {
+  constructor(
+    private rules: Rule[],
+    private ctx: ActionContext,
+  ) {}
+
+  private active() {
+    return this.rules.filter((r) => r.enabled !== false);
+  }
+
+  /** Called for every incoming (non-echoed) telegram. */
+  async onTelegram(msg: KnxTelegram, now = new Date()) {
+    for (const r of this.active()) {
+      if (r.when.type === "telegram" && matchesTelegram(r.when, msg) && conditionsMet(r.if, now)) {
+        await this.fire(r, msg);
+      }
+    }
+  }
+
+  /** Called once per minute by the scheduler. */
+  async onTick(now = new Date()) {
+    const cur = hhmm(now);
+    for (const r of this.active()) {
+      if (r.when.type === "schedule" && r.when.at === cur && conditionsMet(r.if, now)) {
+        await this.fire(r);
+      }
+    }
+  }
+
+  private async fire(rule: Rule, trigger?: KnxTelegram) {
+    log.info(`rule fired: "${rule.name}"`);
+    for (const a of rule.then) {
+      try {
+        await runAction(a, this.ctx, trigger);
+      } catch (e) {
+        log.error(`rule "${rule.name}" action ${a.action} failed: ${(e as Error).message}`);
+      }
+    }
+  }
+}
+
+/** Minute ticker: calls fn exactly once per wall-clock minute. */
+export function startScheduler(fn: (now: Date) => void) {
+  let last = hhmm(new Date()); // don't fire for the minute we start in
+  return setInterval(() => {
+    const now = new Date();
+    const cur = hhmm(now);
+    if (cur !== last) {
+      last = cur;
+      fn(now);
+    }
+  }, 1000);
+}

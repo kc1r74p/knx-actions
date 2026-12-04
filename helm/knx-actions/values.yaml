@@ -1,0 +1,36 @@
+image:
+  repository: knx-actions
+  tag: ""            # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+# KNX UDP tunnelling / multicast routing need the host network (see README).
+# Only one pod per node can bind then; keep replicas at 1 (tunnel slots are scarce anyway).
+hostNetwork: true
+
+timezone: Europe/Berlin
+port: 8080
+knxLogLevel: error
+
+resources:
+  requests: { cpu: 10m, memory: 64Mi }
+  limits: { memory: 256Mi }
+
+nodeSelector: {}
+tolerations: []
+
+# Rendered as /config/config.json. Mirrors config/config.example.json.
+config:
+  interfaces:
+    - name: house
+      host: 192.168.1.10
+      port: 3671
+      protocol: TunnelUDP
+  groupAddresses:
+    "1/1/1": { name: Hallway button, dpt: "1.001" }
+    "1/1/2": { name: Garden light, dpt: "1.001" }
+  rules:
+    - name: Hallway button switches garden light
+      when: { type: telegram, ga: "1/1/1", value: true }
+      then:
+        - { action: write, ga: "1/1/2", value: true }
+        - { action: log, message: "{{src}} pressed {{ga}}" }

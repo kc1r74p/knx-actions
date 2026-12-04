@@ -1,0 +1,37 @@
+{
+  "http": { "port": 8080 },
+  "interfaces": [
+    { "name": "house", "host": "192.168.1.10", "port": 3671, "protocol": "TunnelUDP" }
+  ],
+  "groupAddresses": {
+    "1/1/1": { "name": "Hallway button", "dpt": "1.001" },
+    "1/1/2": { "name": "Garden light", "dpt": "1.001" },
+    "2/1/1": { "name": "Living room temperature", "dpt": "9.001" },
+    "3/1/1": { "name": "Blinds living room", "dpt": "1.008" }
+  },
+  "rules": [
+    {
+      "name": "Hallway button switches garden light (only at night)",
+      "when": { "type": "telegram", "interface": "house", "ga": "1/1/1", "value": true },
+      "if": { "between": ["18:00", "06:00"] },
+      "then": [
+        { "action": "write", "ga": "1/1/2", "value": true },
+        { "action": "log", "message": "{{src}} pressed {{ga}} -> garden light on" }
+      ]
+    },
+    {
+      "name": "Too hot: close blinds + notify",
+      "when": { "type": "telegram", "ga": "2/1/1", "above": 26 },
+      "then": [
+        { "action": "write", "ga": "3/1/1", "value": true },
+        { "action": "webhook", "url": "http://example.invalid/hook" }
+      ]
+    },
+    {
+      "name": "Garden light off at 23:30 on weekdays",
+      "when": { "type": "schedule", "at": "23:30" },
+      "if": { "days": ["mon", "tue", "wed", "thu", "fri"] },
+      "then": [{ "action": "write", "interface": "house", "ga": "1/1/2", "value": false }]
+    }
+  ]
+}
