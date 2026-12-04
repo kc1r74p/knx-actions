@@ -2,7 +2,7 @@
 
 > **Your light switch has been holding back. Time to give it ambition.**
 
-![knx-actions in 38 seconds: sunset, a presence sensor and the sunrise trigger KNX, WLED and MQTT actions; one good-night button does the rest](docs/promo/knx-actions.gif)
+![knx-actions in 40 seconds: sunset, a presence sensor and the sunrise trigger KNX, WLED and MQTT actions; one good-night button does the rest](docs/promo/knx-actions.gif)
 
 <sub>[MP4 version](docs/promo/knx-actions.mp4) · [how it's made](docs/promo/README.md)</sub>
 

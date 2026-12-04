@@ -2,7 +2,7 @@
 
 from style import *
 
-DURATION = 3.0
+DURATION = 5.0
 
 RAY = lerp_color(PURPLE, BLUE, 0.35)
 
@@ -57,15 +57,15 @@ def frame(t: float) -> Image.Image:
         d.polygon([(cx, cy), (cx + 1700 * math.cos(a0), cy + 1700 * math.sin(a0)), (cx + 1700 * math.cos(a1), cy + 1700 * math.sin(a1))], fill=RAY)
     halftone(img, WHITE, spacing=26, radius=4, opacity=0.18)
 
-    # one element at a time: logo (0.0-0.4), tagline (0.5-0.85), open-source line (1.0-1.3); hold to 2.65
+    # one element at a time: logo (0.0-0.4), tagline (0.5-0.85), features (1.0-1.3); hold to 4.65
     sfx_text(img, [("knx", RED), ("-actions", WHITE)], (cx, cy), 150, scale=pop(t, 0.0, 0.4), rot=-4)
     centered_box(img, ["If you can imagine it,", "your house can do it."], 380, 54, YELLOW, scale=pop(t, 0.5, 0.35))
     sp = progress(t, 1.0, 1.3)
     if sp > 0:
-        centered_box(img, ["Open source · MIT · KNX + MQTT + WLED + Webhooks"], lerp(H + 60, 565, sp), 30, NIGHT, fg=WHITE, kind="mono", pad=14)
+        centered_box(img, ["KNX + MQTT + WLED + Webhooks", "Open source · MIT"], lerp(H + 120, 580, sp), 44, NIGHT, fg=WHITE, kind="mono", pad=18)
 
     # iris wipe to red -> loops into the title card
-    ip = progress(t, 2.65, 2.97)
+    ip = progress(t, 4.65, 4.97)
     if ip > 0:
         r = lerp(0, 820, ip)
         d = ImageDraw.Draw(img)

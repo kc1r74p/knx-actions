@@ -11,7 +11,7 @@ Runs in a throwaway container (Python + Pillow + ffmpeg), so nothing is installe
 cd docs/promo
 docker build -t knx-promo-render -f Dockerfile.render .
 
-# full render -> knx-actions.gif + knx-actions.mp4 (must stay under 40 s)
+# full render -> knx-actions.gif + knx-actions.mp4 (at most 40 s)
 docker run --rm -v "$PWD:/work" -v /path/to/fonts:/fonts:ro knx-promo-render
 
 # stills of one scene, for checking -> preview/ (gitignored)
