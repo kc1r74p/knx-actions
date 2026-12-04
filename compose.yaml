@@ -1,7 +1,7 @@
 services:
   knx-actions:
-    build: .
-    image: knx-actions:latest
+    image: ghcr.io/kc1r74p/knx-actions:latest   # pin a version (e.g. :0.1) for fewer surprises
+    build: .                                     # docker compose up --build: use your local checkout instead
     restart: unless-stopped
     # Required for Multicast (routing). Tunnelling uses NAT mode and should also work
     # without it (not yet verified on hardware) - see README "Networking note".

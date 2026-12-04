@@ -4,8 +4,14 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production
 
 FROM oven/bun:1-slim
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="knx-actions" \
+      org.opencontainers.image.description="KNX automation rules server" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="$VERSION"
 WORKDIR /app
 ENV NODE_ENV=production \
+    APP_VERSION=$VERSION \
     CONFIG_PATH=/config/config.yaml \
     PORT=8080
 COPY --from=deps /app/node_modules ./node_modules

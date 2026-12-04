@@ -7,6 +7,8 @@ import { sunToday } from "./sun";
 import { gauge, renderMetrics } from "./metrics";
 import { log } from "./log";
 
+const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
+log.info(`knx-actions ${version}`);
 const configPath = process.env.CONFIG_PATH ?? "./config/config.yaml";
 const config = await loadConfig(configPath);
 log.info(`loaded ${configPath}: ${config.interfaces.length} interface(s), ${config.rules.length} rule(s)`);
@@ -52,6 +54,7 @@ const server = Bun.serve({
     "/metrics": () => new Response(renderMetrics(), { headers: { "content-type": "text/plain; version=0.0.4" } }),
     "/status": () =>
       Response.json({
+        version,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         ...(config.location && { sun: sunToday(config.location) }),
         interfaces: hub.status(),

@@ -713,14 +713,31 @@ Helm adds `prometheus.io/scrape` pod annotations by default (`metrics.podAnnotat
 
 ## Deploy
 
-**Docker Compose:** `docker compose up -d --build` (mounts `./config/config.yaml`).
+Every push to `main` is tested and released automatically (GitHub Actions, [.github/workflows/ci.yml](.github/workflows/ci.yml)):
+
+| Artifact | Where |
+| --- | --- |
+| Image (amd64 + arm64, e.g. Raspberry Pi 4/5) | `ghcr.io/kc1r74p/knx-actions`, tags `0.1.7`, `0.1`, `latest`, `sha-<commit>` |
+| Helm chart | `oci://ghcr.io/kc1r74p/charts/knx-actions` (chart version = app version) |
+| Git tag | `v0.1.7` |
+
+Versions count up by themselves: the patch number increases with every release. For a new minor/major
+version, set `"version"` in [package.json](package.json) (e.g. `0.2.0`); the next release starts there.
+The running version shows in the log at startup and in `/status`. Pull requests are tested and built, not published.
+
+**Docker Compose:** `docker compose up -d` pulls the released image (mounts `./config/config.yaml`);
+`docker compose up -d --build` builds your local checkout instead.
 
 **Helm:** config lives in `values.yaml` under `config:` and is rendered into a ConfigMap.
 
 ```sh
-docker build -t knx-actions:0.1.0 .
+helm install knx oci://ghcr.io/kc1r74p/charts/knx-actions --version 0.1.7 -f my-values.yaml
+# or from the checkout:
 helm install knx helm/knx-actions -f my-values.yaml
 ```
+
+New GHCR packages are private: make the image and chart public once under the repository's *Packages*
+settings, or add an `imagePullSecret` to pull them.
 
 ### Networking note
 

@@ -1,7 +1,10 @@
 image:
-  repository: knx-actions
-  tag: ""            # defaults to .Chart.AppVersion
+  repository: ghcr.io/kc1r74p/knx-actions
+  tag: ""            # defaults to .Chart.AppVersion (the released chart sets it to its own version)
   pullPolicy: IfNotPresent
+
+# only needed while the GHCR package is private, e.g. [{ name: ghcr-pull }]
+imagePullSecrets: []
 
 # Required for Multicast routing. Tunnelling uses NAT mode and should work without it
 # (not yet verified on hardware) - see README "Networking note".

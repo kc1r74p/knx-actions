@@ -56,6 +56,11 @@ Full notes: `node_modules/knxultimate/AGENTS.md`. The important ones:
 - KNX Secure only over `TunnelTCP`/`Multicast`; our `secure` config is mapped to the lib's `secureTunnelConfig` in `clientOptions()` (`src/knx.ts`). A public test keyring for local checks: KNXUltimate repo `examples/Secure Test.knxkeys`, password `passwordprogetto` (never commit keyrings).
 - Never send test telegrams to a real bus with made-up group addresses: writes switch real devices.
 
+## CI / releases
+
+- `.github/workflows/ci.yml`: PRs run tests + typecheck + licenses + cli tests + helm lint + docker build; every push to `main` also releases: next version `X.Y.<patch+1>` (X.Y from package.json `version`, patch from the last `vX.Y.*` tag), multi-arch image and Helm chart to GHCR, then the git tag. Bump minor/major only via package.json.
+- The image gets the version as build arg `VERSION` → env `APP_VERSION` (startup log, `/status`).
+
 ## Deploy constraints
 
 - Host networking (`network_mode: host` / `hostNetwork: true`) is the default; it's required for Multicast. Tunnelling should work without it (NAT mode), not yet verified on hardware.
