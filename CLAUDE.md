@@ -25,6 +25,10 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behaviour that can fail should get a counter.
 - `src/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
 - `src/index.ts` – wiring (builds the `ActionContext` from hub + mqtt) + HTTP (`/healthz`, `/status`, `/metrics`).
+- `cli/` – standalone `.knxproj` → YAML importer (own package.json, not in the Docker image; `cd cli && bun test`).
+  Own ZIP reader (ZipCrypto + WinZip AES) and XML reader, DPT hints from knxultimate's `dptlib`. Its test checks the
+  output with the server's `parseConfig()`/`validate()`: keep both in step when the config format changes.
+  Never commit real `.knxproj` files (customer data); tests build fixtures in code (`cli/src/testzip.ts`).
 
 ## Conventions
 

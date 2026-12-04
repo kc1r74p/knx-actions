@@ -35,6 +35,26 @@ bun run dev                                          # or: docker compose up --b
 curl localhost:8080/status
 ```
 
+### Start from your ETS project
+
+Typing every group address and DPT by hand is no fun. [`cli/`](cli/) holds a standalone importer that reads
+your ETS export (`.knxproj`, ETS4/5/6, password-protected too) and writes a starter config: all group addresses
+with name and DPT, grouped like in ETS, each with a comment listing the values knx-actions will see for it.
+
+```sh
+cd cli && bun install
+bun src/main.ts ~/house.knxproj -o ../config/config.yaml --host 192.168.1.10
+```
+
+```yaml
+  # --- Lighting / Living room ---
+  1/1/1: { name: "Ceiling", dpt: "1.001" }           # Switch: false = Off, true = On
+  1/1/2: { name: "Dimmer", dpt: "5.001" }            # Percentage (0..100%): number, %, 0..100
+  3/0/4: { name: "HVAC mode", dpt: "20.102" }        # HVAC Mode: 0 = Auto, 1 = Comfort, 2 = Standby, ...
+```
+
+Details and options: [cli/README.md](cli/README.md).
+
 ## Config
 
 A YAML file, `CONFIG_PATH` (default `./config/config.yaml`). The commented
@@ -80,7 +100,7 @@ rules:
 | --- | --- |
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
 | `interfaces[]` | `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
-| `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export. Without a DPT, rules see the raw hex. |
+| `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`. Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
@@ -457,5 +477,6 @@ MIT, see [LICENSE](LICENSE).
 ```sh
 bun test         # rule engine tests (no KNX needed)
 bun run typecheck
-bun run licenses # all production deps must be permissively licensed (MIT-compatible)
+bun run licenses # all production deps (server + cli/) must be permissively licensed (MIT-compatible)
+cd cli && bun test && bun run typecheck   # the .knxproj importer
 ```

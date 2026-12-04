@@ -1,0 +1,24 @@
+{
+  "name": "knxproj2yaml",
+  "version": "0.1.0",
+  "description": "Turn an ETS project export (.knxproj) into a knx-actions YAML config",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "knxproj2yaml": "src/main.ts"
+  },
+  "scripts": {
+    "start": "bun src/main.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "build": "bun build src/main.ts --compile --outfile dist/knxproj2yaml"
+  },
+  "dependencies": {
+    "knxultimate": "^6.4.4"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5"
+  }
+}

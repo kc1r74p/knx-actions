@@ -3,3 +3,5 @@ config/config.yaml
 *.knxkeys
 .env
 secrets/
+cli/dist/
+*.knxproj

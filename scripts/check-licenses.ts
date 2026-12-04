@@ -52,8 +52,12 @@ function visit(name: string, from: string) {
   for (const d of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) visit(d, pkgDir);
 }
 
-const root = JSON.parse(readFileSync("package.json", "utf8"));
-for (const d of Object.keys(root.dependencies ?? {})) visit(d, process.cwd());
+// the server and the standalone CLI (cli/, has its own package.json)
+for (const dir of [process.cwd(), join(process.cwd(), "cli")]) {
+  if (!existsSync(join(dir, "package.json"))) continue;
+  const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  for (const d of Object.keys(pkg.dependencies ?? {})) visit(d, dir);
+}
 
 const counts: Record<string, number> = {};
 for (const v of seen.values()) {
