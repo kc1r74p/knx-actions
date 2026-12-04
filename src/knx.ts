@@ -7,6 +7,7 @@ import type { Config, InterfaceConfig } from "./config";
 import type { KnxTelegram } from "./rules";
 import { log } from "./log";
 import { TelegramWaiters } from "./waiters";
+import { metrics } from "./metrics";
 
 interface Conn {
   cfg: InterfaceConfig;
@@ -102,6 +103,7 @@ export class KnxHub {
         value: event === "read" ? null : this.decode(ga, npdu.dataValue),
       };
       log.info(`[${cfg.name}] ${t.src} -> ${ga} ${event} ${JSON.stringify(t.value)}`);
+      metrics.telegrams.inc({ interface: cfg.name, event });
       this.waiters.notify(t);
       this.onTelegram(t);
     });

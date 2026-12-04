@@ -4,6 +4,7 @@ import { RuleEngine, startScheduler } from "./rules";
 import { MqttBridge } from "./mqtt";
 import type { ActionContext } from "./actions";
 import { sunToday } from "./sun";
+import { gauge, renderMetrics } from "./metrics";
 import { log } from "./log";
 
 const configPath = process.env.CONFIG_PATH ?? "./config/config.json";
@@ -32,6 +33,14 @@ const ctx: ActionContext = {
 };
 engine = new RuleEngine(config.rules, ctx, config.location);
 
+gauge("interface_connected", "1 if the KNX interface is connected.", () =>
+  hub.status().map((i) => [{ interface: i.name }, i.connected ? 1 : 0]),
+);
+if (mqtt) gauge("mqtt_connected", "1 if connected to the MQTT broker.", () => [[{}, mqtt.connected ? 1 : 0]]);
+gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
+  Object.entries(engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
+);
+
 hub.start();
 mqtt?.start();
 const ticker = startScheduler((now) => void engine.onTick(now));
@@ -40,6 +49,7 @@ const server = Bun.serve({
   port: Number(process.env.PORT ?? config.http?.port ?? 8080),
   routes: {
     "/healthz": new Response("ok"),
+    "/metrics": () => new Response(renderMetrics(), { headers: { "content-type": "text/plain; version=0.0.4" } }),
     "/status": () =>
       Response.json({
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,

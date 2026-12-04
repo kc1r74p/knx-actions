@@ -148,6 +148,27 @@ still run in order: a later action starts only after the verified write is confi
 
 - `GET /healthz` – liveness
 - `GET /status` – interface connection state + loaded rules (incl. remaining cooldown `lockedForSeconds`)
+- `GET /metrics` – Prometheus metrics:
+
+| Metric | Labels | |
+| --- | --- | --- |
+| `knx_actions_telegrams_total` | `interface`, `event` | telegrams received |
+| `knx_actions_mqtt_messages_total` | | MQTT messages received |
+| `knx_actions_rule_fired_total` | `rule` | |
+| `knx_actions_rule_skipped_total` | `rule`, `reason` | `reason="cooldown"` |
+| `knx_actions_actions_total` | `action`, `result` | `result="ok"\|"error"` |
+| `knx_actions_verify_total` | `result` | `confirmed`, `confirmed_by_read`, `failed` |
+| `knx_actions_verify_retries_total` | | repeated write attempts |
+| `knx_actions_interface_connected` | `interface` | gauge, 1/0 |
+| `knx_actions_mqtt_connected` | | gauge, 1/0 (only with MQTT) |
+| `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
+| `knx_actions_start_time_seconds` | | gauge |
+
+Alert ideas: `knx_actions_interface_connected == 0` for 5m, `increase(knx_actions_verify_total{result="failed"}[1h]) > 0`,
+`increase(knx_actions_actions_total{result="error"}[15m]) > 0`.
+
+Helm adds `prometheus.io/scrape` pod annotations by default (`metrics.podAnnotations`), and can create a
+`ServiceMonitor` for the Prometheus Operator (`metrics.serviceMonitor.enabled: true`).
 
 ## Env
 

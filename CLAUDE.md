@@ -17,12 +17,13 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/config.ts` – config types, `validate()`, `parseDuration()`. All config errors are caught here at startup.
 - `src/rules.ts` – pure matching (`matchesTelegram`, `conditionsMet`), `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler.
 - `src/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`.
-- `src/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, implements `ActionContext`.
+- `src/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, write/read/waitFor (index.ts wraps these into the `ActionContext`).
 - `src/waiters.ts` – await "next telegram matching X" with timeout (used by verify).
 - `src/mqtt.ts` – `MqttBridge` (subscribe for triggers, publish for actions, mirror telegrams), `topicMatches()`.
 - `src/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
+- `src/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behaviour that can fail should get a counter.
 - `src/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
-- `src/index.ts` – wiring (builds the `ActionContext` from hub + mqtt) + HTTP (`/healthz`, `/status`).
+- `src/index.ts` – wiring (builds the `ActionContext` from hub + mqtt) + HTTP (`/healthz`, `/status`, `/metrics`).
 
 ## Conventions
 

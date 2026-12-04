@@ -4,6 +4,7 @@ import { parseDuration, type Action, type Verify } from "./config";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./rules";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "./mqtt";
+import { metrics } from "./metrics";
 import { log } from "./log";
 
 /** What actions may do to the outside world. Injected so tests can stub it. */
@@ -77,22 +78,30 @@ async function writeVerified(
 
   for (let i = 1; i <= attempts; i++) {
     const tag = `verify ${ga}=${JSON.stringify(value)} via ${v.ga} (attempt ${i}/${attempts})`;
+    if (i > 1) metrics.verifyRetries.inc();
     try {
       const onChange = ctx.waitFor(isStatus, timeoutMs); // register before writing: status may come fast
       await ctx.write(iface, ga, value, dpt);
-      if (await onChange) return log.info(`${tag}: confirmed`);
+      if (await onChange) {
+        metrics.verify.inc({ result: "confirmed" });
+        return log.info(`${tag}: confirmed`);
+      }
 
       if (v.read !== false) {
         // no status on change (e.g. relay already was in that state): ask for it
         const onResponse = ctx.waitFor(isStatus, timeoutMs);
         await ctx.read(statusIface, v.ga);
-        if (await onResponse) return log.info(`${tag}: confirmed by read`);
+        if (await onResponse) {
+          metrics.verify.inc({ result: "confirmed_by_read" });
+          return log.info(`${tag}: confirmed by read`);
+        }
       }
       log.warn(`${tag}: no matching status within ${v.timeout ?? "5s"}`);
     } catch (e) {
       log.warn(`${tag}: ${(e as Error).message}`);
     }
   }
+  metrics.verify.inc({ result: "failed" });
   const error = `write ${ga}=${JSON.stringify(value)} not confirmed by ${v.ga} after ${attempts} attempt(s)`;
   for (const f of v.onFail ?? []) {
     try {

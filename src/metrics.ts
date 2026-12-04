@@ -1,0 +1,77 @@
+// Minimal Prometheus metrics (text exposition format 0.0.4), no dependencies.
+// Counters are incremented where things happen; gauges are read via callbacks at scrape time.
+
+type Labels = Record<string, string>;
+
+const esc = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+const fmt = (l: Labels) => {
+  const parts = Object.entries(l).map(([k, v]) => `${k}="${esc(v)}"`);
+  return parts.length ? `{${parts.join(",")}}` : "";
+};
+
+interface Metric {
+  render(): string;
+}
+
+export class Counter implements Metric {
+  private values = new Map<string, number>();
+  constructor(
+    readonly name: string,
+    private help: string,
+  ) {}
+
+  inc(labels: Labels = {}, n = 1) {
+    const k = fmt(labels);
+    this.values.set(k, (this.values.get(k) ?? 0) + n);
+  }
+
+  get(labels: Labels = {}) {
+    return this.values.get(fmt(labels)) ?? 0;
+  }
+
+  render() {
+    const lines = [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} counter`];
+    for (const [k, v] of this.values) lines.push(`${this.name}${k} ${v}`);
+    return lines.join("\n");
+  }
+}
+
+export class Gauge implements Metric {
+  constructor(
+    readonly name: string,
+    private help: string,
+    private collect: () => [Labels, number][],
+  ) {}
+
+  render() {
+    const lines = [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} gauge`];
+    for (const [l, v] of this.collect()) lines.push(`${this.name}${fmt(l)} ${v}`);
+    return lines.join("\n");
+  }
+}
+
+const registry: Metric[] = [];
+const reg = <T extends Metric>(m: T) => (registry.push(m), m);
+
+const P = "knx_actions";
+export const metrics = {
+  telegrams: reg(new Counter(`${P}_telegrams_total`, "KNX telegrams received (own echoes excluded).")),
+  mqttMessages: reg(new Counter(`${P}_mqtt_messages_total`, "MQTT messages received on subscribed topics.")),
+  ruleFired: reg(new Counter(`${P}_rule_fired_total`, "Rules whose trigger and conditions matched and that ran.")),
+  ruleSkipped: reg(new Counter(`${P}_rule_skipped_total`, "Rules that matched but were skipped (reason=cooldown).")),
+  actions: reg(new Counter(`${P}_actions_total`, "Actions run, by type and result (ok|error).")),
+  verify: reg(new Counter(`${P}_verify_total`, "Verified writes by outcome (confirmed|confirmed_by_read|failed).")),
+  verifyRetries: reg(new Counter(`${P}_verify_retries_total`, "Write attempts repeated because no status confirmation arrived.")),
+};
+
+/** Register a gauge whose values are collected at scrape time. */
+export function gauge(name: string, help: string, collect: () => [Labels, number][]) {
+  reg(new Gauge(`${P}_${name}`, help, collect));
+}
+
+const started = Date.now() / 1000;
+gauge("start_time_seconds", "Process start time, unix seconds.", () => [[{}, started]]);
+
+export function renderMetrics(): string {
+  return registry.map((m) => m.render()).join("\n") + "\n";
+}

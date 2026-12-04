@@ -12,6 +12,7 @@ import {
 } from "./config";
 import { topicMatches } from "./mqtt";
 import { resolveTime, type Location } from "./sun";
+import { metrics } from "./metrics";
 import { runAction, type ActionContext } from "./actions";
 import { log } from "./log";
 
@@ -100,6 +101,7 @@ export class RuleEngine {
     const t = now.getTime();
     if ((this.lockedUntil.get(rule.name) ?? 0) > t) {
       log.info(`rule "${rule.name}" skipped: cooldown active`);
+      metrics.ruleSkipped.inc({ rule: rule.name, reason: "cooldown" });
       return false;
     }
     this.lockedUntil.set(rule.name, t + parseDuration(rule.cooldown)!);
@@ -134,10 +136,13 @@ export class RuleEngine {
 
   private async fire(rule: Rule, trigger?: TriggerEvent) {
     log.info(`rule fired: "${rule.name}"`);
+    metrics.ruleFired.inc({ rule: rule.name });
     for (const a of rule.then) {
       try {
         await runAction(a, this.ctx, trigger);
+        metrics.actions.inc({ action: a.action, result: "ok" });
       } catch (e) {
+        metrics.actions.inc({ action: a.action, result: "error" });
         log.error(`rule "${rule.name}" action ${a.action} failed: ${(e as Error).message}`);
       }
     }

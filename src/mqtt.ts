@@ -3,6 +3,7 @@
 import mqtt, { type MqttClient } from "mqtt";
 import type { MqttConfig } from "./config";
 import type { KnxTelegram, MqttMessage } from "./rules";
+import { metrics } from "./metrics";
 import { log } from "./log";
 
 /** MQTT topic filter match with + (one level) and # (rest). */
@@ -65,6 +66,7 @@ export class MqttBridge {
     c.on("reconnect", () => log.warn("[mqtt] reconnecting"));
     c.on("error", (e) => log.error(`[mqtt] ${e.message}`));
     c.on("message", (topic, payload) => {
+      metrics.mqttMessages.inc();
       const value = parsePayload(payload);
       log.info(`[mqtt] ${topic} ${JSON.stringify(value)}`);
       this.onMessage({ topic, value, payload: payload.toString() });

@@ -18,6 +18,15 @@ knxLogLevel: error
 envFrom: []
 env: []
 
+metrics:
+  # prometheus.io/scrape annotations on the pod (plain Prometheus kubernetes_sd)
+  podAnnotations: true
+  # ServiceMonitor for the Prometheus Operator (needs its CRDs)
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}   # e.g. release: kube-prometheus-stack
+
 resources:
   requests: { cpu: 10m, memory: 64Mi }
   limits: { memory: 256Mi }

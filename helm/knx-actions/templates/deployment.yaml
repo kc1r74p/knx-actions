@@ -14,6 +14,11 @@ spec:
       labels: {{- include "knx-actions.labels" . | nindent 8 }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if .Values.metrics.podAnnotations }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.port | quote }}
+        prometheus.io/path: /metrics
+        {{- end }}
     spec:
       {{- if .Values.hostNetwork }}
       hostNetwork: true
