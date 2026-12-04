@@ -30,6 +30,7 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in README, update `config/config.example.json` and the Helm `values.yaml` example if relevant.
 - New config fields must be validated in `validate()` and documented in the README tables.
 - Rule engine and actions must stay testable without KNX: inject behaviour via `ActionContext`; test with stubs/fakes (see `src/verify.test.ts`).
+- `${VAR}` in any config string is replaced from the environment at load (`substituteEnv`). Never put real secrets in examples; use `${VAR}`.
 - Durations in config are strings like `"5s"`, `"30m"`, `"1h30m"` → `parseDuration()`.
 - Time logic uses local `Date` getters; the zone comes from `config.timezone` (sets `process.env.TZ`) or `TZ`.
 

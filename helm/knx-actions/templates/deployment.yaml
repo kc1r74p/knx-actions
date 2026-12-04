@@ -28,6 +28,12 @@ spec:
             - { name: PORT, value: {{ .Values.port | quote }} }
             - { name: KNX_LOGLEVEL, value: {{ .Values.knxLogLevel | quote }} }
             - { name: CONFIG_PATH, value: /config/config.json }
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - { name: http, containerPort: {{ .Values.port }} }
           livenessProbe:

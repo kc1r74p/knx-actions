@@ -3,13 +3,20 @@ image:
   tag: ""            # defaults to .Chart.AppVersion
   pullPolicy: IfNotPresent
 
-# KNX UDP tunnelling / multicast routing need the host network (see README).
-# Only one pod per node can bind then; keep replicas at 1 (tunnel slots are scarce anyway).
+# Required for Multicast routing. Tunnelling uses NAT mode and should work without it
+# (not yet verified on hardware) - see README "Networking note".
 hostNetwork: true
 
 timezone: Europe/Berlin   # TZ env fallback; config.timezone (below) wins if set
 port: 8080
 knxLogLevel: error
+
+# Secrets referenced as ${VAR} in config, e.g.:
+#   kubectl create secret generic knx-actions-secrets --from-literal=MQTT_PASSWORD=...
+# envFrom:
+#   - secretRef: { name: knx-actions-secrets }
+envFrom: []
+env: []
 
 resources:
   requests: { cpu: 10m, memory: 64Mi }

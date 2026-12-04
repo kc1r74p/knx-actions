@@ -18,7 +18,8 @@ export interface ActionContext {
   publish(topic: string, payload: string, opts?: PublishOptions): Promise<void>;
 }
 
-export async function runAction(a: Action, ctx: ActionContext, trigger?: TriggerEvent) {
+/** `trigger` feeds {{placeholders}}; onFail adds {{error}} on top of the original event. */
+export async function runAction(a: Action, ctx: ActionContext, trigger?: TriggerEvent | { error: string }) {
   // default to the interface the telegram came from
   const fromIface = isTelegram(trigger) ? trigger.interface : undefined;
   switch (a.action) {
@@ -26,7 +27,7 @@ export async function runAction(a: Action, ctx: ActionContext, trigger?: Trigger
       const iface = a.interface ?? fromIface ?? ctx.defaultInterface;
       const value = render(a.value, trigger); // "{{value}}" passes e.g. an MQTT payload through
       if (!a.verify) return ctx.write(iface, a.ga, value, a.dpt);
-      return writeVerified(ctx, iface, a.ga, value, a.dpt, a.verify);
+      return writeVerified(ctx, iface, a.ga, value, a.dpt, a.verify, trigger);
     }
     case "read":
       return ctx.read(a.interface ?? fromIface ?? ctx.defaultInterface, a.ga);
@@ -38,12 +39,18 @@ export async function runAction(a: Action, ctx: ActionContext, trigger?: Trigger
       return ctx.publish(renderString(a.topic, trigger), payload, { retain: a.retain, qos: a.qos });
     }
     case "webhook": {
-      const res = await fetch(a.url, {
-        method: a.method ?? "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(a.body ?? { trigger }),
+      const url = renderString(a.url, trigger);
+      const method = (a.method ?? "POST").toUpperCase();
+      const body = render(a.body === undefined ? { trigger } : a.body, trigger);
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      for (const [k, v] of Object.entries(a.headers ?? {})) headers[k.toLowerCase()] = renderString(v, trigger);
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: method === "GET" || method === "HEAD" ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+        signal: AbortSignal.timeout(parseDuration(a.timeout ?? "10s")!),
       });
-      if (!res.ok) throw new Error(`webhook ${a.url} -> HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`webhook ${method} ${url} -> HTTP ${res.status}`);
       return;
     }
     default:
@@ -52,7 +59,15 @@ export async function runAction(a: Action, ctx: ActionContext, trigger?: Trigger
 }
 
 /** Write, then confirm through the status GA; retry the write on failure. Throws when all attempts fail. */
-async function writeVerified(ctx: ActionContext, iface: string, ga: string, value: unknown, dpt: string | undefined, v: Verify) {
+async function writeVerified(
+  ctx: ActionContext,
+  iface: string,
+  ga: string,
+  value: unknown,
+  dpt: string | undefined,
+  v: Verify,
+  trigger?: TriggerEvent | { error: string },
+) {
   const statusIface = v.interface ?? iface;
   const expected = v.value === undefined ? value : v.value;
   const timeoutMs = parseDuration(v.timeout ?? "5s")!;
@@ -78,5 +93,13 @@ async function writeVerified(ctx: ActionContext, iface: string, ga: string, valu
       log.warn(`${tag}: ${(e as Error).message}`);
     }
   }
-  throw new Error(`write ${ga}=${JSON.stringify(value)} not confirmed by ${v.ga} after ${attempts} attempt(s)`);
+  const error = `write ${ga}=${JSON.stringify(value)} not confirmed by ${v.ga} after ${attempts} attempt(s)`;
+  for (const f of v.onFail ?? []) {
+    try {
+      await runAction(f, ctx, { ...trigger, error }); // {{error}} + original placeholders
+    } catch (e) {
+      log.error(`verify onFail action ${f.action} failed: ${(e as Error).message}`);
+    }
+  }
+  throw new Error(error);
 }

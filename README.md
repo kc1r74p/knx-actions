@@ -42,16 +42,43 @@ curl localhost:8080/status
 | `when` schedule | `at: "HH:MM"`, daily, in `timezone` |
 | `if` | `between: ["HH:MM","HH:MM"]` (wraps midnight), `days: ["mon",...]` |
 | `cooldown` | Lock time after the rule fired: `"90s"`, `"30m"`, `"2h"`, `"1h30m"`, `"1d"`. Triggers during the lock are skipped (logged). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, body?}`, `mqtt {topic, payload?, retain?, qos?}` |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}` |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
 
 ### Placeholders
 
-Action fields (`value`, `message`, `topic`, `payload`) can use values from the triggering event:
+Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
 telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`.
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
 as is. Dotted paths work: `{{value.brightness}}`.
+
+### Secrets from environment variables
+
+Any string in the config can contain `${VAR}`; it is replaced with the environment variable when the config is
+loaded. A missing variable is a startup error. Write `$${` for a literal `${`.
+
+```jsonc
+"mqtt": { "url": "mqtts://broker:8883", "username": "knx", "password": "${MQTT_PASSWORD}" }
+"headers": { "Authorization": "Bearer ${NTFY_TOKEN}" }
+```
+
+Compose: put them in `.env` (gitignored) and uncomment `env_file`. Helm: create a Secret and set `envFrom`.
+
+### Webhooks
+
+```jsonc
+{ "action": "webhook",
+  "url": "https://ntfy.sh/my-knx-alerts",
+  "method": "POST",                                   // default POST
+  "headers": { "Authorization": "Bearer ${NTFY_TOKEN}", "Title": "KNX" },
+  "body": "Living room is {{value}} °C",              // string: sent as is; object: JSON
+  "timeout": "10s" }                                  // default 10s
+```
+
+Without `body` the trigger event is sent as JSON (`{"trigger": {...}}`). Non-2xx responses and timeouts fail
+the action (logged). This covers ntfy, Gotify, Pushover, Slack/Discord/Teams webhooks, n8n, Home Assistant
+webhooks, IFTTT and the like.
 
 ### MQTT
 
@@ -93,6 +120,7 @@ After `retries` + 1 failed attempts the action fails and the rule logs an error.
 | `timeout` | `"5s"` | per wait |
 | `retries` | `2` | extra attempts after the first |
 | `read` | `true` | send a read when no status arrives on its own |
+| `onFail` | – | actions to run when all attempts failed, e.g. a webhook alert. `{{error}}` holds the reason; the trigger's placeholders still work. |
 
 Matching rules run in parallel, so a rule waiting on a verify doesn't delay other rules. Actions inside one rule
 still run in order: a later action starts only after the verified write is confirmed or has given up.

@@ -68,13 +68,21 @@ export interface Verify {
   timeout?: string; // per wait, default "5s"
   retries?: number; // extra attempts after the first, default 2
   read?: boolean; // send a GroupValue_Read when no status came on its own, default true
+  onFail?: Action[]; // run when all attempts failed; {{error}} holds the reason
 }
 
 export type Action =
   | { action: "write"; interface?: string; ga: string; value: unknown; dpt?: string; verify?: Verify }
   | { action: "read"; interface?: string; ga: string }
   | { action: "log"; message: string }
-  | { action: "webhook"; url: string; method?: string; body?: unknown }
+  | {
+      action: "webhook";
+      url: string;
+      method?: string; // default POST
+      headers?: Record<string, string>;
+      body?: unknown; // default {"trigger": <event>}; strings are sent as is, others as JSON
+      timeout?: string; // default "10s"
+    }
   | { action: "mqtt"; topic: string; payload?: unknown; retain?: boolean; qos?: 0 | 1 | 2 };
 
 export interface MqttConfig {
@@ -155,6 +163,14 @@ export function validate(cfg: Config): Config {
       if (v.retries !== undefined && !(Number.isInteger(v.retries) && v.retries >= 0))
         errs.push(`${where}: verify.retries must be an integer >= 0`);
     }
+    if (a.action === "write" && a.verify?.onFail) {
+      if (!Array.isArray(a.verify.onFail)) errs.push(`${where}: verify.onFail must be a list of actions`);
+      else for (const f of a.verify.onFail) checkAction(f, `${where} onFail`);
+    }
+    if (a.action === "webhook") {
+      if (!/^https?:\/\//.test(a.url ?? "")) errs.push(`${where}: webhook url must start with http:// or https://`);
+      if (a.timeout !== undefined && !parseDuration(a.timeout)) errs.push(`${where}: webhook timeout must be a duration like "10s"`);
+    }
     if (a.action === "mqtt") {
       if (!cfg.mqtt) errs.push(`${where}: mqtt action needs the top-level "mqtt" config`);
       if (!a.topic || /[+#]/.test(a.topic)) errs.push(`${where}: mqtt action needs a topic without wildcards`);
@@ -180,8 +196,28 @@ export function validate(cfg: Config): Config {
   return cfg;
 }
 
+/**
+ * Replace ${VAR} in every string of the config with the environment variable, so secrets
+ * (passwords, tokens) can stay out of the file. "$${" escapes to a literal "${".
+ */
+export function substituteEnv<T>(v: T, env: Record<string, string | undefined>, missing: Set<string> = new Set()): T {
+  if (typeof v === "string")
+    return v.replace(/\$(\$)?\{(\w+)\}/g, (m, esc, name) => {
+      if (esc) return m.slice(1);
+      const val = env[name];
+      if (val === undefined) missing.add(name);
+      return val ?? "";
+    }) as T;
+  if (Array.isArray(v)) return v.map((x) => substituteEnv(x, env, missing)) as T;
+  if (v && typeof v === "object")
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, substituteEnv(x, env, missing)])) as T;
+  return v;
+}
+
 export async function loadConfig(path: string): Promise<Config> {
-  const cfg = (await Bun.file(path).json()) as Config;
+  const missing = new Set<string>();
+  const cfg = substituteEnv((await Bun.file(path).json()) as Config, process.env, missing);
+  if (missing.size) throw new Error(`Invalid config: environment variable(s) not set: ${[...missing].join(", ")}`);
   cfg.rules ??= [];
   validate(cfg);
   // Bun re-reads TZ at runtime, so all Date local-time getters follow the config from here on.

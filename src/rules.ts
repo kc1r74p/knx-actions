@@ -31,7 +31,7 @@ export interface MqttMessage {
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 export type TriggerEvent = KnxTelegram | MqttMessage;
 
-export const isTelegram = (e?: TriggerEvent): e is KnxTelegram => !!e && "ga" in e;
+export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 

@@ -36,7 +36,7 @@
       "cooldown": "2h",
       "then": [
         { "action": "write", "ga": "3/1/1", "value": true },
-        { "action": "webhook", "url": "http://example.invalid/hook" }
+        { "action": "webhook", "url": "https://ntfy.sh/my-knx-alerts", "body": "Living room is {{value}} °C, closing blinds" }
       ]
     },
     {
@@ -46,7 +46,10 @@
       "then": [
         {
           "action": "write", "interface": "house", "ga": "1/1/2", "value": false,
-          "verify": { "ga": "1/1/12", "timeout": "5s", "retries": 2 }
+          "verify": {
+            "ga": "1/1/12", "timeout": "5s", "retries": 2,
+            "onFail": [{ "action": "webhook", "url": "https://ntfy.sh/my-knx-alerts", "body": "Garden light stuck: {{error}}" }]
+          }
         }
       ]
     }
