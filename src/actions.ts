@@ -1,6 +1,6 @@
 // Action registry. Add a new action type: extend `Action` in config.ts and add a case here.
 
-import { parseDuration, type Action, type Verify, type WledDevice } from "./config";
+import { parseDuration, type Action, type Verify } from "./config";
 import { sendWled, wledState } from "./wled";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./rules";
 import { render, renderString } from "./template";
@@ -18,8 +18,6 @@ export interface ActionContext {
   defaultInterface: string;
   /** Publish to MQTT; throws if MQTT is not configured/connected. */
   publish(topic: string, payload: string, opts?: PublishOptions): Promise<void>;
-  /** WLED controllers by name (config.wled). */
-  wledDevices?: Record<string, WledDevice>;
 }
 
 /** `trigger` feeds {{placeholders}}; onFail adds {{error}} on top of the original event. */
@@ -34,9 +32,7 @@ export async function runAction(a: Action, ctx: ActionContext, trigger?: Trigger
       return writeVerified(ctx, iface, a.ga, value, a.dpt, a.verify, trigger);
     }
     case "wled": {
-      const dev = ctx.wledDevices?.[a.device];
-      if (!dev) throw new Error(`wled device "${a.device}" not configured`);
-      return sendWled(dev, wledState(a, trigger));
+      return sendWled(renderString(a.host, trigger), wledState(a, trigger), a.timeout);
     }
     case "read":
       return ctx.read(a.interface ?? fromIface ?? ctx.defaultInterface, a.ga);

@@ -11,12 +11,12 @@ const server = Bun.serve({
   async fetch(req) {
     const path = new URL(req.url).pathname;
     got.push({ path, body: await req.json() });
-    if (req.headers.get("x-fail") || path.startsWith("/broken")) return new Response("nope", { status: 500 });
+    if (path.startsWith("/broken")) return new Response("nope", { status: 500 });
     return Response.json({ success: !JSON.stringify(got.at(-1)!.body).includes("reject") });
   },
 });
 afterAll(() => server.stop(true));
-const host = `localhost:${server.port}`;
+const HOST = `localhost:${server.port}`;
 
 const ctx: ActionContext = {
   defaultInterface: "house",
@@ -24,10 +24,16 @@ const ctx: ActionContext = {
   read: async () => {},
   waitFor: async () => null,
   publish: async () => {},
-  wledDevices: { stripe: host, broken: { host: `${host}/broken`, timeout: "2s" } },
 };
-const w = (a: Omit<WledAction, "action" | "device">): WledAction => ({ action: "wled", device: "stripe", ...a });
-const dimmer: KnxTelegram = { interface: "house", ga: "4/1/1", src: "1.1.9", event: "write", value: 40 };
+const w = (a: Omit<WledAction, "action" | "host">, host = HOST): WledAction => ({ action: "wled", host, ...a });
+const tg = (ga: string, value: unknown): KnxTelegram => ({ interface: "house", ga, src: "1.1.9", event: "write", value });
+
+/** Run rules against one telegram, return the WLED bodies sent. */
+async function fire(rules: Rule[], t: KnxTelegram) {
+  got.length = 0;
+  await new RuleEngine(rules, ctx).onTelegram(t);
+  return got.map((g) => g.body);
+}
 
 describe("wledState mapping", () => {
   test("friendly fields -> WLED JSON", () => {
@@ -42,9 +48,7 @@ describe("wledState mapping", () => {
   test("raw state passes through and wins", () => {
     expect(wledState(w({ on: true, state: { on: false, nl: { on: true, dur: 30 } } }))).toEqual({ on: false, nl: { on: true, dur: 30 } });
   });
-  test("placeholders: KNX dimmer % straight to WLED brightness, MQTT 1 -> on", () => {
-    expect(wledState(w({ brightness: "{{value}}" }), dimmer)).toEqual({ bri: 102, on: true });
-    expect(wledState(w({ on: "{{value}}" }), { topic: "x", value: 1, payload: "1" })).toEqual({ on: true });
+  test("bad rendered values throw", () => {
     expect(() => wledState(w({ on: "{{value}}" }), { topic: "x", value: "maybe", payload: "maybe" })).toThrow(/on must be/);
   });
   test("parseColor / wledUrl", () => {
@@ -52,33 +56,67 @@ describe("wledState mapping", () => {
     expect(parseColor([1, 2, 3])).toEqual([1, 2, 3]);
     expect(parseColor("red")).toBeNull();
     expect(wledUrl("192.168.1.50")).toBe("http://192.168.1.50/json/state");
-    expect(wledUrl({ host: "https://wled.example" })).toBe("https://wled.example/json/state");
+    expect(wledUrl("wled.local:8080/")).toBe("http://wled.local:8080/json/state");
+    expect(wledUrl("https://wled.example")).toBe("https://wled.example/json/state");
   });
 });
 
-describe("wled action over HTTP", () => {
-  test("POSTs the state to /json/state", async () => {
-    got.length = 0;
-    await runAction(w({ on: true, brightness: "{{value}}", color: [255, 0, 0] }), ctx, dimmer);
-    expect(got).toEqual([{ path: "/json/state", body: { on: true, bri: 102, seg: [{ col: [[255, 0, 0]] }] } }]);
+// The README examples, run for real against the fake controller.
+describe("README examples", () => {
+  test("on/off: a KNX switch (DPT 1.001) mirrored to WLED", async () => {
+    const rules: Rule[] = [{ name: "on/off", when: { type: "telegram", ga: "5/1/1" }, then: [w({ on: "{{value}}" })] }];
+    expect(await fire(rules, tg("5/1/1", true))).toEqual([{ on: true }]);
+    expect(await fire(rules, tg("5/1/1", false))).toEqual([{ on: false }]);
   });
-  test("HTTP errors and success:false fail the action", async () => {
-    await expect(runAction({ action: "wled", device: "broken", on: true }, ctx)).rejects.toThrow(/HTTP 500/);
+
+  test("toggle: one push button", async () => {
+    const rules: Rule[] = [{ name: "toggle", when: { type: "telegram", ga: "5/1/2", value: true }, then: [w({ on: "toggle" })] }];
+    expect(await fire(rules, tg("5/1/2", true))).toEqual([{ on: "t" }]);
+    expect(await fire(rules, tg("5/1/2", false))).toEqual([]); // release ignored
+  });
+
+  test("scene switch: KNX scene (DPT 17.001, 0-based) -> WLED presets", async () => {
+    const scene = (n: number, preset: number): Rule => ({
+      name: `scene ${n + 1}`,
+      when: { type: "telegram", ga: "5/1/3", value: n },
+      then: [w({ preset, transition: "1s" })],
+    });
+    const rules = [scene(0, 1), scene(1, 2), scene(2, 5)];
+    expect(await fire(rules, tg("5/1/3", 1))).toEqual([{ ps: 2, tt: 10 }]);
+    expect(await fire(rules, tg("5/1/3", 2))).toEqual([{ ps: 5, tt: 10 }]);
+    expect(await fire(rules, tg("5/1/3", 7))).toEqual([]); // unmapped scene: nothing
+  });
+
+  test("dimming: absolute (DPT 5.001 %) and brighter/darker buttons", async () => {
+    const rules: Rule[] = [
+      { name: "dim", when: { type: "telegram", ga: "5/1/4" }, then: [w({ brightness: "{{value}}", transition: 0.5 })] },
+      { name: "brighter", when: { type: "telegram", ga: "5/1/5", value: true }, then: [w({ state: { on: true, bri: "~25" } })] },
+      { name: "darker", when: { type: "telegram", ga: "5/1/5", value: false }, then: [w({ state: { bri: "~-25" } })] },
+    ];
+    expect(await fire(rules, tg("5/1/4", 40))).toEqual([{ bri: 102, on: true, tt: 5 }]);
+    expect(await fire(rules, tg("5/1/4", 0))).toEqual([{ bri: 0, on: false, tt: 5 }]);
+    expect(await fire(rules, tg("5/1/5", true))).toEqual([{ on: true, bri: "~25" }]);
+    expect(await fire(rules, tg("5/1/5", false))).toEqual([{ bri: "~-25" }]);
+  });
+
+  test("host from a placeholder or env-substituted value", async () => {
+    got.length = 0;
+    await runAction(w({ on: true }, "{{payload}}"), ctx, { topic: "wled/host", value: HOST, payload: HOST });
+    expect(got).toEqual([{ path: "/json/state", body: { on: true } }]);
+  });
+});
+
+describe("errors", () => {
+  test("HTTP errors, success:false and unreachable hosts fail the action", async () => {
+    await expect(runAction(w({ on: true }, `${HOST}/broken`), ctx)).rejects.toThrow(/HTTP 500/);
     await expect(runAction(w({ state: { reject: true } }), ctx)).rejects.toThrow(/rejected/);
-    await expect(runAction({ action: "wled", device: "nope", on: true }, ctx)).rejects.toThrow(/not configured/);
-  });
-  test("rule: KNX button -> WLED preset", async () => {
-    got.length = 0;
-    const rules: Rule[] = [{ name: "party", when: { type: "telegram", ga: "1/1/5", value: true }, then: [w({ preset: 7 })] }];
-    await new RuleEngine(rules, ctx).onTelegram({ ...dimmer, ga: "1/1/5", value: true });
-    expect(got[0]!.body).toEqual({ ps: 7 });
+    await expect(runAction({ ...w({ on: true }, "127.0.0.1:9"), timeout: "1s" }, ctx)).rejects.toThrow();
   });
 });
 
 describe("validation", () => {
-  const cfg = (then: WledAction[], wled: Record<string, any> = { stripe: "10.0.0.5" }) => ({
+  const cfg = (then: WledAction[]) => ({
     interfaces: [{ name: "house", host: "h" }],
-    wled,
     rules: [{ name: "r", when: { type: "schedule" as const, at: "10:00" }, then }],
   });
   test("valid, including placeholders", () => {
@@ -86,11 +124,12 @@ describe("validation", () => {
     expect(() => validate(cfg([w({ brightness: "{{value}}" })]))).not.toThrow();
   });
   test("mistakes", () => {
-    expect(() => validate(cfg([{ action: "wled", device: "other", on: true }]))).toThrow(/not found/);
+    expect(() => validate(cfg([{ action: "wled", on: true } as WledAction]))).toThrow(/needs "host"/);
+    expect(() => validate(cfg([w({ on: true }, "192.168.1 .50")]))).toThrow(/spaces/);
+    expect(() => validate(cfg([{ ...w({ on: true }), timeout: "soon" }]))).toThrow(/timeout/);
     expect(() => validate(cfg([w({})]))).toThrow(/at least one/);
     expect(() => validate(cfg([w({ brightness: 255 })]))).toThrow(/0-100/);
     expect(() => validate(cfg([w({ color: "red" })]))).toThrow(/#rrggbb/);
     expect(() => validate(cfg([w({ on: "yes" })]))).toThrow(/toggle/);
-    expect(() => validate(cfg([w({ on: true })], { stripe: { timeout: "5s" } }))).toThrow(/needs a host/);
   });
 });

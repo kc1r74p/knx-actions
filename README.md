@@ -63,7 +63,7 @@ curl localhost:8080/status
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `["sunset", "sunrise"]`), `days: ["mon",...]` |
 | `cooldown` | Lock time after the rule fired: `"90s"`, `"30m"`, `"2h"`, `"1h30m"`, `"1d"`. Triggers during the lock are skipped (logged). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {device, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)) |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
 
@@ -119,28 +119,17 @@ webhooks, IFTTT and the like.
 
 ### WLED
 
-Drive [WLED](https://kno.wled.ge) LED controllers through their JSON API (`POST /json/state`).
-Name your devices once, then use them in rules:
+Drive [WLED](https://kno.wled.ge) LED controllers through their JSON API (`POST http://<host>/json/state`).
+Like a webhook's `url`, the controller's address goes right into the action:
 
 ```jsonc
-"wled": {
-  "stripe": "192.168.1.50",                           // IP or host[:port]
-  "tv": { "host": "wled-tv.local", "timeout": "3s" }  // default timeout 5s
-}
-```
-
-```jsonc
-// KNX party button -> WLED preset 7
-{ "when": { "type": "telegram", "ga": "1/1/5", "value": true },
-  "then": [{ "action": "wled", "device": "stripe", "preset": 7 }] }
-
-// KNX dimmer (DPT 5.001, 0-100 %) -> WLED brightness, warm white, 1 s fade
-{ "when": { "type": "telegram", "ga": "4/1/1" },
-  "then": [{ "action": "wled", "device": "stripe", "brightness": "{{value}}", "color": "#ffb46b", "transition": "1s" }] }
+{ "action": "wled", "host": "192.168.1.50", "on": true }
 ```
 
 | Field | Maps to | |
 | --- | --- | --- |
+| `host` | – | IP or `host[:port]` of the controller, or a full `http(s)://` base URL. Required. |
+| `timeout` | – | default `"5s"` |
 | `on` | `on` | `true`, `false` or `"toggle"` |
 | `brightness` | `bri` | 0–100 %, scaled to 0–255. Switches on (> 0) or off (0) unless `on` is given. |
 | `preset` | `ps` | preset id |
@@ -148,12 +137,71 @@ Name your devices once, then use them in rules:
 | `effect` | `seg[].fx` | effect id |
 | `segment` | `seg[].id` | which segment `color`/`effect` apply to (default: WLED's main segment) |
 | `transition` | `tt` | `"2s"` or seconds as a number (`0.5`) |
-| `state` | – | raw [JSON API](https://kno.wled.ge/interfaces/json-api/) fields, merged last (e.g. `{ "nl": { "on": true, "dur": 30 } }` for the nightlight) |
+| `state` | – | raw [JSON API](https://kno.wled.ge/interfaces/json-api/) fields, merged last |
 
 Every field can be a `{{placeholder}}`. Literal values are validated at startup, placeholders when the action
 runs. A non-2xx response, a timeout or `"success": false` from WLED fails the action (logged, counted in
-`knx_actions_actions_total{action="wled",result="error"}`). To react *to* WLED, enable MQTT in WLED and use an
-`mqtt` trigger.
+`knx_actions_actions_total{action="wled",result="error"}`).
+
+**On / off** — mirror a KNX switch object (DPT 1.001) to the strip:
+
+```jsonc
+{ "name": "Stripe on/off",
+  "when": { "type": "telegram", "ga": "5/1/1" },
+  "then": [{ "action": "wled", "host": "192.168.1.50", "on": "{{value}}" }] }
+```
+
+**Toggle** — one push button, react to the press only:
+
+```jsonc
+{ "name": "Stripe toggle",
+  "when": { "type": "telegram", "ga": "5/1/2", "value": true },
+  "then": [{ "action": "wled", "host": "192.168.1.50", "on": "toggle" }] }
+```
+
+**Scene switch** — KNX scene number (DPT 17.001, 0-based: "scene 1" is `0`) to WLED presets, one rule per scene:
+
+```jsonc
+{ "name": "Scene 1: relax",  "when": { "type": "telegram", "ga": "5/1/3", "value": 0 },
+  "then": [{ "action": "wled", "host": "192.168.1.50", "preset": 1, "transition": "1s" }] },
+{ "name": "Scene 2: movie",  "when": { "type": "telegram", "ga": "5/1/3", "value": 1 },
+  "then": [{ "action": "wled", "host": "192.168.1.50", "preset": 2, "transition": "1s" }] },
+{ "name": "Scene 3: party",  "when": { "type": "telegram", "ga": "5/1/3", "value": 2 },
+  "then": [{ "action": "wled", "host": "192.168.1.50", "preset": 5 }] }
+```
+
+**Dimming** — absolute from a dimmer/visu slider (DPT 5.001, 0–100 %), or brighter/darker buttons using WLED's
+relative brightness (`"~25"` = +25, `"~-25"` = −25):
+
+```jsonc
+{ "name": "Stripe dimmer",
+  "when": { "type": "telegram", "ga": "5/1/4" },
+  "then": [{ "action": "wled", "host": "192.168.1.50", "brightness": "{{value}}", "transition": 0.5 }] },
+{ "name": "Stripe brighter",
+  "when": { "type": "telegram", "ga": "5/1/5", "value": true },
+  "then": [{ "action": "wled", "host": "192.168.1.50", "state": { "on": true, "bri": "~25" } }] },
+{ "name": "Stripe darker",
+  "when": { "type": "telegram", "ga": "5/1/5", "value": false },
+  "then": [{ "action": "wled", "host": "192.168.1.50", "state": { "bri": "~-25" } }] }
+```
+
+**More** — color + effect, the nightlight, and MQTT-driven colors:
+
+```jsonc
+// doorbell: blink red (effect 1 = Blink)
+{ "action": "wled", "host": "192.168.1.50", "color": "#ff0000", "effect": 1 }
+
+// good night: WLED nightlight fades to off over 30 minutes (mode 1 = fade)
+{ "action": "wled", "host": "192.168.1.50", "state": { "nl": { "on": true, "dur": 30, "mode": 1 } } }
+
+// any color from MQTT, e.g. Home Assistant publishing "#00ff88" to home/stripe/color
+{ "when": { "type": "mqtt", "topic": "home/stripe/color" },
+  "then": [{ "action": "wled", "host": "192.168.1.50", "on": true, "color": "{{value}}" }] }
+```
+
+Same controller in many rules? Put the address in an environment variable once and write
+`"host": "${WLED_STRIPE}"` ([env substitution](#secrets-from-environment-variables)).
+To react *to* WLED, enable MQTT in WLED and use an `mqtt` trigger.
 
 ### MQTT
 

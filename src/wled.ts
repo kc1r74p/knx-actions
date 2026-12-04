@@ -1,7 +1,7 @@
 // WLED (https://kno.wled.ge) via its JSON API: POST http://<host>/json/state
 // Friendly action fields are mapped to WLED's state object; `state` passes anything else through.
 
-import { parseDuration, type WledAction, type WledDevice } from "./config";
+import { parseDuration, type WledAction } from "./config";
 import { render } from "./template";
 
 const HEX = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i;
@@ -60,19 +60,19 @@ export function wledState(a: WledAction, ev?: object): Record<string, unknown> {
   return { ...state, ...(r.state ?? {}) }; // raw state wins
 }
 
-export function wledUrl(dev: WledDevice): string {
-  const host = typeof dev === "string" ? dev : dev.host;
-  return `${/^https?:\/\//.test(host) ? host : `http://${host}`}/json/state`;
+/** "192.168.1.50" | "wled.local:8080" | "https://wled.example" -> .../json/state */
+export function wledUrl(host: string): string {
+  const base = host.trim().replace(/\/+$/, "");
+  return `${/^https?:\/\//.test(base) ? base : `http://${base}`}/json/state`;
 }
 
-export async function sendWled(dev: WledDevice, state: Record<string, unknown>) {
-  const url = wledUrl(dev);
-  const timeout = parseDuration((typeof dev === "object" && dev.timeout) || "5s")!;
+export async function sendWled(host: string, state: Record<string, unknown>, timeout = "5s") {
+  const url = wledUrl(host);
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(state),
-    signal: AbortSignal.timeout(timeout),
+    signal: AbortSignal.timeout(parseDuration(timeout) ?? 5000),
   });
   if (!res.ok) throw new Error(`wled ${url} -> HTTP ${res.status}`);
   const body = (await res.json().catch(() => null)) as { success?: boolean } | null;

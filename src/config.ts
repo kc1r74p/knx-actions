@@ -109,7 +109,8 @@ export type Action =
 /** WLED JSON API. Any field may be a {{placeholder}}. `state` is passed through raw and wins. */
 export interface WledAction {
   action: "wled";
-  device: string; // name from config.wled
+  host: string; // controller IP or hostname[:port], or a full http(s):// base URL
+  timeout?: string; // default "5s"
   on?: boolean | "toggle" | string;
   brightness?: number | string; // 0..100 %, maps to bri 0..255 (fits KNX DPT 5.001)
   preset?: number | string; // ps
@@ -119,9 +120,6 @@ export interface WledAction {
   transition?: string | number; // "2s" or seconds (0.5) -> tt
   state?: Record<string, unknown>; // raw /json/state fields
 }
-
-/** "192.168.1.50", "wled.local:8080", or { host, timeout }. */
-export type WledDevice = string | { host: string; timeout?: string };
 
 export interface MqttConfig {
   url: string; // mqtt://, mqtts://, ws://, wss://
@@ -160,8 +158,6 @@ export interface Config {
   http?: { port?: number };
   interfaces: InterfaceConfig[];
   groupAddresses?: Record<string, GroupAddressConfig>;
-  /** WLED controllers by name, for the wled action. */
-  wled?: Record<string, WledDevice>;
   mqtt?: MqttConfig;
   rules: Rule[];
 }
@@ -201,10 +197,10 @@ function checkSecure(i: InterfaceConfig, err: (m: string) => void) {
 
 const isPlaceholder = (v: unknown) => typeof v === "string" && /\{\{.+\}\}/.test(v);
 
-function checkWled(a: WledAction, cfg: Config, err: (m: string) => void) {
-  if (!a.device || !cfg.wled?.[a.device]) {
-    err(`wled device "${a.device}" not found in the top-level "wled" config (${Object.keys(cfg.wled ?? {}).join(", ") || "none defined"})`);
-  }
+function checkWled(a: WledAction, err: (m: string) => void) {
+  if (typeof a.host !== "string" || !a.host.trim()) err('wled action needs "host" (e.g. "192.168.1.50")');
+  else if (!isPlaceholder(a.host) && /\s/.test(a.host)) err(`wled host "${a.host}" must not contain spaces`);
+  if (a.timeout !== undefined && !parseDuration(a.timeout)) err('wled timeout must be a duration like "5s"');
   const fields = ["on", "brightness", "preset", "color", "effect", "transition", "state"] as const;
   if (!fields.some((f) => a[f] !== undefined)) err(`wled action needs at least one of: ${fields.join(", ")}`);
   // literal values are checked now; {{placeholders}} are checked when the action runs
@@ -248,12 +244,6 @@ export function validate(cfg: Config): Config {
     if (i.protocol === "Multicast" && !i.physAddr) errs.push(`interface "${i.name}": physAddr required for Multicast`);
     if (i.secure) checkSecure(i, (m) => errs.push(`interface "${i.name}": ${m}`));
   }
-  for (const [name, dev] of Object.entries(cfg.wled ?? {})) {
-    const host = typeof dev === "string" ? dev : dev?.host;
-    if (!host) errs.push(`wled "${name}": needs a host ("192.168.1.50" or { "host": ... })`);
-    if (typeof dev === "object" && dev.timeout !== undefined && !parseDuration(dev.timeout))
-      errs.push(`wled "${name}": timeout must be a duration like "5s"`);
-  }
   if (cfg.mqtt && !/^(mqtts?|wss?):\/\/./.test(cfg.mqtt.url ?? ""))
     errs.push("mqtt.url must start with mqtt://, mqtts://, ws:// or wss://");
 
@@ -278,7 +268,7 @@ export function validate(cfg: Config): Config {
       if (!/^https?:\/\//.test(a.url ?? "")) errs.push(`${where}: webhook url must start with http:// or https://`);
       if (a.timeout !== undefined && !parseDuration(a.timeout)) errs.push(`${where}: webhook timeout must be a duration like "10s"`);
     }
-    if (a.action === "wled") checkWled(a, cfg, (m) => errs.push(`${where}: ${m}`));
+    if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "mqtt") {
       if (!cfg.mqtt) errs.push(`${where}: mqtt action needs the top-level "mqtt" config`);
       if (!a.topic || /[+#]/.test(a.topic)) errs.push(`${where}: mqtt action needs a topic without wildcards`);
