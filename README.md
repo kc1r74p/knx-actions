@@ -63,19 +63,20 @@ Details and options: [cli/README.md](cli/README.md).
   listens on group addresses; it does not program devices.
 - **The DPTs of your group addresses**, from the ETS project. The `.knxproj` export plus the
   [importer](#start-from-your-ets-project) saves the typing.
-- **A KNX/IP gateway**, one of:
-  - an **IP interface** (tunnelling, `TunnelUDP`/`TunnelTCP`) with **one free tunnel slot**: knx-actions holds a
-    connection permanently, so ETS or a visualisation need slots of their own;
-  - an **IP router** (routing, `Multicast`): no slots needed, but knx-actions must sit in the same network as
-    the router (multicast `224.0.23.12`).
+- **A KNX IP interface (or IP router) and one connection to it.** knx-actions opens a single tunnel (`TunnelUDP`,
+  the default) and keeps it, so it needs **one free tunnel slot**; ETS or a visualisation use slots of their own.
+  IP routers offer tunnel slots too, so no special hardware is needed. (Routing via multicast is an alternative
+  for IP routers, not a requirement.)
   - For **KNX Secure**: a secure-capable gateway and the keyring export (`.knxkeys`) from ETS.
 - **A host that runs containers**, always on (rules only fire while it runs):
   - Docker with Compose (a mini PC, NAS or Raspberry Pi is plenty: the default limits are 256 MiB RAM and 10m CPU), or
   - a Kubernetes cluster with Helm 3 (exactly one replica, see [Deploy](#deploy)), or
   - Bun 1.3+ to run it straight from the repo.
-- **Network access to the gateway**: UDP (or TCP for `TunnelTCP`) port 3671 to its IP, directly or through a VPN or
-  port forward (tunnelling only, see [Proxies](#proxies-port-forwards-and-tunnels)). Routing needs host networking
-  in the gateway's network. The clock should be right (NTP) and the timezone set, or schedules fire at the wrong time.
+- **Network access to the interface**: the host must reach its IP on port 3671 (UDP, or TCP for `TunnelTCP`).
+  Being in the same network is simplest, but a routed network, VPN or port forward works too
+  ([Proxies](#proxies-port-forwards-and-tunnels)). Only the optional multicast routing needs the host in the
+  router's own network with host networking.
+- **Correct time**: the host clock synced (NTP) and the timezone set, or schedules fire at the wrong time.
 
 **Optional**, per feature
 
