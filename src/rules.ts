@@ -1,7 +1,16 @@
 // Rule engine: pure matching logic + dispatch to actions. No KNX dependency here,
 // so it is trivially testable.
 
-import { parseDuration, type Conditions, type Day, type Rule, type TelegramEvent, type TelegramTrigger } from "./config";
+import {
+  parseDuration,
+  type Conditions,
+  type Day,
+  type MqttTrigger,
+  type Rule,
+  type TelegramEvent,
+  type TelegramTrigger,
+} from "./config";
+import { topicMatches } from "./mqtt";
 import { runAction, type ActionContext } from "./actions";
 import { log } from "./log";
 
@@ -12,6 +21,17 @@ export interface KnxTelegram {
   event: TelegramEvent;
   value: unknown; // decoded if the GA's DPT is known, else hex string
 }
+
+export interface MqttMessage {
+  topic: string;
+  value: unknown; // JSON-parsed payload, or the raw string
+  payload: string;
+}
+
+/** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
+export type TriggerEvent = KnxTelegram | MqttMessage;
+
+export const isTelegram = (e?: TriggerEvent): e is KnxTelegram => !!e && "ga" in e;
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -28,9 +48,17 @@ export function matchesTelegram(t: TelegramTrigger, msg: KnxTelegram): boolean {
   if (!events.includes(msg.event)) return false;
   if (t.interface && t.interface !== msg.interface) return false;
   if (t.ga && t.ga !== msg.ga) return false;
-  if (t.value !== undefined && !Bun.deepEquals(t.value, msg.value)) return false;
-  if (t.above !== undefined && !(typeof msg.value === "number" && msg.value > t.above)) return false;
-  if (t.below !== undefined && !(typeof msg.value === "number" && msg.value < t.below)) return false;
+  return matchesValue(t, msg.value);
+}
+
+export function matchesMqtt(t: MqttTrigger, msg: MqttMessage): boolean {
+  return topicMatches(t.topic, msg.topic) && matchesValue(t, msg.value);
+}
+
+function matchesValue(t: { value?: unknown; above?: number; below?: number }, v: unknown): boolean {
+  if (t.value !== undefined && !Bun.deepEquals(t.value, v)) return false;
+  if (t.above !== undefined && !(typeof v === "number" && v > t.above)) return false;
+  if (t.below !== undefined && !(typeof v === "number" && v < t.below)) return false;
   return true;
 }
 
@@ -87,6 +115,14 @@ export class RuleEngine {
     await Promise.all(hits.map((r) => this.fire(r, msg)));
   }
 
+  /** Called for every incoming MQTT message on a subscribed topic. */
+  async onMqtt(msg: MqttMessage, now = new Date()) {
+    const hits = this.active().filter(
+      (r) => r.when.type === "mqtt" && matchesMqtt(r.when, msg) && conditionsMet(r.if, now) && this.acquire(r, now),
+    );
+    await Promise.all(hits.map((r) => this.fire(r, msg)));
+  }
+
   /** Called once per minute by the scheduler. */
   async onTick(now = new Date()) {
     const cur = hhmm(now);
@@ -96,7 +132,7 @@ export class RuleEngine {
     await Promise.all(hits.map((r) => this.fire(r)));
   }
 
-  private async fire(rule: Rule, trigger?: KnxTelegram) {
+  private async fire(rule: Rule, trigger?: TriggerEvent) {
     log.info(`rule fired: "${rule.name}"`);
     for (const a of rule.then) {
       try {

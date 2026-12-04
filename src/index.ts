@@ -1,6 +1,8 @@
 import { loadConfig } from "./config";
 import { KnxHub } from "./knx";
 import { RuleEngine, startScheduler } from "./rules";
+import { MqttBridge } from "./mqtt";
+import type { ActionContext } from "./actions";
 import { log } from "./log";
 
 const configPath = process.env.CONFIG_PATH ?? "./config/config.json";
@@ -8,12 +10,29 @@ const config = await loadConfig(configPath);
 log.info(`loaded ${configPath}: ${config.interfaces.length} interface(s), ${config.rules.length} rule(s)`);
 log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local time ${new Date().toString()}`);
 
-// engine <-> hub reference each other: hub delivers telegrams, engine sends via hub
+// hub/mqtt deliver events to the engine; the engine acts through them (ctx)
 let engine: RuleEngine;
-const hub = new KnxHub(config, (t) => void engine.onTelegram(t));
-engine = new RuleEngine(config.rules, hub);
+const mqttTopics = [...new Set(config.rules.flatMap((r) => (r.when.type === "mqtt" && r.enabled !== false ? [r.when.topic] : [])))];
+const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics, (m) => void engine.onMqtt(m)) : undefined;
+const hub = new KnxHub(config, (t) => {
+  mqtt?.publishTelegram(t, config.groupAddresses?.[t.ga]?.name);
+  void engine.onTelegram(t);
+});
+
+const ctx: ActionContext = {
+  defaultInterface: hub.defaultInterface,
+  write: (...a) => hub.write(...a),
+  read: (...a) => hub.read(...a),
+  waitFor: (...a) => hub.waitFor(...a),
+  publish: async (...a) => {
+    if (!mqtt) throw new Error("mqtt not configured");
+    return mqtt.publish(...a);
+  },
+};
+engine = new RuleEngine(config.rules, ctx);
 
 hub.start();
+mqtt?.start();
 const ticker = startScheduler((now) => void engine.onTick(now));
 
 const server = Bun.serve({
@@ -24,6 +43,7 @@ const server = Bun.serve({
       Response.json({
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         interfaces: hub.status(),
+        ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: config.rules.map((r) => ({
           name: r.name,
           enabled: r.enabled !== false,
@@ -41,7 +61,7 @@ const shutdown = async () => {
   log.info("shutting down");
   clearInterval(ticker);
   server.stop();
-  await hub.stop();
+  await Promise.allSettled([hub.stop(), mqtt?.stop()]);
   process.exit(0);
 };
 process.on("SIGTERM", shutdown);

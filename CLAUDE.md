@@ -7,6 +7,7 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 
 - `bun test` – unit tests (no KNX bus needed)
 - `bun run typecheck` – `tsc --noEmit`; run it and the tests after every change
+- `bun run licenses` – fails if any production dependency (transitively) isn't permissively licensed; run after adding/upgrading deps
 - `bun run dev` – runs with `config/config.json` (gitignored; copy from `config/config.example.json`)
 - `helm lint helm/knx-actions` – after chart changes
 - `docker build -t knx-actions .`
@@ -18,11 +19,14 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`.
 - `src/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, implements `ActionContext`.
 - `src/waiters.ts` – await "next telegram matching X" with timeout (used by verify).
-- `src/index.ts` – wiring + HTTP (`/healthz`, `/status`).
+- `src/mqtt.ts` – `MqttBridge` (subscribe for triggers, publish for actions, mirror telegrams), `topicMatches()`.
+- `src/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
+- `src/index.ts` – wiring (builds the `ActionContext` from hub + mqtt) + HTTP (`/healthz`, `/status`).
 
 ## Conventions
 
 - Keep it minimal: no new runtime deps without a strong reason; hand-written validation, no schema libs.
+- The project is MIT: new dependencies must be permissively licensed (MIT/ISC/BSD/Apache-2.0/...). No GPL/LGPL/AGPL/SSPL. Check with `bun run licenses`.
 - New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in README, update `config/config.example.json` and the Helm `values.yaml` example if relevant.
 - New config fields must be validated in `validate()` and documented in the README tables.
 - Rule engine and actions must stay testable without KNX: inject behaviour via `ActionContext`; test with stubs/fakes (see `src/verify.test.ts`).

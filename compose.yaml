@@ -13,3 +13,14 @@ services:
       KNX_LOGLEVEL: error      # knxultimate internals: disable|error|warn|info|debug|trace
     volumes:
       - ./config/config.json:/config/config.json:ro
+
+  # Optional local broker: docker compose --profile mqtt up -d
+  # then set "mqtt": { "url": "mqtt://localhost:1883" } in config.json
+  mosquitto:
+    image: eclipse-mosquitto:2
+    profiles: [mqtt]
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro

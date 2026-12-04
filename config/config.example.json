@@ -4,6 +4,10 @@
   "interfaces": [
     { "name": "house", "host": "192.168.1.10", "port": 3671, "protocol": "TunnelUDP" }
   ],
+  "mqtt": {
+    "url": "mqtt://localhost:1883",
+    "publishTelegrams": { "prefix": "knx", "retain": true }
+  },
   "groupAddresses": {
     "1/1/1": { "name": "Hallway button", "dpt": "1.001" },
     "1/1/2": { "name": "Garden light", "dpt": "1.001" },
@@ -12,6 +16,11 @@
     "3/1/1": { "name": "Blinds living room", "dpt": "1.008" }
   },
   "rules": [
+    {
+      "name": "MQTT switches garden light (e.g. from Home Assistant)",
+      "when": { "type": "mqtt", "topic": "home/garden/light/set" },
+      "then": [{ "action": "write", "ga": "1/1/2", "value": "{{value}}" }]
+    },
     {
       "name": "Hallway button switches garden light (only at night)",
       "when": { "type": "telegram", "interface": "house", "ga": "1/1/1", "value": true },

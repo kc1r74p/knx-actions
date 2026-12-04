@@ -16,6 +16,7 @@ function fakeBus(opts: { onWrite: (n: number) => "status" | "silent" | "throw"; 
   const ctx: ActionContext = {
     defaultInterface: "house",
     waitFor: (m, ms) => waiters.wait(m, ms),
+    publish: async () => {},
     async write(_i, _ga, value) {
       const r = opts.onWrite(++log.writes);
       if (r === "throw") throw new Error("RequestTimeoutError");

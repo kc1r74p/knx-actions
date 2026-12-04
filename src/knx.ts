@@ -4,7 +4,6 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { KNXClient, KNXClientEvents, dptlib } from "knxultimate";
 import type { Config, InterfaceConfig } from "./config";
-import type { ActionContext } from "./actions";
 import type { KnxTelegram } from "./rules";
 import { log } from "./log";
 import { TelegramWaiters } from "./waiters";
@@ -25,7 +24,7 @@ export async function resolveHost(host: string): Promise<string> {
   return address;
 }
 
-export class KnxHub implements ActionContext {
+export class KnxHub {
   private conns = new Map<string, Conn>();
   private waiters = new TelegramWaiters();
   private stopped = false;

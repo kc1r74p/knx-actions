@@ -1,7 +1,9 @@
 // Action registry. Add a new action type: extend `Action` in config.ts and add a case here.
 
 import { parseDuration, type Action, type Verify } from "./config";
-import type { KnxTelegram } from "./rules";
+import { isTelegram, type KnxTelegram, type TriggerEvent } from "./rules";
+import { render, renderString } from "./template";
+import type { PublishOptions } from "./mqtt";
 import { log } from "./log";
 
 /** What actions may do to the outside world. Injected so tests can stub it. */
@@ -12,28 +14,29 @@ export interface ActionContext {
   waitFor(match: (t: KnxTelegram) => boolean, timeoutMs: number): Promise<KnxTelegram | null>;
   /** Name of the interface used when none is given (first configured). */
   defaultInterface: string;
+  /** Publish to MQTT; throws if MQTT is not configured/connected. */
+  publish(topic: string, payload: string, opts?: PublishOptions): Promise<void>;
 }
 
-/** "{{ga}} = {{value}}" -> filled from the triggering telegram. */
-export function template(s: string, t?: KnxTelegram): string {
-  return s.replace(/\{\{(\w+)\}\}/g, (_, k) => {
-    const v = (t as Record<string, unknown> | undefined)?.[k];
-    return v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v);
-  });
-}
-
-export async function runAction(a: Action, ctx: ActionContext, trigger?: KnxTelegram) {
+export async function runAction(a: Action, ctx: ActionContext, trigger?: TriggerEvent) {
+  // default to the interface the telegram came from
+  const fromIface = isTelegram(trigger) ? trigger.interface : undefined;
   switch (a.action) {
     case "write": {
-      // default to the interface the telegram came from
-      const iface = a.interface ?? trigger?.interface ?? ctx.defaultInterface;
-      if (!a.verify) return ctx.write(iface, a.ga, a.value, a.dpt);
-      return writeVerified(ctx, iface, a.ga, a.value, a.dpt, a.verify);
+      const iface = a.interface ?? fromIface ?? ctx.defaultInterface;
+      const value = render(a.value, trigger); // "{{value}}" passes e.g. an MQTT payload through
+      if (!a.verify) return ctx.write(iface, a.ga, value, a.dpt);
+      return writeVerified(ctx, iface, a.ga, value, a.dpt, a.verify);
     }
     case "read":
-      return ctx.read(a.interface ?? trigger?.interface ?? ctx.defaultInterface, a.ga);
+      return ctx.read(a.interface ?? fromIface ?? ctx.defaultInterface, a.ga);
     case "log":
-      return log.info(template(a.message, trigger));
+      return log.info(renderString(a.message, trigger));
+    case "mqtt": {
+      const p = render(a.payload === undefined ? "{{value}}" : a.payload, trigger);
+      const payload = typeof p === "string" ? p : JSON.stringify(p);
+      return ctx.publish(renderString(a.topic, trigger), payload, { retain: a.retain, qos: a.qos });
+    }
     case "webhook": {
       const res = await fetch(a.url, {
         method: a.method ?? "POST",

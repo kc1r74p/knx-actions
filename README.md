@@ -38,13 +38,38 @@ curl localhost:8080/status
 | `interfaces[]` | `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export. Without a DPT, rules see the raw hex. |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
+| `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`. Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
 | `when` schedule | `at: "HH:MM"`, daily, in `timezone` |
 | `if` | `between: ["HH:MM","HH:MM"]` (wraps midnight), `days: ["mon",...]` |
 | `cooldown` | Lock time after the rule fired: `"90s"`, `"30m"`, `"2h"`, `"1h30m"`, `"1d"`. Triggers during the lock are skipped (logged). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, body?}` |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, body?}`, `mqtt {topic, payload?, retain?, qos?}` |
 
-Actions default to the interface the telegram came from (schedules: the first interface).
-`log` messages support `{{ga}} {{value}} {{src}} {{interface}} {{event}}`.
+Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
+
+### Placeholders
+
+Action fields (`value`, `message`, `topic`, `payload`) can use values from the triggering event:
+telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`.
+A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
+as is. Dotted paths work: `{{value.brightness}}`.
+
+### MQTT
+
+```jsonc
+"mqtt": {
+  "url": "mqtt://broker:1883",            // mqtts://, ws://, wss:// also work
+  "username": "knx", "password": "secret", // optional
+  "publishTelegrams": { "prefix": "knx", "retain": true } // optional
+}
+```
+
+- **Triggers** (`when.type: "mqtt"`) subscribe automatically.
+- **Action** `mqtt`: `payload` defaults to `"{{value}}"`; non-strings are sent as JSON.
+- **publishTelegrams** mirrors every bus telegram (write/response) to `knx/<interface>/<main>/<middle>/<sub>`
+  as `{"value":…, "src":…, "event":…, "name":…, "ts":…}`. Retained by default, so subscribers see the last state.
+- Uses MQTT v5 "no local" subscriptions: our own publishes never trigger our rules (no loops).
+  The broker must support MQTT v5 (Mosquitto 2, EMQX, HiveMQ, the Home Assistant add-on all do).
+- Local broker for testing: `docker compose --profile mqtt up -d` ([config/mosquitto.conf](config/mosquitto.conf), anonymous access, dev only).
 
 ### Verified writes
 
@@ -153,4 +178,5 @@ MIT, see [LICENSE](LICENSE).
 ```sh
 bun test         # rule engine tests (no KNX needed)
 bun run typecheck
+bun run licenses # all production deps must be permissively licensed (MIT-compatible)
 ```

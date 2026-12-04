@@ -40,7 +40,7 @@ describe("conditionsMet", () => {
 describe("RuleEngine", () => {
   test("telegram rule writes to target, schedule rule fires at HH:MM", async () => {
     const writes: unknown[][] = [];
-    const ctx = { write: async (...a: unknown[]) => void writes.push(a), read: async () => {}, waitFor: async () => null, defaultInterface: "house" };
+    const ctx = { write: async (...a: unknown[]) => void writes.push(a), read: async () => {}, waitFor: async () => null, publish: async () => {}, defaultInterface: "house" };
     const rules: Rule[] = [
       { name: "mirror", when: { type: "telegram", ga: "1/1/1" }, then: [{ action: "write", ga: "1/1/2", value: true, dpt: "1.001" }] },
       { name: "night", when: { type: "schedule", at: "23:30" }, then: [{ action: "write", interface: "house", ga: "1/1/2", value: false, dpt: "1.001" }] },
@@ -75,7 +75,7 @@ describe("cooldown", () => {
   });
   test("rule fires once, then is locked until cooldown expires", async () => {
     let n = 0;
-    const ctx = { write: async () => void n++, read: async () => {}, waitFor: async () => null, defaultInterface: "house" };
+    const ctx = { write: async () => void n++, read: async () => {}, waitFor: async () => null, publish: async () => {}, defaultInterface: "house" };
     const e = new RuleEngine(
       [{ name: "hot", cooldown: "2h", when: { type: "telegram", above: 26 }, then: [{ action: "write", ga: "3/1/1", value: true, dpt: "1.001" }] }],
       ctx,

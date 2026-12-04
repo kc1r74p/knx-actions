@@ -37,7 +37,16 @@ export interface ScheduleTrigger {
   at: string; // "HH:MM"
 }
 
-export type Trigger = TelegramTrigger | ScheduleTrigger;
+/** Fires on an MQTT message. Payload is JSON-parsed when possible ("true" -> true, "21.5" -> 21.5). */
+export interface MqttTrigger {
+  type: "mqtt";
+  topic: string; // filter, + and # wildcards allowed
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+export type Trigger = TelegramTrigger | ScheduleTrigger | MqttTrigger;
 
 /** Extra conditions checked after the trigger matched. */
 export interface Conditions {
@@ -65,7 +74,17 @@ export type Action =
   | { action: "write"; interface?: string; ga: string; value: unknown; dpt?: string; verify?: Verify }
   | { action: "read"; interface?: string; ga: string }
   | { action: "log"; message: string }
-  | { action: "webhook"; url: string; method?: string; body?: unknown };
+  | { action: "webhook"; url: string; method?: string; body?: unknown }
+  | { action: "mqtt"; topic: string; payload?: unknown; retain?: boolean; qos?: 0 | 1 | 2 };
+
+export interface MqttConfig {
+  url: string; // mqtt://, mqtts://, ws://, wss://
+  username?: string;
+  password?: string;
+  clientId?: string;
+  /** Mirror bus telegrams to <prefix>/<interface>/<ga> as JSON {value, src, event, name, ts}. */
+  publishTelegrams?: { prefix?: string; retain?: boolean };
+}
 
 export interface Rule {
   name: string;
@@ -93,6 +112,7 @@ export interface Config {
   http?: { port?: number };
   interfaces: InterfaceConfig[];
   groupAddresses?: Record<string, GroupAddressConfig>;
+  mqtt?: MqttConfig;
   rules: Rule[];
 }
 
@@ -119,29 +139,42 @@ export function validate(cfg: Config): Config {
       errs.push(`interface "${i.name}": localAddress must be an IPv4 address`);
     if (i.protocol === "Multicast" && !i.physAddr) errs.push(`interface "${i.name}": physAddr required for Multicast`);
   }
+  if (cfg.mqtt && !/^(mqtts?|wss?):\/\/./.test(cfg.mqtt.url ?? ""))
+    errs.push("mqtt.url must start with mqtt://, mqtts://, ws:// or wss://");
+
+  const checkAction = (a: Action, where: string) => {
+    if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
+      errs.push(`${where}: unknown interface "${a.interface}"`);
+    if (a.action === "write" && !a.dpt && !cfg.groupAddresses?.[a.ga])
+      errs.push(`${where}: write to ${a.ga} needs a dpt (inline or in groupAddresses)`);
+    if (a.action === "write" && a.verify) {
+      const v = a.verify;
+      if (!cfg.groupAddresses?.[v.ga]) errs.push(`${where}: verify status GA ${v.ga} must be listed in groupAddresses`);
+      if (v.interface && !names.has(v.interface)) errs.push(`${where}: unknown verify interface "${v.interface}"`);
+      if (v.timeout !== undefined && !parseDuration(v.timeout)) errs.push(`${where}: verify.timeout must be a duration like "5s"`);
+      if (v.retries !== undefined && !(Number.isInteger(v.retries) && v.retries >= 0))
+        errs.push(`${where}: verify.retries must be an integer >= 0`);
+    }
+    if (a.action === "mqtt") {
+      if (!cfg.mqtt) errs.push(`${where}: mqtt action needs the top-level "mqtt" config`);
+      if (!a.topic || /[+#]/.test(a.topic)) errs.push(`${where}: mqtt action needs a topic without wildcards`);
+    }
+  };
+
   for (const r of cfg.rules ?? []) {
     const where = `rule "${r.name}"`;
     if (!r.when || !Array.isArray(r.then)) errs.push(`${where}: needs "when" and "then"`);
     if (r.when?.type === "schedule" && !HHMM.test(r.when.at)) errs.push(`${where}: schedule.at must be HH:MM`);
     if (r.when?.type === "telegram" && r.when.interface && !names.has(r.when.interface))
       errs.push(`${where}: unknown interface "${r.when.interface}"`);
+    if (r.when?.type === "mqtt") {
+      if (!cfg.mqtt) errs.push(`${where}: mqtt trigger needs the top-level "mqtt" config`);
+      if (!r.when.topic) errs.push(`${where}: mqtt trigger needs a topic`);
+    }
     if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
       errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);
     for (const t of r.if?.between ?? [])if (!HHMM.test(t)) errs.push(`${where}: between times must be HH:MM`);
-    for (const a of r.then ?? []) {
-      if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
-        errs.push(`${where}: unknown interface "${a.interface}"`);
-      if (a.action === "write" && !a.dpt && !cfg.groupAddresses?.[a.ga])
-        errs.push(`${where}: write to ${a.ga} needs a dpt (inline or in groupAddresses)`);
-      if (a.action === "write" && a.verify) {
-        const v = a.verify;
-        if (!cfg.groupAddresses?.[v.ga]) errs.push(`${where}: verify status GA ${v.ga} must be listed in groupAddresses`);
-        if (v.interface && !names.has(v.interface)) errs.push(`${where}: unknown verify interface "${v.interface}"`);
-        if (v.timeout !== undefined && !parseDuration(v.timeout)) errs.push(`${where}: verify.timeout must be a duration like "5s"`);
-        if (v.retries !== undefined && !(Number.isInteger(v.retries) && v.retries >= 0))
-          errs.push(`${where}: verify.retries must be an integer >= 0`);
-      }
-    }
+    for (const a of r.then ?? []) checkAction(a, where);
   }
   if (errs.length) throw new Error("Invalid config:\n  - " + errs.join("\n  - "));
   return cfg;
