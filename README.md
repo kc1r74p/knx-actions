@@ -93,6 +93,13 @@ Details and options: [cli/README.md](cli/README.md).
 | Metrics | Prometheus (or anything that scrapes `/metrics`) |
 | `.knxproj` import | Bun on the machine that runs the importer ([cli/](cli/)) |
 
+## Contents
+
+- **[Config](#config):** [YAML tips](#yaml-tips) · [Times](#times) · [Placeholders](#placeholders) · [Secrets](#secrets-from-environment-variables)
+- **Actions and integrations:** [Webhooks](#webhooks) · [WLED](#wled) · [Philips Hue](#philips-hue) · [MQTT](#mqtt) · [Home Assistant](#home-assistant) · [Shelly, Zigbee2MQTT, Tasmota, push](#recipes-shelly-zigbee2mqtt-tasmota-push-messages) · [DALI](#dali)
+- **KNX:** [Verified writes](#verified-writes) · [KNX Secure](#knx-secure)
+- **Running it:** [HTTP](#http) · [Env](#env) · [Deploy](#deploy) · [Proxies and tunnels](#proxies-port-forwards-and-tunnels) · [Caveats](#caveats-poc) · [Dev](#dev)
+
 ## Config
 
 A YAML file, `CONFIG_PATH` (default `./config/config.yaml`). The commented
