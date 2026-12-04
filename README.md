@@ -20,6 +20,7 @@ curl localhost:8080/status
 
 ```jsonc
 {
+  "timezone": "Europe/Berlin",
   "interfaces": [{ "name": "house", "host": "192.168.1.10", "port": 3671, "protocol": "TunnelUDP" }],
   "groupAddresses": { "1/1/1": { "name": "Hallway button", "dpt": "1.001" } },
   "rules": [{
@@ -33,10 +34,11 @@ curl localhost:8080/status
 
 | Part | Options |
 | --- | --- |
+| `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
 | `interfaces[]` | `name`, `host`, `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast) |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export. Without a DPT, rules see the raw hex. |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
-| `when` schedule | `at: "HH:MM"`, daily, container local time (set `TZ`) |
+| `when` schedule | `at: "HH:MM"`, daily, in `timezone` |
 | `if` | `between: ["HH:MM","HH:MM"]` (wraps midnight), `days: ["mon",...]` |
 | `then[]` | `write {ga, value, dpt?, interface?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, body?}` |
 
@@ -56,7 +58,7 @@ Actions default to the interface the telegram came from (schedules: the first in
 | --- | --- | --- |
 | `CONFIG_PATH` | `./config/config.json` | |
 | `PORT` | `8080` (or `http.port`) | |
-| `TZ` | container default | used by schedules and `between` |
+| `TZ` | container default | fallback when config has no `timezone` |
 | `KNX_LOGLEVEL` | `error` | knxultimate internal logs |
 
 ## Deploy

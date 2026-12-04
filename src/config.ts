@@ -59,6 +59,8 @@ export interface Rule {
 }
 
 export interface Config {
+  /** IANA zone, e.g. "Europe/Berlin". Used by schedules and `between`. Falls back to TZ env / system. */
+  timezone?: string;
   http?: { port?: number };
   interfaces: InterfaceConfig[];
   groupAddresses?: Record<string, GroupAddressConfig>;
@@ -69,6 +71,13 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function validate(cfg: Config): Config {
   const errs: string[] = [];
+  if (cfg.timezone !== undefined) {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: cfg.timezone });
+    } catch {
+      errs.push(`timezone: unknown IANA zone "${cfg.timezone}"`);
+    }
+  }
   if (!Array.isArray(cfg.interfaces) || cfg.interfaces.length === 0) errs.push("interfaces: at least one required");
   const names = new Set<string>();
   for (const i of cfg.interfaces ?? []) {
@@ -98,5 +107,8 @@ export function validate(cfg: Config): Config {
 export async function loadConfig(path: string): Promise<Config> {
   const cfg = (await Bun.file(path).json()) as Config;
   cfg.rules ??= [];
-  return validate(cfg);
+  validate(cfg);
+  // Bun re-reads TZ at runtime, so all Date local-time getters follow the config from here on.
+  if (cfg.timezone) process.env.TZ = cfg.timezone;
+  return cfg;
 }

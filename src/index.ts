@@ -6,6 +6,7 @@ import { log } from "./log";
 const configPath = process.env.CONFIG_PATH ?? "./config/config.json";
 const config = await loadConfig(configPath);
 log.info(`loaded ${configPath}: ${config.interfaces.length} interface(s), ${config.rules.length} rule(s)`);
+log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local time ${new Date().toString()}`);
 
 // engine <-> hub reference each other: hub delivers telegrams, engine sends via hub
 let engine: RuleEngine;
@@ -21,6 +22,7 @@ const server = Bun.serve({
     "/healthz": new Response("ok"),
     "/status": () =>
       Response.json({
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         interfaces: hub.status(),
         rules: config.rules.map((r) => ({ name: r.name, enabled: r.enabled !== false, trigger: r.when.type })),
       }),

@@ -7,7 +7,7 @@ image:
 # Only one pod per node can bind then; keep replicas at 1 (tunnel slots are scarce anyway).
 hostNetwork: true
 
-timezone: Europe/Berlin
+timezone: Europe/Berlin   # TZ env fallback; config.timezone (below) wins if set
 port: 8080
 knxLogLevel: error
 
@@ -20,6 +20,7 @@ tolerations: []
 
 # Rendered as /config/config.json. Mirrors config/config.example.json.
 config:
+  timezone: Europe/Berlin
   interfaces:
     - name: house
       host: 192.168.1.10

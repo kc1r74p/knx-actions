@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { conditionsMet, matchesTelegram, RuleEngine, type KnxTelegram } from "./rules";
-import type { Rule } from "./config";
+import { validate, type Rule } from "./config";
 
 const tg = (p: Partial<KnxTelegram> = {}): KnxTelegram => ({
   interface: "house", ga: "1/1/1", src: "1.1.5", event: "write", value: true, ...p,
@@ -54,5 +54,13 @@ describe("RuleEngine", () => {
       ["house", "1/1/2", true, "1.001"],
       ["house", "1/1/2", false, "1.001"],
     ]);
+  });
+});
+
+describe("timezone config", () => {
+  const base = { interfaces: [{ name: "a", host: "h" }], rules: [] };
+  test("accepts IANA zone, rejects garbage", () => {
+    expect(() => validate({ ...base, timezone: "America/New_York" })).not.toThrow();
+    expect(() => validate({ ...base, timezone: "Mars/Olympus" })).toThrow(/unknown IANA zone/);
   });
 });
