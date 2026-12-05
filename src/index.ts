@@ -21,11 +21,16 @@ const mqttTopics = [...new Set(config.rules.flatMap((r) => (r.when.type === "mqt
 const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics, (m) => void engine.onMqtt(m)) : undefined;
 // GAs used in if.state conditions: read after each connect so their state is known early
 const readOnConnect: Record<string, string[]> = {};
-for (const r of config.rules)
-  for (const c of r.enabled === false ? [] : (r.if?.state ?? [])) {
-    const gas = (readOnConnect[c.interface ?? config.interfaces[0]!.name] ??= []);
-    if (!gas.includes(c.ga)) gas.push(c.ga);
-  }
+const readAtConnect = (iface: string | undefined, ga: string) => {
+  const gas = (readOnConnect[iface ?? config.interfaces[0]!.name] ??= []);
+  if (!gas.includes(ga)) gas.push(ga);
+};
+for (const r of config.rules) {
+  if (r.enabled === false) continue;
+  for (const c of r.if?.state ?? []) readAtConnect(c.interface, c.ga);
+  // `since` starts counting at the meter's last known value: know it before the first switch-on
+  if (r.when.type === "telegram" && r.when.since && r.when.ga) readAtConnect(r.when.interface, r.when.ga);
+}
 const hub = new KnxHub(
   config,
   (t) => {
@@ -82,6 +87,7 @@ const server = Bun.serve({
           cooldown: r.cooldown,
           lockedForSeconds: Math.ceil((engine.locks()[r.name] ?? 0) / 1000) || undefined,
           running: engine.runs()[r.name],
+          tracking: engine.tracking()[r.name],
           poll: pollers.status.get(r.name),
         })),
       }),
@@ -94,6 +100,7 @@ const shutdown = async () => {
   log.info("shutting down");
   clearInterval(ticker);
   pollers.stop();
+  engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);
   process.exit(0);

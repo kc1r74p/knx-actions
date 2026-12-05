@@ -137,6 +137,7 @@ Details and options: [cli/README.md](cli/README.md).
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
+- [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
 - [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
 - [Secrets](#secrets-from-environment-variables): `${VAR}` from the environment
 
@@ -216,12 +217,12 @@ rules:
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
 | `interfaces[]` | `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
-| `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
-| `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
+| `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` ([energy counters and durations](#energy-counters-and-durations)) |
+| `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
-| `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
-| `when` modbus | `host`, `register`, `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`. Polls a register; see [Modbus TCP](#modbus-tcp). |
+| `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
+| `when` modbus | `host`, `register`, `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)). All must hold. |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -269,7 +270,7 @@ when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact
 
 - The GA must be listed in `groupAddresses` (its DPT decodes the value).
 - The value comes from what the bus sends (writes and read responses) and from knx-actions' own writes.
-  Right after each (re)connect, knx-actions sends a read to every GA used in `if.state`, so devices that answer
+  Right after each (re)connect, knx-actions sends a read to every GA used in `if.state` (and to `since` meters), so devices that answer
   reads fill it in within a second or two. Devices whose object has no read flag stay unknown until their
   next telegram.
 - **Unknown state never matches:** a rule with an unknown `if.state` GA doesn't fire.
@@ -300,11 +301,74 @@ A cancelled run stops before its next action (an action already in progress, suc
 write, finishes first). `cooldown` still applies: a locked rule doesn't fire, so it doesn't restart either.
 `/status` shows `running` per rule. Delays live in memory: a restart drops runs that are waiting.
 
+### Energy counters and durations
+
+Switch actuators with energy metering (MDT, Gira, ABB, Theben and others) send per channel the **power**
+(DPT 14.056, W), an **energy meter** (DPT 13.010 Wh / 13.013 kWh, a counter that only goes up) and often the
+current. `above`/`below` work on power right away. For the counter and for "how long", triggers have three options:
+
+| Option | Fires |
+| --- | --- |
+| `increase: 100` | each time the value has **risen by 100** since its starting point (the first value seen, then the value at each fire) |
+| `since: { ga, value? }` | with `increase`: **restart counting** when this telegram arrives, e.g. the channel switching on |
+| `for: 3m` | with `value`/`above`/`below`: once the value has **stayed in the range** that long |
+
+```yaml
+- name: Every kWh of the heat pump -> log it
+  when: { type: telegram, ga: 7/4/2, increase: 1000 }      # energy meter, Wh (DPT 13.010)
+  then:
+    - { action: log, message: "heat pump: +{{increase}} Wh (now {{value}} Wh)" }
+
+- name: Bathroom heater gets 500 Wh per switch-on, then off
+  when:
+    type: telegram
+    ga: 7/4/12                                             # heater channel energy, Wh
+    increase: 500
+    since: { ga: 7/4/11, value: true }                     # counting restarts when the channel switches on
+  then:
+    - { action: write, ga: 7/4/11, value: false }
+
+- name: Washing machine finished
+  when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # channel power, W (DPT 14.056)
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washing machine is done" }
+```
+
+**`increase`**
+
+- `{{increase}}` is how much it rose (can overshoot: the actuator sends in steps), `{{baseline}}` where it
+  counted from. After firing, the current value is the new starting point.
+- A value lower than the starting point (meter reset or replaced) restarts counting instead of firing.
+- If conditions or a cooldown stop the rule, the starting point stays, so it fires on the next value that
+  passes them.
+- `since` takes the meter's last known value at that moment (knx-actions tracks every group address it sees and
+  reads the meter after each connect);
+  if none is known yet, counting starts at the next value.
+- Can't be combined with `value`/`above`/`below` or `for`.
+
+**`for`**
+
+- The timer starts when the value **enters** the range and is cancelled by a value outside it. A value that is
+  already in range at the first telegram after start doesn't count (no "washing machine done" after every
+  restart); it fires again only after the value left the range and came back.
+- The actions see the latest value in the range as `{{value}}`.
+- Plain triggers without `for` keep firing on every matching telegram.
+
+**Both**
+
+- Need a single source: a `ga` (telegram), a topic without wildcards (MQTT). They also work on `http` and
+  `modbus` triggers, e.g. an energy meter read over Modbus, with `for` resolved at each poll.
+- Precision depends on how often the actuator sends: many send energy every few minutes or every X Wh, set in
+  ETS. For `for`, send power on change (e.g. 2 W steps) or cyclically.
+- `/status` shows the counter (`tracking.baseline`, `tracking.last`) or a running `for` timer (`tracking.waitingFor`).
+- The state lives in memory: a restart starts counting anew.
+
 ### Placeholders
 
 Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
 telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
-http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}`.
+http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}`,
+and `increase` triggers add `{{increase}} {{baseline}}`.
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
 as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
 
@@ -976,7 +1040,8 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 
 - `GET /healthz` – liveness
 - `GET /status` – interface connection state, known values of `if.state` GAs (`state`), loaded rules (incl.
-  remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`)
+  remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
+  state `tracking`)
 - `GET /metrics` – Prometheus metrics:
 
 | Metric | Labels | |
@@ -1083,7 +1148,7 @@ HTTP and SOCKS proxies are not supported. For those, run a tunnel (e.g. `ssh -L`
   same bus, a write via one is seen as a real telegram on the other. Avoid rules that can ping-pong.
 - KNX Secure is wired and checked against a real ETS test keyring, but not yet tested against secure hardware.
   A wrong keyring password is logged and retried every 5s (auto-reconnect); watch `knx_actions_interface_connected`.
-- Cooldowns, running delays, `if.state` values and poll baselines are kept in memory: a restart clears them
+- Cooldowns, running delays, `if.state` values, poll baselines and `increase`/`for` state are kept in memory: a restart clears them
   (a light waiting in a `delay` to switch off stays on).
 - Config is read once at startup; restart to reload (Helm does this automatically on config change).
 
