@@ -25,6 +25,8 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/poll.ts` – `Pollers`: one loop per `http`/`modbus` trigger rule; edge detection is the pure `pollStep()` in `rules.ts` (first poll = baseline, fire on entering the value/above/below range, else on change).
 - `src/modbus.ts` – hand-written Modbus TCP client (FC1-6, FC16), one short connection per request, serialized per host; `modbusRead`/`modbusWrite` for trigger and action. Tests run against a fake device (`modbus.test.ts`).
 - `if.state` / `delay`: `KnxHub` keeps the last value per interface+GA (bus writes/responses + own writes) and reads `if.state` GAs after each connect; `RuleEngine` tracks runs per rule (`mode: restart` aborts the earlier run via `AbortSignal`, observed by `delay` and between actions).
+- `increase`/`since`/`for` on triggers: per-rule `Track` state in `RuleEngine` (`step()`, `count()`, `resetBaselines()`); polls do `for` in `pollStep()` and hand every new value to the engine for `increase`. First value = baseline everywhere (no firing after a restart).
+- `src/wol.ts` – Wake-on-LAN action: `magicPacket()` + UDP broadcast via `node:dgram` (needs host networking).
 - `src/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
 - `src/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behaviour that can fail should get a counter.
 - `src/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.

@@ -2,6 +2,7 @@
 // so it is trivially testable.
 
 import {
+  isPollTrigger,
   parseDuration,
   type Conditions,
   type Day,
@@ -52,28 +53,41 @@ export interface ModbusPollEvent {
 export type PollEvent = HttpPollEvent | ModbusPollEvent;
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
-export type TriggerEvent = KnxTelegram | MqttMessage | PollEvent;
+/** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent) & { increase?: number; baseline?: number };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 
+/** Drop float noise (0.1 + 0.2). */
+const round = (n: number) => Math.round(n * 1e6) / 1e6;
+
 export const hhmm = (d: Date) =>
   `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 
-export function matchesTelegram(t: TelegramTrigger, msg: KnxTelegram): boolean {
+/** Same event type, interface and GA (value not checked). */
+export function telegramSource(t: { event?: TelegramEvent | TelegramEvent[]; interface?: string; ga?: string }, msg: KnxTelegram): boolean {
   const events = [t.event ?? "write"].flat();
   if (!events.includes(msg.event)) return false;
   if (t.interface && t.interface !== msg.interface) return false;
   if (t.ga && t.ga !== msg.ga) return false;
-  return matchesValue(t, msg.value);
+  return true;
+}
+
+export function matchesTelegram(t: TelegramTrigger, msg: KnxTelegram): boolean {
+  return telegramSource(t, msg) && matchesValue(t, msg.value);
+}
+
+/** The value an MQTT trigger looks at (the path field, or the whole payload); undefined if it doesn't apply. */
+export function mqttValue(t: MqttTrigger, msg: MqttMessage): unknown {
+  if (!topicMatches(t.topic, msg.topic)) return undefined;
+  return t.path === undefined ? msg.value : lookup(msg.value, t.path); // e.g. Zigbee2MQTT {"action":"single"} with path "action"
 }
 
 export function matchesMqtt(t: MqttTrigger, msg: MqttMessage): boolean {
-  if (!topicMatches(t.topic, msg.topic)) return false;
-  if (t.path === undefined) return matchesValue(t, msg.value);
-  const v = lookup(msg.value, t.path); // e.g. Zigbee2MQTT {"action":"single","battery":97} with path "action"
+  const v = mqttValue(t, msg);
   return v !== undefined && matchesValue(t, v);
 }
 
@@ -110,21 +124,42 @@ export interface PollState {
   known: boolean; // false until the first successful poll (the baseline)
   matched: boolean;
   value?: unknown;
+  since?: number; // with `for`: when the value entered the range (epoch ms)
+  done?: boolean; // with `for`: already fired (or was in range at the baseline) in this stretch
 }
 
+export const pollValue = (t: PollTrigger, polled: unknown) => (t.type === "http" && t.path !== undefined ? lookup(polled, t.path) : polled);
+
 /**
- * Edge detection for polled values. With value/above/below: fire when the value starts matching.
- * Without: fire whenever it changes. The first poll never fires, it only sets the baseline.
+ * Edge detection for polled values. With value/above/below: fire when the value starts matching, or
+ * with `for`, once it has matched that long. Without: fire whenever it changes. The first poll never
+ * fires, it only sets the baseline. With `increase` every new value is handed on (the engine counts).
  */
-export function pollStep(t: PollTrigger, prev: PollState, polled: unknown): { fire: boolean; state: PollState } {
-  const v = t.type === "http" && t.path !== undefined ? lookup(polled, t.path) : polled;
+export function pollStep(t: PollTrigger, prev: PollState, polled: unknown, now = Date.now()): { fire: boolean; state: PollState } {
+  const v = pollValue(t, polled);
   if (v === undefined) return { fire: false, state: prev }; // field missing in this response: skip it
+  if (t.increase !== undefined) return { fire: !prev.known || !Bun.deepEquals(prev.value, v), state: { known: true, matched: true, value: v } };
   const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
   const matched = !hasCond || matchesValue(t, v);
-  const state = { known: true, matched, value: v };
-  if (!prev.known) return { fire: false, state };
+  if (!prev.known) return { fire: false, state: { known: true, matched, value: v, done: matched } };
+  if (t.for !== undefined) {
+    if (!matched) return { fire: false, state: { known: true, matched: false, value: v } };
+    const since = prev.matched ? prev.since : now;
+    const fire = !(prev.matched && prev.done) && since !== undefined && now - since >= parseDuration(t.for)!;
+    return { fire, state: { known: true, matched: true, value: v, since, done: fire || (prev.matched && !!prev.done) } };
+  }
   const fire = hasCond ? matched && !prev.matched : !Bun.deepEquals(prev.value, v);
-  return { fire, state };
+  return { fire, state: { known: true, matched, value: v } };
+}
+
+/** Per rule state for `for` and `increase` on telegram/mqtt triggers (and `increase` on polls). */
+interface Track {
+  known?: boolean; // for: a value was seen (the first one is the baseline)
+  matched?: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  event?: TriggerEvent; // for: latest matching event, handed to the actions
+  baseline?: number; // increase: starting point
+  last?: number; // increase: latest value seen
 }
 
 export class RuleEngine {
@@ -132,6 +167,8 @@ export class RuleEngine {
   private lockedUntil = new Map<string, number>();
   /** rule name -> its runs still in progress (restart mode cancels them) */
   private running = new Map<string, Set<AbortController>>();
+  /** rule name -> for/increase state */
+  private tracks = new Map<string, Track>();
 
   constructor(
     private rules: Rule[],
@@ -150,6 +187,97 @@ export class RuleEngine {
 
   private active() {
     return this.rules.filter((r) => r.enabled !== false);
+  }
+
+  private track(r: Rule): Track {
+    let t = this.tracks.get(r.name);
+    if (!t) this.tracks.set(r.name, (t = {}));
+    return t;
+  }
+
+  /** for/increase state per rule, for /status. */
+  tracking() {
+    const out: Record<string, { waitingFor?: boolean; baseline?: number; last?: number }> = {};
+    for (const [name, t] of this.tracks)
+      out[name] = { ...(t.timer && { waitingFor: true }), ...(t.baseline !== undefined && { baseline: t.baseline, last: t.last }) };
+    return out;
+  }
+
+  /** Stop pending `for` timers (shutdown). */
+  stop() {
+    for (const t of this.tracks.values()) clearTimeout(t.timer);
+  }
+
+  /**
+   * One value for a rule's trigger source. Plain triggers: fire if it matches. `for`: start/cancel the
+   * timer. `increase`: count. Returns the event to fire with, or null.
+   */
+  private step(r: Rule, v: unknown, ev: TriggerEvent): TriggerEvent | null {
+    const w = r.when as Exclude<Rule["when"], { type: "schedule" }>;
+    if (w.increase !== undefined) return this.count(r, w.increase, v, ev);
+    if (w.for === undefined) return matchesValue(w, v) ? ev : null;
+    const t = this.track(r);
+    const matched = matchesValue(w, v);
+    if (!t.known) {
+      // baseline: already in range at start doesn't count as entering it
+      Object.assign(t, { known: true, matched });
+      return null;
+    }
+    if (!matched) {
+      clearTimeout(t.timer);
+      Object.assign(t, { matched: false, timer: undefined, event: undefined });
+      return null;
+    }
+    t.event = ev; // the actions see the latest value
+    if (t.matched) return null; // already in range: waiting, or fired for this stretch
+    t.matched = true;
+    t.timer = setTimeout(() => {
+      t.timer = undefined;
+      log.info(`rule "${r.name}": held for ${w.for}`);
+      if (this.met(r, new Date()) && this.acquire(r, new Date())) void this.fire(r, t.event);
+    }, parseDuration(w.for)!);
+    return null;
+  }
+
+  /** increase: fire when the value rose by `by` since the starting point; a drop restarts counting. */
+  private count(r: Rule, by: number, v: unknown, ev: TriggerEvent): TriggerEvent | null {
+    if (typeof v !== "number") return null;
+    const t = this.track(r);
+    t.last = v;
+    if (t.baseline === undefined || v < t.baseline) {
+      t.baseline = v;
+      return null;
+    }
+    const inc = v - t.baseline;
+    if (inc < by) return null;
+    return { ...ev, increase: round(inc), baseline: t.baseline };
+  }
+
+  /** After a rule with `increase` fired: the current value is the new starting point. */
+  private moveBaseline(r: Rule) {
+    const t = this.tracks.get(r.name);
+    if (t && t.last !== undefined) t.baseline = t.last;
+  }
+
+  /** `since` telegrams reset the starting point of increase rules to the current meter value. */
+  private resetBaselines(msg: KnxTelegram) {
+    for (const r of this.active()) {
+      const w = r.when;
+      if (w.type === "schedule" || !w.since || !telegramSource({ ga: w.since.ga, interface: w.since.interface }, msg)) continue;
+      if (w.since.value !== undefined && !Bun.deepEquals(w.since.value, msg.value)) continue;
+      const t = this.track(r);
+      // telegram counters: the hub knows the meter's last value even before this rule saw one
+      const known = w.type === "telegram" && w.ga ? this.ctx.state?.(w.interface ?? this.ctx.defaultInterface, w.ga) : undefined;
+      t.baseline = t.last ?? (typeof known === "number" ? known : undefined);
+      log.info(`rule "${r.name}": counting from ${t.baseline ?? "the next value"} (since ${msg.ga})`);
+    }
+  }
+
+  /** Conditions, cooldown, fire. `increase` rules move their starting point only when they really fire. */
+  private hit(r: Rule, now: Date): boolean {
+    if (!this.met(r, now) || !this.acquire(r, now)) return false;
+    if (r.when.type !== "schedule" && r.when.increase !== undefined) this.moveBaseline(r);
+    return true;
   }
 
   /** Remaining lock in ms per rule, for /status. */
@@ -175,18 +303,27 @@ export class RuleEngine {
   /** Called for every incoming (non-echoed) telegram. */
   // Matching rules run in parallel: a rule waiting on a verify must not hold up the others.
   async onTelegram(msg: KnxTelegram, now = new Date()) {
-    const hits = this.active().filter(
-      (r) => r.when.type === "telegram" && matchesTelegram(r.when, msg) && this.met(r, now) && this.acquire(r, now),
-    );
-    await Promise.all(hits.map((r) => this.fire(r, msg)));
+    this.resetBaselines(msg);
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "telegram" || !telegramSource(r.when, msg)) continue;
+      const ev = this.step(r, msg.value, msg);
+      if (ev && this.hit(r, now)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
   }
 
   /** Called for every incoming MQTT message on a subscribed topic. */
   async onMqtt(msg: MqttMessage, now = new Date()) {
-    const hits = this.active().filter(
-      (r) => r.when.type === "mqtt" && matchesMqtt(r.when, msg) && this.met(r, now) && this.acquire(r, now),
-    );
-    await Promise.all(hits.map((r) => this.fire(r, msg)));
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "mqtt") continue;
+      const v = mqttValue(r.when, msg);
+      if (v === undefined) continue;
+      const ev = this.step(r, v, msg);
+      if (ev && this.hit(r, now)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
   }
 
   /** Called once per minute by the scheduler. */
@@ -200,8 +337,11 @@ export class RuleEngine {
 
   /** Called by a poller when its (http/modbus) trigger fired for `rule`. */
   async onPoll(rule: Rule, ev: PollEvent, now = new Date()) {
-    if (rule.enabled === false || !this.met(rule, now) || !this.acquire(rule, now)) return;
-    await this.fire(rule, ev);
+    if (rule.enabled === false || !isPollTrigger(rule.when)) return;
+    const w = rule.when;
+    // pollStep did the edge/for logic; increase is counted here like for telegrams
+    const fireEv = w.increase !== undefined ? this.count(rule, w.increase, pollValue(w, ev.value), ev) : ev;
+    if (fireEv && this.hit(rule, now)) await this.fire(rule, fireEv);
   }
 
   private async fire(rule: Rule, trigger?: TriggerEvent) {

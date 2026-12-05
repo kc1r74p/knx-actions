@@ -35,6 +35,40 @@ bun run dev                                          # or: docker compose up --b
 curl localhost:8080/status
 ```
 
+A rule, to get a feel for it: *when* the front door opens, *if* it's night and the alarm is armed, *then* switch
+on the hallway light (and make sure it really is on), blink the LED stripe red, send a push message, and switch the
+light off again after 10 minutes.
+
+```yaml
+rules:
+  - name: Front door opens at night while armed
+    when: { type: telegram, ga: 9/0/1, value: true }      # door contact (DPT 1.019): open
+    if:
+      between: ["22:00", sunrise]                         # at night (sun times need `location`)
+      state:
+        - { ga: 9/1/1, value: true }                      # alarm armed (last known value of that GA)
+    cooldown: 10m                                         # one alert per 10 minutes, not one per bounce
+    then:
+      - action: write                                     # hallway light on ...
+        ga: 1/1/2
+        value: true
+        verify:                                           # ... confirmed by the actuator's status object,
+          ga: 1/1/12                                      #     retried twice, else tell someone
+          retries: 2
+          onFail:
+            - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Hallway light stuck: {{error}}" }
+      - { action: wled, host: 192.168.1.50, on: true, color: "#ff0000", effect: 1 }   # WLED effect 1 = blink
+      - action: webhook
+        url: https://ntfy.sh/my-knx-alerts
+        headers: { Title: Front door }
+        body: "Front door opened at night (device {{src}})"
+      - { action: delay, for: 10m }
+      - { action: write, ga: 1/1/2, value: false }
+```
+
+The group addresses go into `groupAddresses` with their DPTs ([Config](#config)), or let the
+[importer](#start-from-your-ets-project) write them for you.
+
 ### Start from your ETS project
 
 Typing every group address and DPT by hand is no fun. [`cli/`](cli/) holds a standalone importer that reads
@@ -90,16 +124,52 @@ Details and options: [cli/README.md](cli/README.md).
 | Hue actions | a Hue bridge (v2, square) reachable over HTTPS from the host |
 | Webhooks, `http` triggers | outbound HTTP(S) from the host to the target |
 | Modbus TCP | the device's Modbus TCP port (502) reachable from the host, and its register list |
+| Wake-on-LAN | host networking (the default) and the target in the same network; WoL enabled in its BIOS/OS |
 | `sunrise`/`sunset`/`dawn`/`dusk` | `location` (latitude/longitude) in the config |
 | Metrics | Prometheus (or anything that scrapes `/metrics`) |
 | `.knxproj` import | Bun on the machine that runs the importer ([cli/](cli/)) |
 
 ## Contents
 
-- **[Config](#config):** [YAML tips](#yaml-tips) · [Times](#times) · [Bus state conditions](#conditions-on-bus-state) · [Delays](#delays-and-run-mode) · [Placeholders](#placeholders) · [Secrets](#secrets-from-environment-variables)
-- **Actions and integrations:** [Webhooks](#webhooks) · [Polling HTTP APIs](#polling-http-apis) · [WLED](#wled) · [Philips Hue](#philips-hue) · [MQTT](#mqtt) · [Home Assistant](#home-assistant) · [Modbus TCP](#modbus-tcp) · [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota) · [Push and chat messages](#recipes-push-and-chat-messages) · [DALI](#dali)
-- **KNX:** [Verified writes](#verified-writes) · [KNX Secure](#knx-secure)
-- **Running it:** [HTTP](#http) · [Env](#env) · [Deploy](#deploy) · [Proxies and tunnels](#proxies-port-forwards-and-tunnels) · [Caveats](#caveats-poc) · [Maintenance](#maintenance) · [Dev](#dev)
+**[Config](#config)**: the config file and how rules are built
+
+- [YAML tips](#yaml-tips): quoting, anchors for reused values
+- [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets
+- [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
+- [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
+- [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
+- [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
+- [Secrets](#secrets-from-environment-variables): `${VAR}` from the environment
+
+**Actions and integrations**
+
+- [Webhooks](#webhooks): call any HTTP endpoint
+- [Polling HTTP APIs](#polling-http-apis): `http` trigger for weather, prices, device REST APIs
+- [WLED](#wled): LED controllers via their JSON API
+- [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
+- [MQTT](#mqtt): triggers, actions, mirroring the bus to a broker
+- [Home Assistant](#home-assistant): working together over MQTT and webhooks
+- [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, energy meters
+- [Wake-on-LAN](#wake-on-lan): wake PCs, NAS and media players
+- [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota): recipes, no extra integration needed
+- [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp
+- [DALI](#dali): DALI lighting behind a KNX-DALI gateway
+
+**KNX**
+
+- [Verified writes](#verified-writes): check the status object, retry, alert when an actuator didn't switch
+- [KNX Secure](#knx-secure): secure tunnelling and routing with an ETS keyring
+
+**Running it**
+
+- [HTTP](#http): `/healthz`, `/status`, Prometheus `/metrics`
+- [Env](#env): environment variables
+- [Deploy](#deploy): Docker Compose, Helm, released images
+- [Proxies, port forwards and tunnels](#proxies-port-forwards-and-tunnels): reaching a gateway that isn't next door
+- [Caveats](#caveats-poc): known limits of this PoC
+- [Maintenance](#maintenance): dependency updates, releases, cleanup
+- [License](#license): MIT
+- [Dev](#dev): tests, typecheck, license check
 
 ## Config
 
@@ -147,17 +217,17 @@ rules:
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
 | `interfaces[]` | `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
-| `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric) |
-| `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
+| `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` ([energy counters and durations](#energy-counters-and-durations)) |
+| `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
-| `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
-| `when` modbus | `host`, `register`, `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`. Polls a register; see [Modbus TCP](#modbus-tcp). |
+| `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
+| `when` modbus | `host`, `register`, `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)). All must hold. |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `vars` | Anything; ignored by the server. A home for YAML anchors (see above). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
 
@@ -200,7 +270,7 @@ when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact
 
 - The GA must be listed in `groupAddresses` (its DPT decodes the value).
 - The value comes from what the bus sends (writes and read responses) and from knx-actions' own writes.
-  Right after each (re)connect, knx-actions sends a read to every GA used in `if.state`, so devices that answer
+  Right after each (re)connect, knx-actions sends a read to every GA used in `if.state` (and to `since` meters), so devices that answer
   reads fill it in within a second or two. Devices whose object has no read flag stay unknown until their
   next telegram.
 - **Unknown state never matches:** a rule with an unknown `if.state` GA doesn't fire.
@@ -231,11 +301,74 @@ A cancelled run stops before its next action (an action already in progress, suc
 write, finishes first). `cooldown` still applies: a locked rule doesn't fire, so it doesn't restart either.
 `/status` shows `running` per rule. Delays live in memory: a restart drops runs that are waiting.
 
+### Energy counters and durations
+
+Switch actuators with energy metering (MDT, Gira, ABB, Theben and others) send per channel the **power**
+(DPT 14.056, W), an **energy meter** (DPT 13.010 Wh / 13.013 kWh, a counter that only goes up) and often the
+current. `above`/`below` work on power right away. For the counter and for "how long", triggers have three options:
+
+| Option | Fires |
+| --- | --- |
+| `increase: 100` | each time the value has **risen by 100** since its starting point (the first value seen, then the value at each fire) |
+| `since: { ga, value? }` | with `increase`: **restart counting** when this telegram arrives, e.g. the channel switching on |
+| `for: 3m` | with `value`/`above`/`below`: once the value has **stayed in the range** that long |
+
+```yaml
+- name: Every kWh of the heat pump -> log it
+  when: { type: telegram, ga: 7/4/2, increase: 1000 }      # energy meter, Wh (DPT 13.010)
+  then:
+    - { action: log, message: "heat pump: +{{increase}} Wh (now {{value}} Wh)" }
+
+- name: Bathroom heater gets 500 Wh per switch-on, then off
+  when:
+    type: telegram
+    ga: 7/4/12                                             # heater channel energy, Wh
+    increase: 500
+    since: { ga: 7/4/11, value: true }                     # counting restarts when the channel switches on
+  then:
+    - { action: write, ga: 7/4/11, value: false }
+
+- name: Washing machine finished
+  when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # channel power, W (DPT 14.056)
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washing machine is done" }
+```
+
+**`increase`**
+
+- `{{increase}}` is how much it rose (can overshoot: the actuator sends in steps), `{{baseline}}` where it
+  counted from. After firing, the current value is the new starting point.
+- A value lower than the starting point (meter reset or replaced) restarts counting instead of firing.
+- If conditions or a cooldown stop the rule, the starting point stays, so it fires on the next value that
+  passes them.
+- `since` takes the meter's last known value at that moment (knx-actions tracks every group address it sees and
+  reads the meter after each connect);
+  if none is known yet, counting starts at the next value.
+- Can't be combined with `value`/`above`/`below` or `for`.
+
+**`for`**
+
+- The timer starts when the value **enters** the range and is cancelled by a value outside it. A value that is
+  already in range at the first telegram after start doesn't count (no "washing machine done" after every
+  restart); it fires again only after the value left the range and came back.
+- The actions see the latest value in the range as `{{value}}`.
+- Plain triggers without `for` keep firing on every matching telegram.
+
+**Both**
+
+- Need a single source: a `ga` (telegram), a topic without wildcards (MQTT). They also work on `http` and
+  `modbus` triggers, e.g. an energy meter read over Modbus, with `for` resolved at each poll.
+- Precision depends on how often the actuator sends: many send energy every few minutes or every X Wh, set in
+  ETS. For `for`, send power on change (e.g. 2 W steps) or cyclically.
+- `/status` shows the counter (`tracking.baseline`, `tracking.last`) or a running `for` timer (`tracking.waitingFor`).
+- The state lives in memory: a restart starts counting anew.
+
 ### Placeholders
 
 Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
 telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
-http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}`.
+http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}`,
+and `increase` triggers add `{{increase}} {{baseline}}`.
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
 as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
 
@@ -630,6 +763,30 @@ format's range fail the action instead of wrapping around. Each request opens a 
 requests to the same host run one at a time (many devices accept only one or two connections). Modbus has no
 authentication: keep these devices in a trusted network.
 
+### Wake-on-LAN
+
+Wake a PC, NAS or media player with a "magic packet", e.g. when the KNX scene "cinema" is called:
+
+```yaml
+- name: "KNX scene 3: cinema -> wake the media PC"
+  when: { type: telegram, ga: 5/0/1, value: 2 }          # DPT 17.001, scene 3 = 2
+  then:
+    - { action: wol, mac: "aa:bb:cc:dd:ee:ff" }          # also aa-bb-cc-dd-ee-ff or aabbccddeeff
+    - { action: wled, host: 192.168.1.50, preset: 3 }
+```
+
+| Field | |
+| --- | --- |
+| `mac` | MAC address of the target's network card. Required; may be a `{{placeholder}}`. |
+| `address` | where to send it, default `255.255.255.255` (this network). For a target in another subnet, its broadcast address, e.g. `192.168.20.255` (only works if the router forwards directed broadcasts, most don't). |
+| `port` | UDP port, default `9` (some devices want `7`) |
+
+- The packet is a broadcast in the local network: it needs **host networking** (`network_mode: host` /
+  `hostNetwork: true`, the default). In a Docker bridge network it only reaches the bridge.
+- The target needs WoL switched on (BIOS/UEFI and network driver; on Windows also "Fast startup" off), and a
+  wired connection is far more reliable than Wi-Fi.
+- WoL can't confirm the device woke up. To check, follow up with a `delay` and an `http` trigger or webhook to it.
+
 ### Recipes: Shelly, Zigbee2MQTT, Tasmota
 
 No extra integration needed: these speak HTTP or MQTT, so `webhook`, `mqtt` and MQTT triggers cover them.
@@ -883,7 +1040,8 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 
 - `GET /healthz` – liveness
 - `GET /status` – interface connection state, known values of `if.state` GAs (`state`), loaded rules (incl.
-  remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`)
+  remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
+  state `tracking`)
 - `GET /metrics` – Prometheus metrics:
 
 | Metric | Labels | |
@@ -990,7 +1148,7 @@ HTTP and SOCKS proxies are not supported. For those, run a tunnel (e.g. `ssh -L`
   same bus, a write via one is seen as a real telegram on the other. Avoid rules that can ping-pong.
 - KNX Secure is wired and checked against a real ETS test keyring, but not yet tested against secure hardware.
   A wrong keyring password is logged and retried every 5s (auto-reconnect); watch `knx_actions_interface_connected`.
-- Cooldowns, running delays, `if.state` values and poll baselines are kept in memory: a restart clears them
+- Cooldowns, running delays, `if.state` values, poll baselines and `increase`/`for` state are kept in memory: a restart clears them
   (a light waiting in a `delay` to switch off stays on).
 - Config is read once at startup; restart to reload (Helm does this automatically on config change).
 

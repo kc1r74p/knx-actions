@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, type Location } from "./sun";
+import { isMac } from "./wol";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
@@ -40,8 +41,20 @@ export interface GroupAddressConfig {
 
 export type TelegramEvent = "write" | "response" | "read";
 
+/**
+ * Optional on telegram, mqtt, http and modbus triggers (one source: a single ga / topic).
+ * increase: fire each time a growing value (energy meter) rose by this much since its starting point.
+ * since: reset that starting point when this telegram arrives (e.g. the channel switching on).
+ * for: value/above/below must hold this long; fires once per time the value enters the range.
+ */
+export interface Tracking {
+  increase?: number;
+  since?: { ga: string; interface?: string; value?: unknown };
+  for?: string;
+}
+
 /** Fires when a matching telegram arrives. All fields optional = match everything. */
-export interface TelegramTrigger {
+export interface TelegramTrigger extends Tracking {
   type: "telegram";
   interface?: string;
   ga?: string;
@@ -58,7 +71,7 @@ export interface ScheduleTrigger {
 }
 
 /** Fires on an MQTT message. Payload is JSON-parsed when possible ("true" -> true, "21.5" -> 21.5). */
-export interface MqttTrigger {
+export interface MqttTrigger extends Tracking {
   type: "mqtt";
   topic: string; // filter, + and # wildcards allowed
   /** Match one field of a JSON payload instead of the whole payload, e.g. "action" or "state.temperature". */
@@ -72,7 +85,7 @@ export interface MqttTrigger {
  * Polls a URL every `every` and fires when the (path) value starts matching value/above/below, or,
  * without those, whenever it changes. The first poll only sets the baseline. JSON bodies are parsed.
  */
-export interface HttpTrigger {
+export interface HttpTrigger extends Tracking {
   type: "http";
   url: string;
   every: string; // "30s", "10m"
@@ -102,7 +115,7 @@ export interface ModbusTarget {
 }
 
 /** Polls a Modbus TCP register like the http trigger polls a URL (same firing rules). */
-export interface ModbusTrigger extends ModbusTarget {
+export interface ModbusTrigger extends ModbusTarget, Tracking {
   type: "modbus";
   every: string;
   value?: unknown;
@@ -161,6 +174,7 @@ export type Action =
     }
   | { action: "mqtt"; topic: string; payload?: unknown; retain?: boolean; qos?: 0 | 1 | 2 }
   | { action: "delay"; for: string }
+  | { action: "wol"; mac: string; address?: string; port?: number } // address: broadcast IP, default 255.255.255.255
   | ({ action: "modbus"; value: unknown } & ModbusTarget)
   | WledAction
   | HueAction;
@@ -358,6 +372,27 @@ function checkMatch(t: { above?: unknown; below?: unknown }, what: string, err: 
   if (t.below !== undefined && typeof t.below !== "number") err(`${what} below must be a number`);
 }
 
+function checkTracking(t: Exclude<Trigger, ScheduleTrigger>, names: Set<string>, err: (m: string) => void) {
+  const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
+  const tracked = t.increase !== undefined || t.for !== undefined;
+  if (tracked && t.type === "telegram" && !t.ga) err("increase/for need a single source: set ga");
+  if (tracked && t.type === "mqtt" && /[+#]/.test(t.topic ?? "")) err("increase/for need a single source: a topic without + or #");
+  if (t.increase !== undefined) {
+    if (!(typeof t.increase === "number" && t.increase > 0)) err("increase must be a number > 0, e.g. 100 (Wh)");
+    if (hasCond) err("increase can't be combined with value/above/below");
+    if (t.for !== undefined) err("increase can't be combined with for");
+  }
+  if (t.since !== undefined) {
+    if (t.increase === undefined) err("since only works together with increase");
+    if (!t.since || typeof t.since.ga !== "string" || !GROUP_ADDR.test(t.since.ga)) err('since needs a group address, e.g. { ga: 7/4/1, value: true }');
+    else if (t.since.interface && !names.has(t.since.interface)) err(`since: unknown interface "${t.since.interface}"`);
+  }
+  if (t.for !== undefined) {
+    if (!parseDuration(t.for)) err('for must be a duration like "3m"');
+    if (!hasCond) err("for needs value, above or below (what has to hold that long)");
+  }
+}
+
 export function validate(cfg: Config): Config {
   const errs: string[] = [];
   if (cfg.timezone !== undefined) {
@@ -411,6 +446,12 @@ export function validate(cfg: Config): Config {
     }
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
+    if (a.action === "wol") {
+      if (!isPlaceholder(a.mac) && !isMac(a.mac)) errs.push(`${where}: wol needs "mac", like "aa:bb:cc:dd:ee:ff"`);
+      if (a.address !== undefined && isIP(a.address) !== 4)
+        errs.push(`${where}: wol address must be an IPv4 broadcast address, e.g. "192.168.1.255" (hostnames don't broadcast)`);
+      if (a.port !== undefined && !(Number.isInteger(a.port) && a.port > 0 && a.port < 65536)) errs.push(`${where}: wol port must be 1-65535`);
+    }
     if (a.action === "delay" && !parseDuration(a.for)) errs.push(`${where}: delay needs "for", a duration like "5m" or "500ms"`);
     if (a.action === "modbus") {
       checkModbus(a, true, (m) => errs.push(`${where}: ${m}`));
@@ -452,6 +493,7 @@ export function validate(cfg: Config): Config {
     }
     if (r.when && isPollTrigger(r.when) && !((parseDuration(r.when.every) ?? 0) >= 1000))
       errs.push(`${where}: ${r.when.type} trigger needs "every", a duration of at least 1s like "30s" or "10m"`);
+    if (r.when && r.when.type !== "schedule") checkTracking(r.when, names, (m) => errs.push(`${where}: ${m}`));
     if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
     if (r.if?.state !== undefined && !Array.isArray(r.if.state)) errs.push(`${where}: if.state must be a list like [{ ga: 2/1/1, value: true }]`);
     else
