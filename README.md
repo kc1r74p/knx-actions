@@ -723,7 +723,8 @@ Every push to `main` is tested and released automatically (GitHub Actions, [.git
 
 Versions count up by themselves: the patch number increases with every release. For a new minor/major
 version, set `"version"` in [package.json](package.json) (e.g. `0.2.0`); the next release starts there.
-The running version shows in the log at startup and in `/status`. Pull requests are tested and built, not published.
+The running version shows in the log at startup and in `/status`. GHCR keeps the newest 5 releases
+([Maintenance](#maintenance)). Pull requests are tested and built, not published.
 
 **Docker Compose:** `docker compose up -d` pulls the released image (mounts `./config/config.yaml`);
 `docker compose up -d --build` builds your local checkout instead.
@@ -798,6 +799,9 @@ Meant to run without a maintainer:
   [ci.yml](.github/workflows/ci.yml) to merge those too.
 - **Release:** every merged change is released as a new patch version (image + Helm chart + git tag). A daily run
   re-tests `main` and releases anything not released yet, which covers merges that don't trigger workflows themselves.
+- **Housekeeping:** after each release only the newest **5 releases** of the image and the chart are kept in GHCR
+  (multi-arch aware, so kept images stay complete); older ones are deleted. Git tags are kept forever. Change `KEEP`
+  in [ci.yml](.github/workflows/ci.yml); pin to a recent version or a series tag like `0.1`, not an old one.
 - **License guard:** an update that pulls in a non-permissive license fails `bun run licenses`, so it isn't merged.
 
 **One-time setup on GitHub** (repository *Settings*):

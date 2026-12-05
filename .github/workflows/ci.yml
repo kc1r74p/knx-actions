@@ -186,3 +186,28 @@ jobs:
           echo "### released v$VERSION" >> "$GITHUB_STEP_SUMMARY"
           echo "- image: \`${{ steps.names.outputs.image }}:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- chart: \`${{ steps.names.outputs.charts }}/knx-actions --version $VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Housekeeping: GHCR keeps every version forever. After each successful release keep only the newest
+  # KEEP releases of the image and the chart (git tags stay: they cost nothing and keep the history).
+  cleanup:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      KEEP: 5
+    steps:
+      # multi-arch aware: removes old images together with their per-platform manifests, never parts of kept ones
+      - uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          package: knx-actions
+          keep-n-tagged: ${{ env.KEEP }}
+          delete-untagged: true
+          validate: true
+      # chart versions are single OCI artifacts: the plain version cleanup is enough
+      - uses: actions/delete-package-versions@v5
+        with:
+          package-name: charts/knx-actions
+          package-type: container
+          min-versions-to-keep: ${{ env.KEEP }}
