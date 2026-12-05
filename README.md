@@ -1541,6 +1541,11 @@ Meant to run without a maintainer:
   (multi-arch aware, so kept images stay complete); older ones are deleted. Git tags are kept forever. Change `KEEP`
   in [ci.yml](.github/workflows/ci.yml); pin to a recent version or a series tag like `0.1`, not an old one.
 - **License guard:** an update that pulls in a non-permissive license fails `bun run licenses`, so it isn't merged.
+- **Claude review and agent** ([claude-code-review.yml](.github/workflows/claude-code-review.yml),
+  [claude.yml](.github/workflows/claude.yml)): every PR from this repository gets a review from Claude (inline comments,
+  or one summary comment). Dependabot and fork PRs are skipped. Mention `@claude` in an issue or PR comment to ask
+  questions or have it make changes; only users with write access can trigger it. Needs the
+  [Claude GitHub App](https://github.com/apps/claude) and the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`).
 
 Things that still need a person: held major updates, a failing CI run (Dependabot rebases and retries, but a real
 break needs a fix), and renewing `AUTOMERGE_TOKEN` before it expires.
