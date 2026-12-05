@@ -63,6 +63,7 @@ export const metrics = {
   polls: reg(new Counter(`${P}_polls_total`, "http/modbus trigger polls by rule and result (ok|error).")),
   actions: reg(new Counter(`${P}_actions_total`, "Actions run, by type and result (ok|error).")),
   verify: reg(new Counter(`${P}_verify_total`, "Verified writes by outcome (confirmed|confirmed_by_read|failed).")),
+  presenceScans: reg(new Counter(`${P}_presence_scans_total`, "Reads of the ARP table for presence, by result (ok|error).")),
   verifyRetries: reg(new Counter(`${P}_verify_retries_total`, "Write attempts repeated because no status confirmation arrived.")),
 };
 
