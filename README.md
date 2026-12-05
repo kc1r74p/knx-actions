@@ -1574,7 +1574,8 @@ HTTP and SOCKS proxies are not supported. For those, run a tunnel (e.g. `ssh -L`
 Meant to run without a maintainer:
 
 - **Dependabot** ([.github/dependabot.yml](.github/dependabot.yml)) proposes updates weekly: npm packages of the
-  server and the importer, the Docker base image (which also sets the Bun version CI uses) and GitHub Actions.
+  server and the importer, the Docker base image (which also sets the Bun version CI uses) and GitHub Actions,
+  with Conventional Commit messages (`chore(deps)`, `chore(cli)`, `build(deps)`, `ci(deps)`).
 - **Auto-merge:** when CI is green (tests, typecheck, license check, helm lint, image build), the update is merged
   automatically. Exception: major updates of runtime dependencies (knxultimate, mqtt, suncalc) get a comment and
   wait for a human, because no test can replace a real KNX bus. Set `HOLD_RUNTIME_MAJORS: "false"` in
@@ -1606,3 +1607,11 @@ bun run typecheck
 bun run licenses # all production deps (server + cli/) must be permissively licensed (MIT-compatible)
 cd cli && bun test && bun run typecheck   # the .knxproj importer
 ```
+
+Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
+`<type>(<scope>): <subject>`, e.g. `feat(grid): add unstable state` or `fix(modbus): handle short responses`.
+Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. Breaking changes
+(config fields, defaults, metrics, rule behaviour) get a `!` (`feat(config)!: ...`) and a `BREAKING CHANGE:` footer
+saying what to change. PRs are squash-merged, so the PR title becomes the commit on `main`. Scopes and
+details: [CLAUDE.md](CLAUDE.md#commits-and-prs). Versions are still set by CI, not by
+commit types.
