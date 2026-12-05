@@ -59,10 +59,10 @@ def frame(t: float) -> Image.Image:
 
     # one element at a time: logo (0.0-0.4), tagline (0.5-0.85), features (1.0-1.3); hold to 4.65
     sfx_text(img, [("knx", RED), ("-actions", WHITE)], (cx, cy), 150, scale=pop(t, 0.0, 0.4), rot=-4)
-    centered_box(img, ["If you can imagine it,", "your house can do it."], 380, 54, YELLOW, scale=pop(t, 0.5, 0.35))
+    centered_box(img, ["If you can imagine it,", "your house can do it."], 362, 54, YELLOW, scale=pop(t, 0.5, 0.35))
     sp = progress(t, 1.0, 1.3)
     if sp > 0:
-        centered_box(img, ["KNX + MQTT + WLED + Webhooks", "Open source · MIT"], lerp(H + 120, 580, sp), 44, NIGHT, fg=WHITE, kind="mono", pad=18)
+        centered_box(img, ["KNX + MQTT + WLED + Webhooks", "optional: Hue · Home Assistant · Shelly · Zigbee2MQTT · DALI", "Open source · MIT"], lerp(H + 160, 575, sp), 34, NIGHT, fg=WHITE, kind="mono", pad=18)
 
     # iris wipe to red -> loops into the title card
     ip = progress(t, 4.65, 4.97)
