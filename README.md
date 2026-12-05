@@ -35,6 +35,40 @@ bun run dev                                          # or: docker compose up --b
 curl localhost:8080/status
 ```
 
+A rule, to get a feel for it: *when* the front door opens, *if* it's night and the alarm is armed, *then* switch
+on the hallway light (and make sure it really is on), blink the LED stripe red, send a push message, and switch the
+light off again after 10 minutes.
+
+```yaml
+rules:
+  - name: Front door opens at night while armed
+    when: { type: telegram, ga: 9/0/1, value: true }      # door contact (DPT 1.019): open
+    if:
+      between: ["22:00", sunrise]                         # at night (sun times need `location`)
+      state:
+        - { ga: 9/1/1, value: true }                      # alarm armed (last known value of that GA)
+    cooldown: 10m                                         # one alert per 10 minutes, not one per bounce
+    then:
+      - action: write                                     # hallway light on ...
+        ga: 1/1/2
+        value: true
+        verify:                                           # ... confirmed by the actuator's status object,
+          ga: 1/1/12                                      #     retried twice, else tell someone
+          retries: 2
+          onFail:
+            - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Hallway light stuck: {{error}}" }
+      - { action: wled, host: 192.168.1.50, on: true, color: "#ff0000", effect: 1 }   # WLED effect 1 = blink
+      - action: webhook
+        url: https://ntfy.sh/my-knx-alerts
+        headers: { Title: Front door }
+        body: "Front door opened at night (device {{src}})"
+      - { action: delay, for: 10m }
+      - { action: write, ga: 1/1/2, value: false }
+```
+
+The group addresses go into `groupAddresses` with their DPTs ([Config](#config)), or let the
+[importer](#start-from-your-ets-project) write them for you.
+
 ### Start from your ETS project
 
 Typing every group address and DPT by hand is no fun. [`cli/`](cli/) holds a standalone importer that reads
