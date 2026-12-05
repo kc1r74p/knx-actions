@@ -97,10 +97,44 @@ Details and options: [cli/README.md](cli/README.md).
 
 ## Contents
 
-- **[Config](#config):** [YAML tips](#yaml-tips) · [Times](#times) · [Bus state conditions](#conditions-on-bus-state) · [Delays](#delays-and-run-mode) · [Placeholders](#placeholders) · [Secrets](#secrets-from-environment-variables)
-- **Actions and integrations:** [Webhooks](#webhooks) · [Polling HTTP APIs](#polling-http-apis) · [WLED](#wled) · [Philips Hue](#philips-hue) · [MQTT](#mqtt) · [Home Assistant](#home-assistant) · [Modbus TCP](#modbus-tcp) · [Wake-on-LAN](#wake-on-lan) · [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota) · [Push and chat messages](#recipes-push-and-chat-messages) · [DALI](#dali)
-- **KNX:** [Verified writes](#verified-writes) · [KNX Secure](#knx-secure)
-- **Running it:** [HTTP](#http) · [Env](#env) · [Deploy](#deploy) · [Proxies and tunnels](#proxies-port-forwards-and-tunnels) · [Caveats](#caveats-poc) · [Maintenance](#maintenance) · [Dev](#dev)
+**[Config](#config)**: the config file and how rules are built
+
+- [YAML tips](#yaml-tips): quoting, anchors for reused values
+- [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets
+- [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
+- [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
+- [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
+- [Secrets](#secrets-from-environment-variables): `${VAR}` from the environment
+
+**Actions and integrations**
+
+- [Webhooks](#webhooks): call any HTTP endpoint
+- [Polling HTTP APIs](#polling-http-apis): `http` trigger for weather, prices, device REST APIs
+- [WLED](#wled): LED controllers via their JSON API
+- [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
+- [MQTT](#mqtt): triggers, actions, mirroring the bus to a broker
+- [Home Assistant](#home-assistant): working together over MQTT and webhooks
+- [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, energy meters
+- [Wake-on-LAN](#wake-on-lan): wake PCs, NAS and media players
+- [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota): recipes, no extra integration needed
+- [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp
+- [DALI](#dali): DALI lighting behind a KNX-DALI gateway
+
+**KNX**
+
+- [Verified writes](#verified-writes): check the status object, retry, alert when an actuator didn't switch
+- [KNX Secure](#knx-secure): secure tunnelling and routing with an ETS keyring
+
+**Running it**
+
+- [HTTP](#http): `/healthz`, `/status`, Prometheus `/metrics`
+- [Env](#env): environment variables
+- [Deploy](#deploy): Docker Compose, Helm, released images
+- [Proxies, port forwards and tunnels](#proxies-port-forwards-and-tunnels): reaching a gateway that isn't next door
+- [Caveats](#caveats-poc): known limits of this PoC
+- [Maintenance](#maintenance): dependency updates, releases, cleanup
+- [License](#license): MIT
+- [Dev](#dev): tests, typecheck, license check
 
 ## Config
 
