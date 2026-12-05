@@ -68,12 +68,66 @@ export interface MqttTrigger {
   below?: number;
 }
 
-export type Trigger = TelegramTrigger | ScheduleTrigger | MqttTrigger;
+/**
+ * Polls a URL every `every` and fires when the (path) value starts matching value/above/below, or,
+ * without those, whenever it changes. The first poll only sets the baseline. JSON bodies are parsed.
+ */
+export interface HttpTrigger {
+  type: "http";
+  url: string;
+  every: string; // "30s", "10m"
+  method?: string; // default GET
+  headers?: Record<string, string>;
+  body?: unknown; // strings as is, others as JSON
+  timeout?: string; // default "10s"
+  path?: string; // field of a JSON body, e.g. "current.wind_speed_10m"
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
 
-/** Extra conditions checked after the trigger matched. */
+export type ModbusKind = "holding" | "input" | "coil" | "discrete";
+export type ModbusFormat = "uint16" | "int16" | "uint32" | "int32" | "float32" | "bool";
+
+/** Where a Modbus TCP value lives. Shared by the modbus trigger and action. */
+export interface ModbusTarget {
+  host: string; // IP or hostname, optional ":port" (default 502)
+  unit?: number; // unit / slave id, default 1
+  register: number; // protocol address, 0-based (register "40001" in vendor docs is often 0)
+  kind?: ModbusKind; // default holding
+  format?: ModbusFormat; // default uint16; coil/discrete are always bool
+  wordOrder?: "big" | "little"; // 32-bit values: high word first (big, default) or low word first
+  scale?: number; // read: raw * scale; write: value / scale (e.g. 0.1 for tenths)
+  timeout?: string; // default "5s"
+}
+
+/** Polls a Modbus TCP register like the http trigger polls a URL (same firing rules). */
+export interface ModbusTrigger extends ModbusTarget {
+  type: "modbus";
+  every: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+export type Trigger = TelegramTrigger | ScheduleTrigger | MqttTrigger | HttpTrigger | ModbusTrigger;
+export type PollTrigger = HttpTrigger | ModbusTrigger;
+export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus";
+
+/** Last known value of a group address (from the bus, our own writes, or a read at connect). */
+export interface StateCondition {
+  ga: string; // must be in groupAddresses
+  interface?: string; // default: the first interface
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** Extra conditions checked after the trigger matched. All must hold. */
 export interface Conditions {
   between?: [string, string]; // ["22:00", "06:00"] or ["sunset", "sunrise"] — wraps over midnight
   days?: Day[];
+  state?: StateCondition[];
 }
 
 export type Day = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
@@ -106,6 +160,8 @@ export type Action =
       timeout?: string; // default "10s"
     }
   | { action: "mqtt"; topic: string; payload?: unknown; retain?: boolean; qos?: 0 | 1 | 2 }
+  | { action: "delay"; for: string }
+  | ({ action: "modbus"; value: unknown } & ModbusTarget)
   | WledAction
   | HueAction;
 
@@ -162,16 +218,22 @@ export interface Rule {
   then: Action[];
   /** Lock time after firing, e.g. "90s", "30m", "2h", "1h30m", "1d". Triggers during the lock are ignored. */
   cooldown?: string;
+  /**
+   * What happens when the rule fires while an earlier run is still busy (e.g. in a delay).
+   * restart (default): the earlier run is cancelled. parallel: both keep running.
+   */
+  mode?: "restart" | "parallel";
 }
 
-const DURATION = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/;
+const DURATION = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:(\d+)ms)?$/;
 
-/** "1h30m" -> milliseconds. Returns null if malformed. */
+/** "1h30m" -> milliseconds ("500ms" works too). Returns null if malformed. */
 export function parseDuration(s: string): number | null {
+  if (typeof s !== "string") return null;
   const m = DURATION.exec(s.trim());
   if (!m || !s.trim()) return null;
-  const [d, h, min, sec] = m.slice(1).map((x) => Number(x ?? 0)) as [number, number, number, number];
-  return (((d * 24 + h) * 60 + min) * 60 + sec) * 1000;
+  const [d, h, min, sec, ms] = m.slice(1).map((x) => Number(x ?? 0)) as [number, number, number, number, number];
+  return (((d * 24 + h) * 60 + min) * 60 + sec) * 1000 + ms;
 }
 
 export interface Config {
@@ -269,6 +331,33 @@ function checkHue(a: HueAction, err: (m: string) => void) {
   if (a.state !== undefined && (typeof a.state !== "object" || Array.isArray(a.state))) err("hue state must be an object");
 }
 
+const MODBUS_KINDS: ModbusKind[] = ["holding", "input", "coil", "discrete"];
+const MODBUS_FORMATS: ModbusFormat[] = ["uint16", "int16", "uint32", "int32", "float32", "bool"];
+
+function checkModbus(m: ModbusTarget, write: boolean, err: (m: string) => void) {
+  if (typeof m.host !== "string" || !m.host.trim()) err('modbus needs "host" (e.g. "192.168.1.70" or "192.168.1.70:502")');
+  else if (!isPlaceholder(m.host) && !/^[^\s:]+(:\d{1,5})?$/.test(m.host)) err(`modbus host "${m.host}" must be host or host:port`);
+  if (m.unit !== undefined && !(Number.isInteger(m.unit) && m.unit >= 0 && m.unit <= 255)) err("modbus unit must be 0-255");
+  if (!(Number.isInteger(m.register) && m.register >= 0 && m.register <= 65535)) err("modbus register must be an integer 0-65535");
+  const kind = m.kind ?? "holding";
+  if (!MODBUS_KINDS.includes(kind)) err(`modbus kind must be one of: ${MODBUS_KINDS.join(", ")}`);
+  if (m.format !== undefined && !MODBUS_FORMATS.includes(m.format)) err(`modbus format must be one of: ${MODBUS_FORMATS.join(", ")}`);
+  const bits = kind === "coil" || kind === "discrete";
+  if (bits && m.format !== undefined && m.format !== "bool") err(`modbus ${kind} values are bool; drop format`);
+  if (!bits && m.format === "bool") err('modbus format "bool" is only for kind coil or discrete');
+  if (m.wordOrder !== undefined && m.wordOrder !== "big" && m.wordOrder !== "little") err('modbus wordOrder must be "big" or "little"');
+  if (m.scale !== undefined && !(typeof m.scale === "number" && m.scale !== 0 && Number.isFinite(m.scale))) err("modbus scale must be a non-zero number");
+  if (bits && m.scale !== undefined) err("modbus scale doesn't apply to coil/discrete");
+  if (m.timeout !== undefined && !parseDuration(m.timeout)) err('modbus timeout must be a duration like "5s"');
+  if (write && (kind === "input" || kind === "discrete")) err(`modbus ${kind} is read-only; write to holding or coil`);
+}
+
+/** above/below as used by poll triggers and state conditions. */
+function checkMatch(t: { above?: unknown; below?: unknown }, what: string, err: (m: string) => void) {
+  if (t.above !== undefined && typeof t.above !== "number") err(`${what} above must be a number`);
+  if (t.below !== undefined && typeof t.below !== "number") err(`${what} below must be a number`);
+}
+
 export function validate(cfg: Config): Config {
   const errs: string[] = [];
   if (cfg.timezone !== undefined) {
@@ -322,6 +411,11 @@ export function validate(cfg: Config): Config {
     }
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
+    if (a.action === "delay" && !parseDuration(a.for)) errs.push(`${where}: delay needs "for", a duration like "5m" or "500ms"`);
+    if (a.action === "modbus") {
+      checkModbus(a, true, (m) => errs.push(`${where}: ${m}`));
+      if (a.value === undefined) errs.push(`${where}: modbus action needs "value"`);
+    }
     if (a.action === "mqtt") {
       if (!cfg.mqtt) errs.push(`${where}: mqtt action needs the top-level "mqtt" config`);
       if (!a.topic || /[+#]/.test(a.topic)) errs.push(`${where}: mqtt action needs a topic without wildcards`);
@@ -344,6 +438,34 @@ export function validate(cfg: Config): Config {
       if (r.when.path !== undefined && !(typeof r.when.path === "string" && /^[\w-]+(\.[\w-]+)*$/.test(r.when.path)))
         errs.push(`${where}: mqtt path must be a field name or dotted path like "action" or "state.temperature"`);
     }
+    if (r.when?.type === "http") {
+      const w = r.when;
+      if (!/^https?:\/\//.test(w.url ?? "")) errs.push(`${where}: http trigger url must start with http:// or https://`);
+      if (w.timeout !== undefined && !parseDuration(w.timeout)) errs.push(`${where}: http timeout must be a duration like "10s"`);
+      if (w.path !== undefined && !(typeof w.path === "string" && /^[\w-]+(\.[\w-]+)*$/.test(w.path)))
+        errs.push(`${where}: http path must be a field name or dotted path like "current.temperature_2m"`);
+      checkMatch(w, "http", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "modbus") {
+      checkModbus(r.when, false, (m) => errs.push(`${where}: ${m}`));
+      checkMatch(r.when, "modbus", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when && isPollTrigger(r.when) && !((parseDuration(r.when.every) ?? 0) >= 1000))
+      errs.push(`${where}: ${r.when.type} trigger needs "every", a duration of at least 1s like "30s" or "10m"`);
+    if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
+    if (r.if?.state !== undefined && !Array.isArray(r.if.state)) errs.push(`${where}: if.state must be a list like [{ ga: 2/1/1, value: true }]`);
+    else
+      for (const c of r.if?.state ?? []) {
+        if (!c || typeof c.ga !== "string" || !GROUP_ADDR.test(c.ga)) {
+          errs.push(`${where}: if.state needs a group address in "ga"`);
+          continue;
+        }
+        if (!cfg.groupAddresses?.[c.ga]) errs.push(`${where}: if.state ${c.ga} must be listed in groupAddresses (its DPT decodes the value)`);
+        if (c.interface && !names.has(c.interface)) errs.push(`${where}: if.state ${c.ga}: unknown interface "${c.interface}"`);
+        if (c.value === undefined && c.above === undefined && c.below === undefined)
+          errs.push(`${where}: if.state ${c.ga} needs value, above or below`);
+        checkMatch(c, `if.state ${c.ga}`, (m) => errs.push(`${where}: ${m}`));
+      }
     if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
       errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);
     if (r.if?.between && !(Array.isArray(r.if.between) && r.if.between.length === 2))

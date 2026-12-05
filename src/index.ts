@@ -2,6 +2,7 @@ import { loadConfig } from "./config";
 import { KnxHub } from "./knx";
 import { RuleEngine, startScheduler } from "./rules";
 import { MqttBridge } from "./mqtt";
+import { Pollers } from "./poll";
 import type { ActionContext } from "./actions";
 import { sunToday } from "./sun";
 import { gauge, renderMetrics } from "./metrics";
@@ -18,10 +19,21 @@ log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local t
 let engine: RuleEngine;
 const mqttTopics = [...new Set(config.rules.flatMap((r) => (r.when.type === "mqtt" && r.enabled !== false ? [r.when.topic] : [])))];
 const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics, (m) => void engine.onMqtt(m)) : undefined;
-const hub = new KnxHub(config, (t) => {
-  mqtt?.publishTelegram(t, config.groupAddresses?.[t.ga]?.name);
-  void engine.onTelegram(t);
-});
+// GAs used in if.state conditions: read after each connect so their state is known early
+const readOnConnect: Record<string, string[]> = {};
+for (const r of config.rules)
+  for (const c of r.enabled === false ? [] : (r.if?.state ?? [])) {
+    const gas = (readOnConnect[c.interface ?? config.interfaces[0]!.name] ??= []);
+    if (!gas.includes(c.ga)) gas.push(c.ga);
+  }
+const hub = new KnxHub(
+  config,
+  (t) => {
+    mqtt?.publishTelegram(t, config.groupAddresses?.[t.ga]?.name);
+    void engine.onTelegram(t);
+  },
+  readOnConnect,
+);
 
 const ctx: ActionContext = {
   defaultInterface: hub.defaultInterface,
@@ -32,8 +44,10 @@ const ctx: ActionContext = {
     if (!mqtt) throw new Error("mqtt not configured");
     return mqtt.publish(...a);
   },
+  state: (iface, ga) => hub.state(iface, ga),
 };
 engine = new RuleEngine(config.rules, ctx, config.location);
+const pollers = new Pollers(config.rules, (r, ev) => void engine.onPoll(r, ev));
 
 gauge("interface_connected", "1 if the KNX interface is connected.", () =>
   hub.status().map((i) => [{ interface: i.name }, i.connected ? 1 : 0]),
@@ -45,6 +59,7 @@ gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
 
 hub.start();
 mqtt?.start();
+pollers.start();
 const ticker = startScheduler((now) => void engine.onTick(now));
 
 const server = Bun.serve({
@@ -58,6 +73,7 @@ const server = Bun.serve({
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         ...(config.location && { sun: sunToday(config.location) }),
         interfaces: hub.status(),
+        state: hub.states(),
         ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: config.rules.map((r) => ({
           name: r.name,
@@ -65,6 +81,8 @@ const server = Bun.serve({
           trigger: r.when.type,
           cooldown: r.cooldown,
           lockedForSeconds: Math.ceil((engine.locks()[r.name] ?? 0) / 1000) || undefined,
+          running: engine.runs()[r.name],
+          poll: pollers.status.get(r.name),
         })),
       }),
   },
@@ -75,6 +93,7 @@ log.info(`http listening on :${server.port}`);
 const shutdown = async () => {
   log.info("shutting down");
   clearInterval(ticker);
+  pollers.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);
   process.exit(0);

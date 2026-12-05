@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, parseConfig, validate } from "./config";
+import { loadConfig, parseConfig, substituteEnv, validate } from "./config";
 
 const dir = mkdtempSync(join(tmpdir(), "knx-config-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -60,5 +60,15 @@ describe("loadConfig", () => {
     const cfg = await loadConfig(file("env.yaml", 'interfaces:\n  - name: h\n    host: ${KNX_TEST_HOST}\n  - { name: i, host: "${KNX_TEST_HOST}" }\n'));
     expect(cfg.interfaces.map((i) => i.host)).toEqual(["10.9.9.9", "10.9.9.9"]);
     await expect(loadConfig(file("env-bad.yaml", "interfaces:\n  - { name: h, host: ${KNX_TEST_HOST} }\n"))).rejects.toThrow(/quote values with braces/);
+  });
+});
+
+describe("shipped examples", () => {
+  test("config/config.example.yaml is valid", () => {
+    const text = readFileSync(join(import.meta.dir, "../config/config.example.yaml"), "utf8");
+    const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k" });
+    expect(() => validate(cfg)).not.toThrow();
+    const types = new Set(cfg.rules.map((r) => r.when.type));
+    expect([...types].sort()).toEqual(["http", "modbus", "mqtt", "schedule", "telegram"]);
   });
 });

@@ -19,6 +19,7 @@ vars:
   stripe: &stripe 192.168.1.50                # WLED controller in the living room
   ntfy: &ntfy https://ntfy.sh/my-knx-alerts   # push notifications
   hue: &hue { bridge: 192.168.1.20, key: "${HUE_KEY}" }   # key: bun run hue pair 192.168.1.20
+  inverter: &inverter { host: 192.168.1.70, unit: 3 }      # PV inverter, Modbus TCP (port 502)
 
 # KNX/IP interfaces to listen to and send through.
 interfaces:
@@ -43,12 +44,19 @@ groupAddresses:
   1/1/1:  { name: Hallway button,             dpt: "1.001" }
   1/1/2:  { name: Garden light,               dpt: "1.001" }
   1/1/12: { name: Garden light status,        dpt: "1.001" }
+  1/2/1:  { name: Staircase button,           dpt: "1.001" }
+  1/2/2:  { name: Staircase light,            dpt: "1.001" }
+  2/3/1:  { name: Roof window contact,        dpt: "1.019" }
   2/1/1:  { name: Living room temperature,    dpt: "9.001" }
   3/1/1:  { name: Blinds living room,         dpt: "1.008" }
+  3/2/1:  { name: Awning terrace,             dpt: "1.008" }
   4/1/1:  { name: Living room dimmer,         dpt: "5.001" }
   5/1/1:  { name: LED stripe on/off,          dpt: "1.001" }
   5/1/3:  { name: LED stripe scene,           dpt: "17.001" }
   5/1/5:  { name: LED stripe brighter/darker, dpt: "1.007" }
+  7/3/1:  { name: Heating rod,                dpt: "1.001" }
+  7/3/10: { name: PV power,                   dpt: "14.056" }
+  8/0/1:  { name: Rain sensor,                dpt: "1.005" }
 
 # Rules: WHEN (trigger) -> IF (optional conditions) -> THEN (actions, run in order).
 rules:
@@ -61,6 +69,14 @@ rules:
     then:
       - { action: write, ga: 1/1/2, value: true }
       - { action: log, message: "{{src}} pressed {{ga}} -> garden light on" }
+
+  - name: Staircase light for 3 minutes
+    when: { type: telegram, ga: 1/2/1, value: true }
+    # mode: restart (default) - pressing again during the delay starts the 3 minutes over
+    then:
+      - { action: write, ga: 1/2/2, value: true }
+      - { action: delay, for: 3m }
+      - { action: write, ga: 1/2/2, value: false }
 
   - name: MQTT switches garden light (e.g. from Home Assistant)
     when: { type: mqtt, topic: home/garden/light/set }
@@ -95,6 +111,38 @@ rules:
     when: { type: schedule, at: sunset+15m }
     then:
       - { action: write, ga: 3/1/1, value: true }
+
+  - name: Rain while the roof window is open - notify
+    when: { type: telegram, ga: 8/0/1, value: true }
+    if:
+      state:                                  # last known value of other GAs (read at connect, then tracked)
+        - { ga: 2/3/1, value: true }          # window open
+    cooldown: 30m
+    then:
+      - { action: webhook, url: *ntfy, body: "Rain, and the roof window is open!" }
+
+  - name: Storm - awning up                   # polls a weather API (free Open-Meteo, no key)
+    when:
+      type: http
+      url: "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.405&current=wind_speed_10m&wind_speed_unit=kmh"
+      every: 10m
+      path: current.wind_speed_10m            # field of the JSON response
+      above: 40                               # fires when 40 km/h is crossed, not on every poll
+    then:
+      - { action: write, ga: 3/2/1, value: false }
+      - { action: log, message: "wind {{value.current.wind_speed_10m}} km/h, awning up" }
+
+  # --- Energy (Modbus TCP: register numbers from the device's Modbus documentation) -------------
+
+  - name: PV surplus - heating rod on
+    when: { type: modbus, <<: *inverter, kind: input, register: 30775, format: int32, every: 30s, above: 3000 }
+    then:
+      - { action: write, ga: 7/3/1, value: true }
+
+  - name: PV power to KNX display             # without above/below: fires whenever the value changes
+    when: { type: modbus, <<: *inverter, kind: input, register: 30775, format: int32, every: 1m }
+    then:
+      - { action: write, ga: 7/3/10, value: "{{value}}" }
 
   # --- WLED LED stripe ------------------------------------------------------------------------
 

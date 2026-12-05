@@ -88,15 +88,16 @@ Details and options: [cli/README.md](cli/README.md).
 | MQTT triggers/actions, Home Assistant | an MQTT broker speaking MQTT v5 (Mosquitto 2, the HA add-on, EMQX, …) |
 | WLED actions | WLED controllers reachable over HTTP from the host |
 | Hue actions | a Hue bridge (v2, square) reachable over HTTPS from the host |
-| Webhooks | outbound HTTP(S) from the host to the target |
+| Webhooks, `http` triggers | outbound HTTP(S) from the host to the target |
+| Modbus TCP | the device's Modbus TCP port (502) reachable from the host, and its register list |
 | `sunrise`/`sunset`/`dawn`/`dusk` | `location` (latitude/longitude) in the config |
 | Metrics | Prometheus (or anything that scrapes `/metrics`) |
 | `.knxproj` import | Bun on the machine that runs the importer ([cli/](cli/)) |
 
 ## Contents
 
-- **[Config](#config):** [YAML tips](#yaml-tips) · [Times](#times) · [Placeholders](#placeholders) · [Secrets](#secrets-from-environment-variables)
-- **Actions and integrations:** [Webhooks](#webhooks) · [WLED](#wled) · [Philips Hue](#philips-hue) · [MQTT](#mqtt) · [Home Assistant](#home-assistant) · [Shelly, Zigbee2MQTT, Tasmota, push](#recipes-shelly-zigbee2mqtt-tasmota-push-messages) · [DALI](#dali)
+- **[Config](#config):** [YAML tips](#yaml-tips) · [Times](#times) · [Bus state conditions](#conditions-on-bus-state) · [Delays](#delays-and-run-mode) · [Placeholders](#placeholders) · [Secrets](#secrets-from-environment-variables)
+- **Actions and integrations:** [Webhooks](#webhooks) · [Polling HTTP APIs](#polling-http-apis) · [WLED](#wled) · [Philips Hue](#philips-hue) · [MQTT](#mqtt) · [Home Assistant](#home-assistant) · [Modbus TCP](#modbus-tcp) · [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota) · [Push and chat messages](#recipes-push-and-chat-messages) · [DALI](#dali)
 - **KNX:** [Verified writes](#verified-writes) · [KNX Secure](#knx-secure)
 - **Running it:** [HTTP](#http) · [Env](#env) · [Deploy](#deploy) · [Proxies and tunnels](#proxies-port-forwards-and-tunnels) · [Caveats](#caveats-poc) · [Maintenance](#maintenance) · [Dev](#dev)
 
@@ -150,10 +151,13 @@ rules:
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. |
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]` |
+| `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
+| `when` modbus | `host`, `register`, `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`. Polls a register; see [Modbus TCP](#modbus-tcp). |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)). All must hold. |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
+| `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `vars` | Anything; ignored by the server. A home for YAML anchors (see above). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)) |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
 
@@ -173,10 +177,65 @@ Sun times need `location` and follow the seasons; they're computed for each day 
 `/status` shows today's values. Near the poles a sun event may not happen on some days: a schedule then
 doesn't fire, and a `between` using it counts as not met.
 
+### Conditions on bus state
+
+`if.state` checks the **last known value** of group addresses, e.g. "only if the window is open" or "only
+when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact match, `above`/`below` numeric:
+
+```yaml
+- name: Rain alarm while the roof window is open
+  when: { type: telegram, ga: 8/0/1, value: true }        # weather station: rain
+  if:
+    state:
+      - { ga: 2/3/1, value: true }                        # roof window contact: open
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Rain, and the roof window is open!" }
+
+- name: Blinds down at noon, but only when it's hot inside
+  when: { type: schedule, at: "12:00" }
+  if: { state: [{ ga: 4/2/1, above: 25 }], days: [mon, tue, wed, thu, fri] }
+  then:
+    - { action: write, ga: 3/1/1, value: true }
+```
+
+- The GA must be listed in `groupAddresses` (its DPT decodes the value).
+- The value comes from what the bus sends (writes and read responses) and from knx-actions' own writes.
+  Right after each (re)connect, knx-actions sends a read to every GA used in `if.state`, so devices that answer
+  reads fill it in within a second or two. Devices whose object has no read flag stay unknown until their
+  next telegram.
+- **Unknown state never matches:** a rule with an unknown `if.state` GA doesn't fire.
+- `interface` picks the interface the state is tracked on (default: the first one).
+- `/status` lists the values known for these GAs (`state`).
+
+### Delays and run mode
+
+`delay` waits before the next action, e.g. a staircase light that switches itself off:
+
+```yaml
+- name: Staircase light, 3 minutes
+  when: { type: telegram, ga: 1/2/1, value: true }        # staircase button
+  then:
+    - { action: write, ga: 1/2/2, value: true }
+    - { action: delay, for: 3m }                          # "500ms", "30s", "1h30m" also work
+    - { action: write, ga: 1/2/2, value: false }
+```
+
+What if the button is pressed again during those 3 minutes? That's the rule's `mode`:
+
+| `mode` | Behaviour |
+| --- | --- |
+| `restart` (default) | the earlier run is cancelled and the rule starts over: each press gives another full 3 minutes |
+| `parallel` | runs overlap: every run finishes on its own. Use it for rules that fire for many GAs (no `ga` filter), so one GA doesn't cancel another's run |
+
+A cancelled run stops before its next action (an action already in progress, such as a webhook or a verified
+write, finishes first). `cooldown` still applies: a locked rule doesn't fire, so it doesn't restart either.
+`/status` shows `running` per rule. Delays live in memory: a restart drops runs that are waiting.
+
 ### Placeholders
 
 Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
-telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`.
+telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
+http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}`.
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
 as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
 
@@ -212,6 +271,37 @@ Compose: put them in `.env` (gitignored) and uncomment `env_file`. Helm: create 
 Without `body` the trigger event is sent as JSON (`{"trigger": {...}}`). Non-2xx responses and timeouts fail
 the action (logged). This covers ntfy, Gotify, Pushover, Slack/Discord/Teams webhooks, n8n, Home Assistant
 webhooks, IFTTT and the like.
+
+### Polling HTTP APIs
+
+The `http` trigger fetches a URL every `every` and fires on **changes**, so weather services, electricity
+prices or a device's REST API can drive KNX:
+
+```yaml
+- name: Storm -> awnings up
+  when:
+    type: http
+    url: "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=wind_speed_10m&wind_speed_unit=kmh"
+    every: 10m
+    path: current.wind_speed_10m                         # field of the JSON response
+    above: 40
+  then:
+    - { action: write, ga: 3/2/1, value: false }         # awnings up (DPT 1.008: false = up)
+    - { action: log, message: "wind {{value.current.wind_speed_10m}} km/h, awnings up" }
+```
+
+- With `value`/`above`/`below` the rule fires when the value **starts** matching (40 km/h is crossed), not
+  on every poll while it stays above. It fires again only after the value dropped out of the range and came back.
+- Without them, the rule fires whenever the (`path`) value **changes**, e.g. to mirror a number into KNX:
+  `then: [{ action: write, ga: 4/5/1, value: "{{value.current.temperature_2m}}" }]`.
+- **The first poll after start only sets the baseline** and never fires (no alerts on every restart).
+  If the field is missing in a response, that poll is skipped.
+- JSON responses are parsed (`{{value}}` is the whole body, `{{value.a.b}}` a field); other responses are
+  the plain text. Non-2xx answers and timeouts count as errors: logged, `knx_actions_polls_total{result="error"}`,
+  and the last value is kept.
+- `method`, `headers` and `body` work as for webhooks (e.g. a POST to a GraphQL API with `Authorization: "Bearer ${TOKEN}"`).
+- Each rule polls on its own. Mind the API's rate limits; minutes, not seconds, are usually right.
+- `/status` shows the last polled value and error per rule (`poll`).
 
 ### WLED
 
@@ -493,7 +583,54 @@ action through the REST API with a [long-lived access token](https://developers.
 
 The other way without MQTT (HA calling knx-actions over HTTP) isn't supported yet: use `mqtt.publish` as above.
 
-### Recipes: Shelly, Zigbee2MQTT, Tasmota, push messages
+### Modbus TCP
+
+Heat pumps, PV inverters, battery storage, wallboxes and energy meters often speak Modbus TCP and nothing else.
+knx-actions reads registers with the `modbus` trigger (polled, same firing rules as the
+[`http` trigger](#polling-http-apis)) and writes them with the `modbus` action.
+
+```yaml
+- name: PV surplus -> switch on the heating rod
+  when:
+    type: modbus
+    host: 192.168.1.70                                   # "host:port", default port 502
+    unit: 3                                              # unit / slave id, default 1
+    kind: input                                          # holding (default) | input | coil | discrete
+    register: 30775
+    format: int32                                        # uint16 (default) | int16 | uint32 | int32 | float32
+    every: 30s
+    above: 3000                                          # watts
+  then:
+    - { action: write, ga: 7/3/1, value: true }
+
+- name: Inverter power -> KNX display (DPT 14.056, W)
+  when: { type: modbus, host: 192.168.1.70, unit: 3, kind: input, register: 30775, format: int32, every: 1m }
+  then:
+    - { action: write, ga: 7/3/10, value: "{{value}}" }
+
+- name: KNX setpoint -> heat pump (register in tenths of °C)
+  when: { type: telegram, ga: 3/4/1 }                    # DPT 9.001
+  then:
+    - { action: modbus, host: 192.168.1.71, register: 1200, value: "{{value}}", format: int16, scale: 0.1 }
+```
+
+| Field | |
+| --- | --- |
+| `host` | IP or hostname, optional `:port` (502). Required. |
+| `unit` | unit (slave) id, 0–255, default 1. Gateways to Modbus RTU use it to pick the device. |
+| `register` | **protocol address, 0-based.** Vendor docs often write `40001` for holding register 0 or `30001` for input register 0; check whether yours lists addresses or such numbers. |
+| `kind` | `holding` (FC3 read / FC6, FC16 write, default), `input` (FC4, read-only), `coil` (FC1 / FC5), `discrete` (FC2, read-only) |
+| `format` | `uint16` (default), `int16`, `uint32`, `int32`, `float32`. Coils/discrete inputs are booleans. |
+| `wordOrder` | 32-bit values: `big` (default, high word first) or `little` (low word first). Wrong order shows as absurd numbers. |
+| `scale` | read: `raw × scale`; write: `value ÷ scale`, rounded (e.g. `0.1` for registers in tenths) |
+| `timeout` | default `5s` |
+
+The action's `value` may be a placeholder (`"{{value}}"`; numeric strings are fine). Values outside the
+format's range fail the action instead of wrapping around. Each request opens a short TCP connection, and
+requests to the same host run one at a time (many devices accept only one or two connections). Modbus has no
+authentication: keep these devices in a trusted network.
+
+### Recipes: Shelly, Zigbee2MQTT, Tasmota
 
 No extra integration needed: these speak HTTP or MQTT, so `webhook`, `mqtt` and MQTT triggers cover them.
 Many devices publish JSON objects; match one field with `path`.
@@ -545,7 +682,12 @@ Many devices publish JSON objects; match one field with `path`.
     - { action: write, ga: 7/1/2, value: true }
 ```
 
-**Push messages** (secrets from the environment, quoted because they sit inside `{ }`):
+### Recipes: push and chat messages
+
+All of these are a `webhook` with the right URL and body. Secrets come from the environment; quote them
+when they sit inside `{ }`.
+
+**Push apps:**
 
 ```yaml
 # ntfy: the body is the message
@@ -560,6 +702,67 @@ Many devices publish JSON objects; match one field with `path`.
 - action: webhook
   url: "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage"
   body: { chat_id: "${TELEGRAM_CHAT}", text: "Window open and it's raining ({{value}})" }
+
+# Gotify (self-hosted)
+- action: webhook
+  url: "https://gotify.example.org/message?token=${GOTIFY_TOKEN}"
+  body: { title: "KNX", message: "Water alarm in the basement!", priority: 8 }
+```
+
+**Slack** ([incoming webhook](https://api.slack.com/messaging/webhooks): create a Slack app, enable incoming
+webhooks, pick the channel):
+
+```yaml
+- action: webhook
+  url: "${SLACK_WEBHOOK_URL}"                            # https://hooks.slack.com/services/...
+  body: { text: ":rotating_light: Water alarm in the basement ({{ga}})" }
+```
+
+**Discord** (channel settings → Integrations → Webhooks):
+
+```yaml
+- action: webhook
+  url: "${DISCORD_WEBHOOK_URL}"                          # https://discord.com/api/webhooks/<id>/<token>
+  body: { content: "Doorbell rang" }
+```
+
+**Microsoft Teams**: the old "Incoming Webhook" connectors are retired. Use a **Workflow** instead: in the
+channel, *Workflows* → template *"Post to a channel when a webhook request is received"*, then copy its URL.
+It expects an Adaptive Card:
+
+```yaml
+- action: webhook
+  url: "${TEAMS_WEBHOOK_URL}"
+  body:
+    type: message
+    attachments:
+      - contentType: application/vnd.microsoft.card.adaptive
+        content:
+          type: AdaptiveCard
+          version: "1.4"
+          body:
+            - { type: TextBlock, weight: Bolder, text: "KNX alarm" }
+            - { type: TextBlock, wrap: true, text: "Living room is {{value}} °C" }
+```
+
+**Signal** via a self-hosted [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) container
+(registered to a spare number):
+
+```yaml
+- action: webhook
+  url: http://signal-api:8080/v2/send
+  body: { number: "${SIGNAL_SENDER}", recipients: ["${SIGNAL_RECIPIENT}"], message: "Garage door still open" }
+```
+
+**WhatsApp** has no simple official way in. The WhatsApp Business (Cloud) API needs a Meta business account
+and pre-approved message templates for messages you start. For alarms, ntfy, Telegram or Signal are the easier
+choice. For personal use, the free third-party service [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/)
+works with a `GET` (register your number there for an API key; keep the text URL-safe, `+` for spaces):
+
+```yaml
+- action: webhook
+  method: GET
+  url: "https://api.callmebot.com/whatsapp.php?phone=${WA_PHONE}&apikey=${WA_APIKEY}&text=Water+alarm+in+the+basement"
 ```
 
 ### DALI
@@ -679,7 +882,8 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state + loaded rules (incl. remaining cooldown `lockedForSeconds`)
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), loaded rules (incl.
+  remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`)
 - `GET /metrics` – Prometheus metrics:
 
 | Metric | Labels | |
@@ -688,6 +892,8 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 | `knx_actions_mqtt_messages_total` | | MQTT messages received |
 | `knx_actions_rule_fired_total` | `rule` | |
 | `knx_actions_rule_skipped_total` | `rule`, `reason` | `reason="cooldown"` |
+| `knx_actions_rule_cancelled_total` | `rule` | runs cancelled because the rule fired again (`mode: restart`) |
+| `knx_actions_polls_total` | `rule`, `result` | http/modbus polls, `result="ok"\|"error"` |
 | `knx_actions_actions_total` | `action`, `result` | `result="ok"\|"error"` |
 | `knx_actions_verify_total` | `result` | `confirmed`, `confirmed_by_read`, `failed` |
 | `knx_actions_verify_retries_total` | | repeated write attempts |
@@ -697,7 +903,7 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 | `knx_actions_start_time_seconds` | | gauge |
 
 Alert ideas: `knx_actions_interface_connected == 0` for 5m, `increase(knx_actions_verify_total{result="failed"}[1h]) > 0`,
-`increase(knx_actions_actions_total{result="error"}[15m]) > 0`.
+`increase(knx_actions_actions_total{result="error"}[15m]) > 0`, `increase(knx_actions_polls_total{result="error"}[30m]) > 3`.
 
 Helm adds `prometheus.io/scrape` pod annotations by default (`metrics.podAnnotations`), and can create a
 `ServiceMonitor` for the Prometheus Operator (`metrics.serviceMonitor.enabled: true`).
@@ -784,7 +990,8 @@ HTTP and SOCKS proxies are not supported. For those, run a tunnel (e.g. `ssh -L`
   same bus, a write via one is seen as a real telegram on the other. Avoid rules that can ping-pong.
 - KNX Secure is wired and checked against a real ETS test keyring, but not yet tested against secure hardware.
   A wrong keyring password is logged and retried every 5s (auto-reconnect); watch `knx_actions_interface_connected`.
-- Cooldowns are kept in memory: a restart clears them.
+- Cooldowns, running delays, `if.state` values and poll baselines are kept in memory: a restart clears them
+  (a light waiting in a `delay` to switch off stays on).
 - Config is read once at startup; restart to reload (Helm does this automatically on config change).
 
 ## Maintenance

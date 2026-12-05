@@ -17,6 +17,7 @@ interface Conn {
 }
 
 const DNS_RETRY_MS = 30_000;
+const READ_GAP_MS = 100; // between the reads at connect, so a slow gateway isn't flooded
 
 /** IP literal -> as is; hostname -> first IPv4 address (KNXnet/IP is IPv4 only). */
 export async function resolveHost(host: string): Promise<string> {
@@ -57,13 +58,49 @@ export class KnxHub {
   private conns = new Map<string, Conn>();
   private waiters = new TelegramWaiters();
   private stopped = false;
+  /** "interface ga" -> last known value (bus writes/responses and our own writes). */
+  private values = new Map<string, { value: unknown; at: number }>();
   readonly defaultInterface: string;
 
   constructor(
     private config: Config,
     private onTelegram: (t: KnxTelegram) => void,
+    /** GAs to read after each (re)connect, per interface: fills the state for if.state conditions. */
+    private readOnConnect: Record<string, string[]> = {},
   ) {
     this.defaultInterface = config.interfaces[0]!.name;
+  }
+
+  /** Last known value of a GA, or undefined. */
+  state(iface: string, ga: string): unknown {
+    return this.values.get(`${iface} ${ga}`)?.value;
+  }
+
+  /** Known values of the GAs read at connect (the ones conditions use), for /status. */
+  states() {
+    const out: Record<string, { value: unknown; ageSeconds: number }> = {};
+    for (const [iface, gas] of Object.entries(this.readOnConnect))
+      for (const ga of gas) {
+        const v = this.values.get(`${iface} ${ga}`);
+        if (v) out[`${iface} ${ga}`] = { value: v.value, ageSeconds: Math.round((Date.now() - v.at) / 1000) };
+      }
+    return out;
+  }
+
+  private remember(iface: string, ga: string, value: unknown) {
+    this.values.set(`${iface} ${ga}`, { value, at: Date.now() });
+  }
+
+  private async readAll(conn: Conn) {
+    for (const ga of this.readOnConnect[conn.cfg.name] ?? []) {
+      if (!conn.connected || this.stopped) return;
+      try {
+        await conn.client!.read(ga);
+      } catch (e) {
+        log.warn(`[${conn.cfg.name}] read ${ga} at connect failed: ${(e as Error).message}`);
+      }
+      await Bun.sleep(READ_GAP_MS);
+    }
   }
 
   waitFor(match: (t: KnxTelegram) => boolean, timeoutMs: number) {
@@ -101,6 +138,7 @@ export class KnxHub {
     client.on(KNXClientEvents.connected, () => {
       conn.connected = true;
       log.info(`[${cfg.name}] connected to ${via}:${port}`);
+      void this.readAll(conn);
     });
     client.on(KNXClientEvents.disconnected, (reason) => {
       conn.connected = false;
@@ -122,6 +160,7 @@ export class KnxHub {
       };
       log.info(`[${cfg.name}] ${t.src} -> ${ga} ${event} ${JSON.stringify(t.value)}`);
       metrics.telegrams.inc({ interface: cfg.name, event });
+      if (event !== "read") this.remember(cfg.name, ga, t.value);
       this.waiters.notify(t);
       this.onTelegram(t);
     });
@@ -157,6 +196,7 @@ export class KnxHub {
     if (!d) throw new Error(`no DPT known for ${ga}`);
     log.info(`[${c.cfg.name}] write ${ga} = ${JSON.stringify(value)} (${d})`);
     await c.client.write(ga, value as any, d);
+    this.remember(c.cfg.name, ga, value); // our echo is ignored, so record what we sent
   }
 
   async read(iface: string | undefined, ga: string) {
