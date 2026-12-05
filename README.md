@@ -1662,6 +1662,8 @@ settings, or add an `imagePullSecret` to pull them.
   If you only tunnel, you can try removing `network_mode: host` / setting `hostNetwork: false`.
 
 Keep a single replica: KNX interfaces have few tunnel slots, and two instances would double every action.
+There is no leader election or failover, so a restart or a failed node means no rules run until the pod is back.
+See the [scope note](#caveats-poc) before using it for anything critical.
 
 ### Proxies, port forwards and tunnels
 
@@ -1692,6 +1694,13 @@ stream {
 HTTP and SOCKS proxies are not supported. For those, run a tunnel (e.g. `ssh -L`, `socat`) as a sidecar and point `host` at it.
 
 ## Caveats (PoC)
+
+**Scope: homes and small buildings, not critical systems.** knx-actions runs as a single instance with no
+failover, and its state lives in memory. Don't use it for anything critical: safety and life-safety functions
+(fire, intrusion alarm, emergency lighting required by code, access control), or functions where a missed or doubled action
+causes damage. Those belong in certified hardware and the actuators' own functions; knx-actions can add alerts
+and comfort on top. Large commercial or multi-building sites may work, but that use is **not recommended and
+not tested**: there's no high availability, no multi-site setup, and no load testing.
 
 - Telegrams we send ourselves are ignored (no self-triggering), but if two configured interfaces sit on the
   same bus, a write via one is seen as a real telegram on the other. Avoid rules that can ping-pong.
