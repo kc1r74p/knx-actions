@@ -262,6 +262,19 @@ rules:
     then:
       - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Motion in the hallway, nobody is home!" }
 
+  # --- Wallbox via evcc (MQTT; evcc controls the charging, knx-actions reacts) -------------------
+
+  - name: Car plugged in - garden light at night
+    when: { type: mqtt, topic: evcc/loadpoints/1/connected, value: true }
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Grid unstable - stop charging
+    when: { type: grid, event: unstable }
+    then:
+      - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: "off" }
+
   # --- Power outages (grid monitor above) ---------------------------------------------------
 
   - name: Power outage - alert and emergency light

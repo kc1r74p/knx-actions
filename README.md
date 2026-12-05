@@ -153,6 +153,7 @@ Details and options: [cli/README.md](cli/README.md).
 - [Home Assistant](#home-assistant): working together over MQTT and webhooks
 - [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, energy meters; SunSpec points by name
 - [Recipes: heat pumps and PV](#recipes-heat-pumps-and-pv): safety with heavy loads, SG Ready via a KNX actuator, heating rod on PV surplus, Fronius Solar API
+- [Recipes: wallboxes](#recipes-wallboxes): evcc over MQTT, go-e over HTTP, Modbus status registers, car plugged in / charging done
 - [Wake-on-LAN](#wake-on-lan): wake PCs, NAS and media players
 - [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota): recipes, no extra integration needed
 - [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp
@@ -1171,6 +1172,140 @@ polls directly. Example: Fronius Solar API (enable it in the inverter's web UI; 
   then:
     - { action: write, ga: 7/3/10, value: "{{value.Body.Data.Site.P_PV}}" }
 ```
+
+### Recipes: wallboxes
+
+Wallboxes have no common local API. Most speak one of: **Modbus TCP** (ABL, Alfen, Mennekes, Webasto, Vestel,
+KEBA, boxes with a Phoenix Contact controller, each with its own register list), a **local HTTP/MQTT API**
+(go-e, openWB, Tinkerforge WARP, cFos), or only OCPP / a vendor cloud. Some vendors sell a KNX gateway; then
+it's plain group addresses. knx-actions reads all of the local ones with existing triggers, so "car plugged
+in", "charging started" and "charging done" become events, and writes them with `mqtt`, `webhook` and
+`modbus` actions.
+
+**Leave the charging control to the wallbox or to evcc.** PV-surplus charging needs a minimum current (6 A),
+careful phase switching and hysteresis; a home-made loop that writes the current every few seconds wears
+contactors and the car's charger. Use knx-actions for events, modes and limits, not to regulate the current.
+The [safety rules for heavy loads](#safety-with-heavy-loads) apply: `if: { grid: up }`, `cooldown`, never
+work around the grid operator's control box (§14a in Germany), and register the wallbox as required.
+
+**evcc (recommended):** [evcc](https://evcc.io) is an open-source charge controller that talks to 100+
+wallboxes and does PV-surplus charging properly. It publishes its state on MQTT and takes commands there, so
+one recipe covers almost every wallbox. Enable MQTT in evcc (`mqtt:` in `evcc.yaml`, same broker as
+knx-actions); loadpoints are numbered from 1. Check the topics once with `mosquitto_sub -t 'evcc/#' -v`.
+
+```yaml
+- name: Car plugged in -> garage light
+  when: { type: mqtt, topic: evcc/loadpoints/1/connected, value: true }
+  if: { between: [sunset, sunrise] }
+  then:
+    - { action: write, ga: 1/5/1, value: true }
+
+- name: Charging started -> KNX status
+  when: { type: mqtt, topic: evcc/loadpoints/1/charging }       # fires on every change: true / false
+  then:
+    - { action: write, ga: 7/7/10, value: "{{value}}" }
+
+- name: Charging stopped -> push
+  when: { type: mqtt, topic: evcc/loadpoints/1/charging, value: false, for: 5m }   # stopped for 5 minutes
+  cooldown: 1h                                                   # in PV mode, clouds pause charging too
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Car stopped charging" }
+
+- name: Charge power -> KNX display (DPT 14.056, W)
+  when: { type: mqtt, topic: evcc/loadpoints/1/chargePower }
+  then:
+    - { action: write, ga: 7/7/11, value: "{{value}}" }
+
+- name: KNX button -> evcc PV charging
+  when: { type: telegram, ga: 7/7/1, value: false }              # DPT 1.001: off = PV only
+  cooldown: 30s
+  then:
+    - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: pv }
+
+- name: KNX button -> evcc fast charging
+  when: { type: telegram, ga: 7/7/1, value: true }               # on = charge now, at full power
+  cooldown: 30s
+  then:
+    - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: now }
+
+- name: Grid unstable -> stop charging
+  when: { type: grid, event: unstable }                          # needs the grid monitor
+  then:
+    - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: "off" }
+
+- name: Grid stable again for 15 min -> back to PV charging
+  when: { type: grid, event: up, for: 15m }
+  then:
+    - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: pv }
+```
+
+evcc modes are `off`, `pv`, `minpv` and `now`. `charging` turns `false` whenever charging pauses, also when
+clouds stop PV charging; for "car full", watch `vehicleSoc` (if evcc knows the car) instead. More values (`chargedEnergy` in Wh for the session, `vehicleSoc`,
+site-wide `evcc/site/gridPower` and `pvPower`) work the same way.
+
+**go-e Charger (HTTP API v2):** enable "HTTP API v2" in the go-e app. `/api/status?filter=car,wh` returns the
+car state (`car`: 1 idle, 2 charging, 3 waiting for the car, 4 complete, 5 error) and the energy since plugging in
+(`wh`, Wh); `/api/set?frc=1` forces charging off, `frc=0` gives control back (`frc=2` forces it on). After an
+outage the box may start charging on its own before the grid counts as up; the rules below stop it then and
+release it after 15 stable minutes.
+
+```yaml
+- name: go-e charging complete -> push
+  when: { type: http, url: "http://192.168.1.80/api/status?filter=car,wh", every: 30s, path: car, value: 4 }
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Car full, {{value.wh}} Wh charged" }
+
+- name: go-e error -> push
+  when: { type: http, url: "http://192.168.1.80/api/status?filter=car", every: 30s, path: car, value: 5, for: 1m }
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Wallbox reports an error" }
+
+- name: Grid unstable -> go-e off
+  when: { type: grid, event: unstable }
+  then:
+    - { action: webhook, url: "http://192.168.1.80/api/set?frc=1", method: GET }
+
+- name: Power back after an outage -> keep go-e off for now
+  when: { type: grid, event: up, from: down }                    # during the outage the box has no power to talk to
+  then:
+    - { action: webhook, url: "http://192.168.1.80/api/set?frc=1", method: GET }
+
+- name: Grid stable for 15 min -> go-e back to normal
+  when: { type: grid, event: up, for: 15m }
+  then:
+    - { action: webhook, url: "http://192.168.1.80/api/set?frc=0", method: GET }
+```
+
+**openWB, Tinkerforge WARP and others with MQTT:** they publish their state on MQTT too, with their own topic
+names. Find the topic for the charging state with `mosquitto_sub -t '#' -v` while plugging in, then use an `mqtt`
+trigger with `value` (and `path` for JSON payloads), like the evcc recipes.
+
+**Modbus wallboxes:** most expose the **charging state** in one register, often coded after IEC 61851:
+A = no car, B = car connected, C = charging, (D = charging with ventilation), E/F = error. Some use letters, most
+numbers; the meaning is in the wallbox's Modbus documentation. A `modbus` trigger with `value` fires when the
+box enters that state:
+
+```yaml
+- name: Wallbox - car connected
+  when: { type: modbus, host: 192.168.1.81, unit: 1, kind: input, register: 100, every: 10s, value: 2 }   # register and value: from the manual
+  then:
+    - { action: write, ga: 1/5/1, value: true }
+
+- name: Wallbox - charging power to KNX
+  when: { type: modbus, host: 192.168.1.81, unit: 1, kind: input, register: 120, format: uint32, every: 30s }   # W, from the manual
+  then:
+    - { action: write, ga: 7/7/11, value: "{{value}}" }
+```
+
+- Poll every 10–30 s; many wallbox controllers handle only one Modbus connection, so don't run a second
+  Modbus client (evcc, a vendor tool) against the same box at the same time, or let only one of them write.
+- Writing the current setpoint (`modbus` action) is possible, but some boxes store it in flash or need it
+  refreshed within a timeout, or they fall back to a safe current. Read the manual first, keep the value within
+  the box's and the circuit's limits, and limit how often you write (`cooldown`).
+- Some boxes switch Modbus off by default or need a "remote control" mode enabled in their settings.
+
+**Not covered:** OCPP (the wallbox connects to *one* backend, so knx-actions would replace the vendor cloud or
+company billing), EEBus, and cloud-only APIs (Easee, Zaptec, Wallbox).
 
 ### Wake-on-LAN
 
