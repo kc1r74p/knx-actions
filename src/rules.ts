@@ -1,8 +1,10 @@
 // Rule engine: pure matching logic + dispatch to actions. No KNX dependency here,
 // so it is trivially testable.
 
+import type { GridEvent } from "./grid";
 import {
   isPollTrigger,
+  isValueTrigger,
   parseDuration,
   type Conditions,
   type Day,
@@ -12,6 +14,7 @@ import {
   type StateCondition,
   type TelegramEvent,
   type TelegramTrigger,
+  type ValueTrigger,
 } from "./config";
 import { topicMatches } from "./mqtt";
 import { lookup } from "./template";
@@ -55,7 +58,7 @@ export type PollEvent = HttpPollEvent | ModbusPollEvent;
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent) & { increase?: number; baseline?: number };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent) & { increase?: number; baseline?: number };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -105,8 +108,16 @@ export type StateLookup = (c: StateCondition) => unknown;
 /** Presence of a person: true home, false away, undefined unknown. */
 export type HomeLookup = (person: string) => boolean | undefined;
 
-export function conditionsMet(c: Conditions | undefined, now: Date, loc?: Location, state?: StateLookup, home?: HomeLookup): boolean {
+export function conditionsMet(
+  c: Conditions | undefined,
+  now: Date,
+  loc?: Location,
+  state?: StateLookup,
+  home?: HomeLookup,
+  grid?: () => "up" | "down" | undefined,
+): boolean {
   if (!c) return true;
+  if (c.grid && grid?.() !== c.grid) return false; // no monitor / unknown never matches
   if (c.home && !c.home.some((p) => home?.(p) === true)) return false;
   if (c.away && !c.away.every((p) => home?.(p) === false)) return false;
   for (const s of c.state ?? []) {
@@ -183,7 +194,7 @@ export class RuleEngine {
   ) {}
 
   private met(r: Rule, now: Date) {
-    return conditionsMet(r.if, now, this.location, (c) => this.ctx.state?.(c.interface ?? this.ctx.defaultInterface, c.ga), (p) => this.ctx.home?.(p));
+    return conditionsMet(r.if, now, this.location, (c) => this.ctx.state?.(c.interface ?? this.ctx.defaultInterface, c.ga), (p) => this.ctx.home?.(p), () => this.ctx.grid?.());
   }
 
   /** Runs in progress per rule, for /status. */
@@ -219,7 +230,7 @@ export class RuleEngine {
    * timer. `increase`: count. Returns the event to fire with, or null.
    */
   private step(r: Rule, v: unknown, ev: TriggerEvent): TriggerEvent | null {
-    const w = r.when as Exclude<Rule["when"], { type: "schedule" }>;
+    const w = r.when as ValueTrigger;
     if (w.increase !== undefined) return this.count(r, w.increase, v, ev);
     if (w.for === undefined) return matchesValue(w, v) ? ev : null;
     const t = this.track(r);
@@ -269,7 +280,7 @@ export class RuleEngine {
   private resetBaselines(msg: KnxTelegram) {
     for (const r of this.active()) {
       const w = r.when;
-      if (w.type === "schedule" || !w.since || !telegramSource({ ga: w.since.ga, interface: w.since.interface }, msg)) continue;
+      if (!isValueTrigger(w) || !w.since || !telegramSource({ ga: w.since.ga, interface: w.since.interface }, msg)) continue;
       if (w.since.value !== undefined && !Bun.deepEquals(w.since.value, msg.value)) continue;
       const t = this.track(r);
       // telegram counters: the hub knows the meter's last value even before this rule saw one
@@ -282,7 +293,7 @@ export class RuleEngine {
   /** Conditions, cooldown, fire. `increase` rules move their starting point only when they really fire. */
   private hit(r: Rule, now: Date): boolean {
     if (!this.met(r, now) || !this.acquire(r, now)) return false;
-    if (r.when.type !== "schedule" && r.when.increase !== undefined) this.moveBaseline(r);
+    if (isValueTrigger(r.when) && r.when.increase !== undefined) this.moveBaseline(r);
     return true;
   }
 
@@ -341,6 +352,47 @@ export class RuleEngine {
     await Promise.all(hits.map((r) => this.fire(r)));
   }
 
+  /**
+   * Called by the grid monitor on a state change. Rules for this event fire (after their `for`, if any);
+   * rules for the other event lose their pending `for` and their running actions are cancelled, so a staged
+   * "grid up" sequence never keeps switching loads on after the grid failed again.
+   */
+  async onGrid(ev: GridEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "grid") continue;
+      const t = this.track(r);
+      clearTimeout(t.timer);
+      t.timer = undefined;
+      if (r.when.event !== ev.event) {
+        this.cancel(r, `grid is ${ev.event}`);
+        continue;
+      }
+      if (r.when.for === undefined) {
+        if (this.hit(r, now)) runs.push(this.fire(r, ev));
+        continue;
+      }
+      const wait = r.when.for;
+      t.timer = setTimeout(() => {
+        t.timer = undefined;
+        log.info(`rule "${r.name}": grid ${ev.event} for ${wait}`);
+        if (this.hit(r, new Date())) void this.fire(r, ev);
+      }, parseDuration(wait)!);
+    }
+    await Promise.all(runs);
+  }
+
+  /** Abort the rule's runs in progress. */
+  private cancel(rule: Rule, why: string) {
+    const runs = this.running.get(rule.name);
+    for (const old of runs ?? []) {
+      log.info(`rule "${rule.name}": run cancelled (${why})`);
+      metrics.ruleCancelled.inc({ rule: rule.name });
+      old.abort();
+      runs!.delete(old);
+    }
+  }
+
   /** Called by a poller when its (http/modbus) trigger fired for `rule`. */
   async onPoll(rule: Rule, ev: PollEvent, now = new Date()) {
     if (rule.enabled === false || !isPollTrigger(rule.when)) return;
@@ -355,13 +407,7 @@ export class RuleEngine {
     metrics.ruleFired.inc({ rule: rule.name });
     let runs = this.running.get(rule.name);
     if (!runs) this.running.set(rule.name, (runs = new Set()));
-    if ((rule.mode ?? "restart") === "restart")
-      for (const old of runs) {
-        log.info(`rule "${rule.name}": earlier run cancelled (mode restart)`);
-        metrics.ruleCancelled.inc({ rule: rule.name });
-        old.abort();
-        runs.delete(old);
-      }
+    if ((rule.mode ?? "restart") === "restart") this.cancel(rule, "mode restart");
     const ac = new AbortController();
     runs.add(ac);
     try {

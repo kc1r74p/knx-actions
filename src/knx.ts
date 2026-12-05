@@ -76,6 +76,11 @@ export class KnxHub {
     return this.values.get(`${iface} ${ga}`)?.value;
   }
 
+  /** Last known value of a GA with the time it was seen (epoch ms), or undefined. */
+  stateAt(iface: string, ga: string): { value: unknown; at: number } | undefined {
+    return this.values.get(`${iface} ${ga}`);
+  }
+
   /** Known values of the GAs read at connect (the ones conditions use), for /status. */
   states() {
     const out: Record<string, { value: unknown; ageSeconds: number }> = {};

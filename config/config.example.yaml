@@ -50,8 +50,26 @@ presence:
     anna: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]   # phone, watch
     ben:  ["aa:bb:cc:dd:ee:03"]
 
+# Optional: grid monitor for power outages (knx-actions, network and KNX on a UPS). Grid down when a check
+# fails for downAfter; up again only when all checks pass for upAfter without a break (stable).
+grid:
+  # every: 2s
+  # downAfter: 5s
+  # upAfter: 1m
+  # unreachable: down   # a meter that doesn't answer counts as failing (it's usually grid-powered); or: ignore
+  checks:
+    - { name: L1, modbus: { host: 192.168.1.72, unit: 240, sunspec: meter.PhVphA, timeout: 1s }, above: 195, below: 253 }
+    - { name: frequency, modbus: { host: 192.168.1.72, unit: 240, sunspec: meter.Hz, timeout: 1s }, above: 49, below: 51 }
+    - { name: grid relay, ga: 0/7/1, value: true }   # binary input on a relay powered from the grid, not the UPS
+    # RMS voltage from a switch actuator with energy measurement (e.g. MDT), DPT 14.027. maxAge: a value older
+    # than that counts as failing (the actuator may stop sending in an outage); set it to send cyclically.
+    - { name: L1 actuator, ga: 0/7/2, above: 195, below: 253, maxAge: 3m }
+
 # Datapoint types per group address (from your ETS project). Needed to decode values and to write.
 groupAddresses:
+  0/7/1:  { name: Grid relay (binary input),  dpt: "1.001" }
+  0/7/2:  { name: L1 voltage (actuator),      dpt: "14.027" }
+  1/9/1:  { name: Emergency lighting,         dpt: "1.001" }
   1/1/1:  { name: Hallway button,             dpt: "1.001" }
   1/1/2:  { name: Garden light,               dpt: "1.001" }
   1/1/12: { name: Garden light status,        dpt: "1.001" }
@@ -159,6 +177,7 @@ rules:
   # or bridge its contact while the grid operator blocks/dims it (utility lock, §14a control box, SG Ready 1).
   - name: PV surplus - heating rod on (max 2 h)
     when: { type: modbus, <<: *inverter, kind: input, register: 30775, format: int32, every: 30s, above: 3500, for: 5m }
+    if: { grid: up }                          # never on battery / UPS
     cooldown: 15m
     then:
       - action: write
@@ -238,6 +257,25 @@ rules:
     cooldown: 10m
     then:
       - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Motion in the hallway, nobody is home!" }
+
+  # --- Power outages (grid monitor above) ---------------------------------------------------
+
+  - name: Power outage - alert and emergency light
+    when: { type: grid, event: down }
+    then:
+      - { action: write, ga: 1/9/1, value: true }
+      - { action: webhook, url: *ntfy, body: "Power outage: {{reason}}" }
+
+  - name: Power back (stable 1 min) - alert
+    when: { type: grid, event: up }
+    then:
+      - { action: write, ga: 1/9/1, value: false }
+      - { action: webhook, url: *ntfy, body: "Power is back after {{downFor}}" }
+
+  - name: Power stable for 15 min - heavy loads allowed again   # staged: cancelled if the grid fails again
+    when: { type: grid, event: up, for: 15m }
+    then:
+      - { action: log, message: "grid stable for 15 min, heavy loads may start" }
 
   - name: "Cinema scene - wake the media PC"   # Wake-on-LAN (needs host networking, the default)
     when: { type: telegram, ga: 5/1/3, value: 2 }   # LED stripe scene 3 = 2
