@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import { checkTimeSpec, type Location } from "./sun";
 import { isMac } from "./wol";
 import { FAMILIES, parsePoint, pointNames } from "./sunspec";
+import { regionNames, type GridLimits, type Region } from "./gridlimits";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
@@ -136,7 +137,9 @@ export interface ModbusTrigger extends Omit<ModbusTarget, "register">, Tracking 
  */
 export interface GridTrigger {
   type: "grid";
-  event: "down" | "up";
+  event: "down" | "up" | "unstable";
+  /** up only: where the grid came back from (down = after an outage, unstable = after bad quality). Default: both. */
+  from?: "down" | "unstable";
   for?: string;
 }
 
@@ -163,7 +166,7 @@ export interface Conditions {
   state?: StateCondition[];
   home?: string[]; // presence: at least one of these people is home
   away?: string[]; // presence: all of these people are away
-  grid?: "up" | "down"; // state of the grid monitor
+  grid?: "up" | "unstable" | "down"; // state of the grid monitor
 }
 
 /** Where a Modbus value comes from: a register, or a named SunSpec point (then no register/kind/format/...). */
@@ -177,6 +180,8 @@ export interface GridCheck {
   interface?: string;
   /** ga only: a value older than this counts like an unreachable meter (devices that stop sending); a read is sent at half of it. */
   maxAge?: string;
+  /** Judge the value by the region's limits: voltage (outage -> down, outside normal -> unstable) or frequency (-> unstable). */
+  measure?: "voltage" | "frequency";
   value?: unknown;
   above?: number;
   below?: number;
@@ -192,6 +197,12 @@ export interface GridConfig {
   upAfter?: string; // default "1m"
   /** A modbus check that doesn't answer: "down" (default: meters are usually powered by the grid) or "ignore". */
   unreachable?: "down" | "ignore";
+  /** Normal ranges for `measure` checks: eu (default), uk, au, na, nz, cn, in, kr, jp-east, jp-west. */
+  region?: Region;
+  /** Override the region's ranges, e.g. { frequency: [49.8, 50.2] } or { voltage: [220, 240] } for 240 V legs. */
+  limits?: Partial<GridLimits>;
+  /** A measure check outside its normal range this long = unstable. Default "10s". */
+  unstableAfter?: string;
   checks: GridCheck[];
 }
 
@@ -526,6 +537,21 @@ export function validate(cfg: Config): Config {
     if (dur(g?.downAfter, "5s") === null) errs.push('grid.downAfter must be a duration like "5s" (or "0s")');
     if (dur(g?.upAfter, "1m") === null) errs.push('grid.upAfter must be a duration like "1m"');
     if (g?.unreachable !== undefined && g.unreachable !== "down" && g.unreachable !== "ignore") errs.push("grid.unreachable must be down or ignore");
+    if (dur(g?.unstableAfter, "10s") === null) errs.push('grid.unstableAfter must be a duration like "10s"');
+    if (g?.region !== undefined && !regionNames.includes(g.region)) errs.push(`grid.region must be one of: ${regionNames.join(", ")}`);
+    if (g?.limits !== undefined) {
+      const l = g.limits;
+      if (!l || typeof l !== "object" || Array.isArray(l)) errs.push("grid.limits must be a mapping, like { frequency: [49.8, 50.2] }");
+      else {
+        for (const k of Object.keys(l)) if (!["voltage", "frequency", "outage"].includes(k)) errs.push(`grid.limits: unknown field "${k}" (voltage, frequency, outage)`);
+        for (const k of ["voltage", "frequency"] as const) {
+          const r = l[k];
+          if (r !== undefined && !(Array.isArray(r) && r.length === 2 && r.every((x) => typeof x === "number") && r[0] < r[1]))
+            errs.push(`grid.limits.${k} must be [low, high] with low < high, like [207, 253]`);
+        }
+        if (l.outage !== undefined && !(typeof l.outage === "number" && l.outage >= 0)) errs.push("grid.limits.outage must be a number >= 0 (V)");
+      }
+    }
     if (!Array.isArray(g?.checks) || !g.checks.length) errs.push("grid.checks needs at least one check, like { modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.PhVphA }, above: 195 }");
     else
       g.checks.forEach((c, i) => {
@@ -541,8 +567,11 @@ export function validate(cfg: Config): Config {
           if (c.ga === undefined) errs.push(`${where}: maxAge only works with ga (modbus checks are read every time)`);
           if (!((parseDuration(c.maxAge) ?? 0) >= 2000)) errs.push(`${where}: maxAge must be a duration of at least 2s, like "3m"`);
         }
-        if (c.value === undefined && c.above === undefined && c.below === undefined)
-          errs.push(`${where}: needs value, above or below (what "grid OK" looks like)`);
+        const own = c.value !== undefined || c.above !== undefined || c.below !== undefined;
+        if (c.measure !== undefined) {
+          if (c.measure !== "voltage" && c.measure !== "frequency") errs.push(`${where}: measure must be voltage or frequency`);
+          if (own) errs.push(`${where}: measure takes its ranges from grid.region / grid.limits; drop value/above/below`);
+        } else if (!own) errs.push(`${where}: needs value, above or below (what "grid OK" looks like), or measure: voltage | frequency`);
         checkMatch(c, where, (m) => errs.push(m));
       });
   }
@@ -620,12 +649,16 @@ export function validate(cfg: Config): Config {
     if (r.when && isValueTrigger(r.when)) checkTracking(r.when, names, (m) => errs.push(`${where}: ${m}`));
     if (r.when?.type === "grid") {
       if (!cfg.grid) errs.push(`${where}: grid trigger needs the top-level "grid" config`);
-      if (r.when.event !== "down" && r.when.event !== "up") errs.push(`${where}: grid trigger needs event: down or up`);
+      if (!["down", "up", "unstable"].includes(r.when.event)) errs.push(`${where}: grid trigger needs event: down, up or unstable`);
+      if (r.when.from !== undefined) {
+        if (r.when.event !== "up") errs.push(`${where}: grid from only works with event: up`);
+        if (r.when.from !== "down" && r.when.from !== "unstable") errs.push(`${where}: grid from must be down or unstable`);
+      }
       if (r.when.for !== undefined && !parseDuration(r.when.for)) errs.push(`${where}: grid for must be a duration like "15m"`);
     }
     if (r.if?.grid !== undefined) {
       if (!cfg.grid) errs.push(`${where}: if.grid needs the top-level "grid" config`);
-      if (r.if.grid !== "up" && r.if.grid !== "down") errs.push(`${where}: if.grid must be up or down`);
+      if (!["up", "unstable", "down"].includes(r.if.grid)) errs.push(`${where}: if.grid must be up, unstable or down`);
     }
     if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
     if (r.if?.state !== undefined && !Array.isArray(r.if.state)) errs.push(`${where}: if.state must be a list like [{ ga: 2/1/1, value: true }]`);

@@ -26,7 +26,7 @@ export interface ActionContext {
   /** Presence of a person (for if.home / if.away); undefined when unknown. */
   home?(person: string): boolean | undefined;
   /** Grid monitor state (for if.grid); undefined without a grid monitor. */
-  grid?(): "up" | "down" | undefined;
+  grid?(): "up" | "unstable" | "down" | undefined;
 }
 
 /** Resolves after ms, rejects early when the signal aborts (the rule run was cancelled). */

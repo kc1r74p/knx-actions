@@ -74,7 +74,12 @@ if (presence)
   gauge("presence_home", "1 if the person is home (any of their devices seen within awayAfter).", () =>
     Object.entries(presence.status()).map(([person, p]) => [{ person }, p.home ? 1 : 0]),
   );
-if (grid) gauge("grid_up", "1 if the grid monitor sees mains power.", () => [[{}, grid.state === "up" ? 1 : 0]]);
+if (grid) {
+  gauge("grid_up", "1 if the grid is up and in spec (0 when unstable or down).", () => [[{}, grid.state === "up" ? 1 : 0]]);
+  gauge("grid_state", "1 for the grid monitor's current state.", () =>
+    (["up", "unstable", "down"] as const).map((state) => [{ state }, grid.state === state ? 1 : 0]),
+  );
+}
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
 );
