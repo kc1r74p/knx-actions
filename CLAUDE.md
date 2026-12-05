@@ -22,6 +22,9 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/mqtt.ts` – `MqttBridge` (subscribe for triggers, publish for actions, mirror telegrams), `topicMatches()`.
 - `src/wled.ts` – WLED JSON API action (host inline, like a webhook url): `wledState()` maps friendly fields (on/brightness %/preset/color/effect/segment/transition) to `/json/state`, `sendWled()` POSTs it.
 - `src/hue.ts` – Philips Hue action via the bridge's local CLIP v2 API (HTTPS, self-signed cert accepted): names → ids looked up on the bridge and cached (refresh once on a miss), `hueBody()` maps friendly fields; `src/hue-cli.ts` (`bun run hue pair|list`) gets the app key and lists names.
+- `src/poll.ts` – `Pollers`: one loop per `http`/`modbus` trigger rule; edge detection is the pure `pollStep()` in `rules.ts` (first poll = baseline, fire on entering the value/above/below range, else on change).
+- `src/modbus.ts` – hand-written Modbus TCP client (FC1-6, FC16), one short connection per request, serialized per host; `modbusRead`/`modbusWrite` for trigger and action. Tests run against a fake device (`modbus.test.ts`).
+- `if.state` / `delay`: `KnxHub` keeps the last value per interface+GA (bus writes/responses + own writes) and reads `if.state` GAs after each connect; `RuleEngine` tracks runs per rule (`mode: restart` aborts the earlier run via `AbortSignal`, observed by `delay` and between actions).
 - `src/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
 - `src/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behaviour that can fail should get a counter.
 - `src/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.

@@ -3,6 +3,7 @@
 import { parseDuration, type Action, type Verify } from "./config";
 import { sendWled, wledState } from "./wled";
 import { sendHue } from "./hue";
+import { modbusWrite } from "./modbus";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./rules";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "./mqtt";
@@ -19,10 +20,31 @@ export interface ActionContext {
   defaultInterface: string;
   /** Publish to MQTT; throws if MQTT is not configured/connected. */
   publish(topic: string, payload: string, opts?: PublishOptions): Promise<void>;
+  /** Last known value of a GA on an interface (for if.state); undefined when unknown. */
+  state?(iface: string, ga: string): unknown;
 }
 
-/** `trigger` feeds {{placeholders}}; onFail adds {{error}} on top of the original event. */
-export async function runAction(a: Action, ctx: ActionContext, trigger?: TriggerEvent | { error: string }) {
+/** Resolves after ms, rejects early when the signal aborts (the rule run was cancelled). */
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error("cancelled"));
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("cancelled"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * `trigger` feeds {{placeholders}}; onFail adds {{error}} on top of the original event.
+ * `signal` aborts a delay when the rule run is cancelled.
+ */
+export async function runAction(a: Action, ctx: ActionContext, trigger?: TriggerEvent | { error: string }, signal?: AbortSignal) {
   // default to the interface the telegram came from
   const fromIface = isTelegram(trigger) ? trigger.interface : undefined;
   switch (a.action) {
@@ -30,8 +52,12 @@ export async function runAction(a: Action, ctx: ActionContext, trigger?: Trigger
       const iface = a.interface ?? fromIface ?? ctx.defaultInterface;
       const value = render(a.value, trigger); // "{{value}}" passes e.g. an MQTT payload through
       if (!a.verify) return ctx.write(iface, a.ga, value, a.dpt);
-      return writeVerified(ctx, iface, a.ga, value, a.dpt, a.verify, trigger);
+      return writeVerified(ctx, iface, a.ga, value, a.dpt, a.verify, trigger, signal);
     }
+    case "delay":
+      return sleep(parseDuration(a.for)!, signal);
+    case "modbus":
+      return modbusWrite({ ...a, host: renderString(a.host, trigger) }, render(a.value, trigger));
     case "wled": {
       return sendWled(renderString(a.host, trigger), wledState(a, trigger), a.timeout);
     }
@@ -75,6 +101,7 @@ async function writeVerified(
   dpt: string | undefined,
   v: Verify,
   trigger?: TriggerEvent | { error: string },
+  signal?: AbortSignal,
 ) {
   const statusIface = v.interface ?? iface;
   const expected = v.value === undefined ? value : v.value;
@@ -112,7 +139,7 @@ async function writeVerified(
   const error = `write ${ga}=${JSON.stringify(value)} not confirmed by ${v.ga} after ${attempts} attempt(s)`;
   for (const f of v.onFail ?? []) {
     try {
-      await runAction(f, ctx, { ...trigger, error }); // {{error}} + original placeholders
+      await runAction(f, ctx, { ...trigger, error }, signal); // {{error}} + original placeholders
     } catch (e) {
       log.error(`verify onFail action ${f.action} failed: ${(e as Error).message}`);
     }

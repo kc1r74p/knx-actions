@@ -6,7 +6,9 @@ import {
   type Conditions,
   type Day,
   type MqttTrigger,
+  type PollTrigger,
   type Rule,
+  type StateCondition,
   type TelegramEvent,
   type TelegramTrigger,
 } from "./config";
@@ -31,8 +33,26 @@ export interface MqttMessage {
   payload: string;
 }
 
+/** Result of an http trigger poll. */
+export interface HttpPollEvent {
+  url: string;
+  status: number;
+  value: unknown; // JSON-parsed body, or the raw string
+  body: string;
+}
+
+/** Result of a modbus trigger poll. */
+export interface ModbusPollEvent {
+  host: string;
+  unit: number;
+  register: number;
+  value: boolean | number;
+}
+
+export type PollEvent = HttpPollEvent | ModbusPollEvent;
+
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
-export type TriggerEvent = KnxTelegram | MqttMessage;
+export type TriggerEvent = KnxTelegram | MqttMessage | PollEvent;
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -57,15 +77,22 @@ export function matchesMqtt(t: MqttTrigger, msg: MqttMessage): boolean {
   return v !== undefined && matchesValue(t, v);
 }
 
-function matchesValue(t: { value?: unknown; above?: number; below?: number }, v: unknown): boolean {
+export function matchesValue(t: { value?: unknown; above?: number; below?: number }, v: unknown): boolean {
   if (t.value !== undefined && !Bun.deepEquals(t.value, v)) return false;
   if (t.above !== undefined && !(typeof v === "number" && v > t.above)) return false;
   if (t.below !== undefined && !(typeof v === "number" && v < t.below)) return false;
   return true;
 }
 
-export function conditionsMet(c: Conditions | undefined, now: Date, loc?: Location): boolean {
+/** Last known value of a GA; undefined when unknown. */
+export type StateLookup = (c: StateCondition) => unknown;
+
+export function conditionsMet(c: Conditions | undefined, now: Date, loc?: Location, state?: StateLookup): boolean {
   if (!c) return true;
+  for (const s of c.state ?? []) {
+    const v = state?.(s);
+    if (v === undefined || !matchesValue(s, v)) return false; // unknown state never matches
+  }
   if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return false;
   if (c.between) {
     const from = resolveTime(c.between[0], now, loc);
@@ -78,15 +105,48 @@ export function conditionsMet(c: Conditions | undefined, now: Date, loc?: Locati
   return true;
 }
 
+/** Per poll trigger: what the previous poll saw. */
+export interface PollState {
+  known: boolean; // false until the first successful poll (the baseline)
+  matched: boolean;
+  value?: unknown;
+}
+
+/**
+ * Edge detection for polled values. With value/above/below: fire when the value starts matching.
+ * Without: fire whenever it changes. The first poll never fires, it only sets the baseline.
+ */
+export function pollStep(t: PollTrigger, prev: PollState, polled: unknown): { fire: boolean; state: PollState } {
+  const v = t.type === "http" && t.path !== undefined ? lookup(polled, t.path) : polled;
+  if (v === undefined) return { fire: false, state: prev }; // field missing in this response: skip it
+  const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
+  const matched = !hasCond || matchesValue(t, v);
+  const state = { known: true, matched, value: v };
+  if (!prev.known) return { fire: false, state };
+  const fire = hasCond ? matched && !prev.matched : !Bun.deepEquals(prev.value, v);
+  return { fire, state };
+}
+
 export class RuleEngine {
   /** rule name -> epoch ms until which the rule is locked (in memory: resets on restart) */
   private lockedUntil = new Map<string, number>();
+  /** rule name -> its runs still in progress (restart mode cancels them) */
+  private running = new Map<string, Set<AbortController>>();
 
   constructor(
     private rules: Rule[],
     private ctx: ActionContext,
     private location?: Location, // for sunrise/sunset times
   ) {}
+
+  private met(r: Rule, now: Date) {
+    return conditionsMet(r.if, now, this.location, (c) => this.ctx.state?.(c.interface ?? this.ctx.defaultInterface, c.ga));
+  }
+
+  /** Runs in progress per rule, for /status. */
+  runs() {
+    return Object.fromEntries([...this.running].filter(([, s]) => s.size).map(([name, s]) => [name, s.size]));
+  }
 
   private active() {
     return this.rules.filter((r) => r.enabled !== false);
@@ -116,7 +176,7 @@ export class RuleEngine {
   // Matching rules run in parallel: a rule waiting on a verify must not hold up the others.
   async onTelegram(msg: KnxTelegram, now = new Date()) {
     const hits = this.active().filter(
-      (r) => r.when.type === "telegram" && matchesTelegram(r.when, msg) && conditionsMet(r.if, now, this.location) && this.acquire(r, now),
+      (r) => r.when.type === "telegram" && matchesTelegram(r.when, msg) && this.met(r, now) && this.acquire(r, now),
     );
     await Promise.all(hits.map((r) => this.fire(r, msg)));
   }
@@ -124,7 +184,7 @@ export class RuleEngine {
   /** Called for every incoming MQTT message on a subscribed topic. */
   async onMqtt(msg: MqttMessage, now = new Date()) {
     const hits = this.active().filter(
-      (r) => r.when.type === "mqtt" && matchesMqtt(r.when, msg) && conditionsMet(r.if, now, this.location) && this.acquire(r, now),
+      (r) => r.when.type === "mqtt" && matchesMqtt(r.when, msg) && this.met(r, now) && this.acquire(r, now),
     );
     await Promise.all(hits.map((r) => this.fire(r, msg)));
   }
@@ -133,22 +193,45 @@ export class RuleEngine {
   async onTick(now = new Date()) {
     const cur = now.getHours() * 60 + now.getMinutes();
     const hits = this.active().filter(
-      (r) => r.when.type === "schedule" && resolveTime(r.when.at, now, this.location) === cur && conditionsMet(r.if, now, this.location) && this.acquire(r, now),
+      (r) => r.when.type === "schedule" && resolveTime(r.when.at, now, this.location) === cur && this.met(r, now) && this.acquire(r, now),
     );
     await Promise.all(hits.map((r) => this.fire(r)));
+  }
+
+  /** Called by a poller when its (http/modbus) trigger fired for `rule`. */
+  async onPoll(rule: Rule, ev: PollEvent, now = new Date()) {
+    if (rule.enabled === false || !this.met(rule, now) || !this.acquire(rule, now)) return;
+    await this.fire(rule, ev);
   }
 
   private async fire(rule: Rule, trigger?: TriggerEvent) {
     log.info(`rule fired: "${rule.name}"`);
     metrics.ruleFired.inc({ rule: rule.name });
-    for (const a of rule.then) {
-      try {
-        await runAction(a, this.ctx, trigger);
-        metrics.actions.inc({ action: a.action, result: "ok" });
-      } catch (e) {
-        metrics.actions.inc({ action: a.action, result: "error" });
-        log.error(`rule "${rule.name}" action ${a.action} failed: ${(e as Error).message}`);
+    let runs = this.running.get(rule.name);
+    if (!runs) this.running.set(rule.name, (runs = new Set()));
+    if ((rule.mode ?? "restart") === "restart")
+      for (const old of runs) {
+        log.info(`rule "${rule.name}": earlier run cancelled (mode restart)`);
+        metrics.ruleCancelled.inc({ rule: rule.name });
+        old.abort();
+        runs.delete(old);
       }
+    const ac = new AbortController();
+    runs.add(ac);
+    try {
+      for (const a of rule.then) {
+        if (ac.signal.aborted) return;
+        try {
+          await runAction(a, this.ctx, trigger, ac.signal);
+          metrics.actions.inc({ action: a.action, result: "ok" });
+        } catch (e) {
+          if (ac.signal.aborted) return; // cancelled while waiting: not an error
+          metrics.actions.inc({ action: a.action, result: "error" });
+          log.error(`rule "${rule.name}" action ${a.action} failed: ${(e as Error).message}`);
+        }
+      }
+    } finally {
+      runs.delete(ac);
     }
   }
 }
