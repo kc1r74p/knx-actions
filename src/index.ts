@@ -4,6 +4,7 @@ import { RuleEngine, startScheduler } from "./rules";
 import { MqttBridge } from "./mqtt";
 import { Pollers } from "./poll";
 import { Presence } from "./presence";
+import { GridMonitor } from "./grid";
 import type { ActionContext } from "./actions";
 import { sunToday } from "./sun";
 import { gauge, renderMetrics } from "./metrics";
@@ -32,6 +33,7 @@ for (const r of config.rules) {
   // `since` starts counting at the meter's last known value: know it before the first switch-on
   if (r.when.type === "telegram" && r.when.since && r.when.ga) readAtConnect(r.when.interface, r.when.ga);
 }
+for (const c of config.grid?.checks ?? []) if (c.ga) readAtConnect(c.interface, c.ga);
 const hub = new KnxHub(
   config,
   (t) => {
@@ -42,6 +44,12 @@ const hub = new KnxHub(
 );
 
 const presence = config.presence ? new Presence(config.presence) : undefined;
+const grid = config.grid
+  ? new GridMonitor(config.grid, (ev) => void engine.onGrid(ev), {
+      state: (iface, ga) => hub.stateAt(iface ?? hub.defaultInterface, ga),
+      read: (iface, ga) => hub.read(iface, ga),
+    })
+  : undefined;
 const ctx: ActionContext = {
   defaultInterface: hub.defaultInterface,
   write: (...a) => hub.write(...a),
@@ -53,6 +61,7 @@ const ctx: ActionContext = {
   },
   state: (iface, ga) => hub.state(iface, ga),
   home: (person) => presence?.isHome(person),
+  grid: () => grid?.state,
 };
 engine = new RuleEngine(config.rules, ctx, config.location);
 const pollers = new Pollers(config.rules, (r, ev) => void engine.onPoll(r, ev));
@@ -65,6 +74,7 @@ if (presence)
   gauge("presence_home", "1 if the person is home (any of their devices seen within awayAfter).", () =>
     Object.entries(presence.status()).map(([person, p]) => [{ person }, p.home ? 1 : 0]),
   );
+if (grid) gauge("grid_up", "1 if the grid monitor sees mains power.", () => [[{}, grid.state === "up" ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
 );
@@ -73,6 +83,7 @@ hub.start();
 mqtt?.start();
 pollers.start();
 presence?.start();
+grid?.start();
 const ticker = startScheduler((now) => void engine.onTick(now));
 
 const server = Bun.serve({
@@ -88,6 +99,7 @@ const server = Bun.serve({
         interfaces: hub.status(),
         state: hub.states(),
         ...(presence && { presence: presence.status() }),
+        ...(grid && { grid: grid.status() }),
         ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: config.rules.map((r) => ({
           name: r.name,
@@ -110,6 +122,7 @@ const shutdown = async () => {
   clearInterval(ticker);
   pollers.stop();
   presence?.stop();
+  grid?.stop();
   engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

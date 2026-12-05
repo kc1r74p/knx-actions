@@ -64,6 +64,8 @@ export const metrics = {
   actions: reg(new Counter(`${P}_actions_total`, "Actions run, by type and result (ok|error).")),
   verify: reg(new Counter(`${P}_verify_total`, "Verified writes by outcome (confirmed|confirmed_by_read|failed).")),
   presenceScans: reg(new Counter(`${P}_presence_scans_total`, "Reads of the ARP table for presence, by result (ok|error).")),
+  gridEvents: reg(new Counter(`${P}_grid_events_total`, "Grid state changes by event (down|up).")),
+  gridUnstable: reg(new Counter(`${P}_grid_unstable_total`, "Grid came back but failed again before upAfter (wait restarted).")),
   verifyRetries: reg(new Counter(`${P}_verify_retries_total`, "Write attempts repeated because no status confirmation arrived.")),
 };
 

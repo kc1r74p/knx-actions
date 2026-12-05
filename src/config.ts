@@ -129,7 +129,21 @@ export interface ModbusTrigger extends Omit<ModbusTarget, "register">, Tracking 
   below?: number;
 }
 
-export type Trigger = TelegramTrigger | ScheduleTrigger | MqttTrigger | HttpTrigger | ModbusTrigger;
+/**
+ * Fires when the grid monitor (top-level `grid`) changes state: `down` after a check failed for downAfter,
+ * `up` once all checks held for upAfter. `for`: only after the new state lasted that much longer
+ * (staged reconnect); cancelled when the state flips back first.
+ */
+export interface GridTrigger {
+  type: "grid";
+  event: "down" | "up";
+  for?: string;
+}
+
+export type Trigger = TelegramTrigger | ScheduleTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | GridTrigger;
+/** Triggers that look at a value (all but schedule and grid): value/above/below, increase, for. */
+export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger;
+export const isValueTrigger = (t: Trigger): t is ValueTrigger => t.type !== "schedule" && t.type !== "grid";
 export type PollTrigger = HttpTrigger | ModbusTrigger;
 export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus";
 
@@ -149,6 +163,36 @@ export interface Conditions {
   state?: StateCondition[];
   home?: string[]; // presence: at least one of these people is home
   away?: string[]; // presence: all of these people are away
+  grid?: "up" | "down"; // state of the grid monitor
+}
+
+/** Where a Modbus value comes from: a register, or a named SunSpec point (then no register/kind/format/...). */
+export type ModbusSource = Omit<ModbusTarget, "register"> & { register?: number; sunspec?: string };
+
+/** One grid check: a value source and what "grid OK" looks like (value / above / below). */
+export interface GridCheck {
+  name?: string; // label in /status and {{reason}}, default: the source
+  modbus?: ModbusSource; // e.g. a meter's phase voltage { host, unit, sunspec: meter.PhVphA }
+  ga?: string; // or a KNX GA (grid relay on a binary input, RMS voltage of an energy actuator), must be in groupAddresses
+  interface?: string;
+  /** ga only: a value older than this counts like an unreachable meter (devices that stop sending); a read is sent at half of it. */
+  maxAge?: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/**
+ * Grid monitor: polls the checks every `every`. Grid down when any check fails for `downAfter`, up again once
+ * all checks pass for `upAfter` without interruption (stability). Assumed up at start.
+ */
+export interface GridConfig {
+  every?: string; // default "2s"
+  downAfter?: string; // default "5s"
+  upAfter?: string; // default "1m"
+  /** A modbus check that doesn't answer: "down" (default: meters are usually powered by the grid) or "ignore". */
+  unreachable?: "down" | "ignore";
+  checks: GridCheck[];
 }
 
 export type Day = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
@@ -280,6 +324,7 @@ export interface Config {
   groupAddresses?: Record<string, GroupAddressConfig>;
   mqtt?: MqttConfig;
   presence?: PresenceConfig;
+  grid?: GridConfig;
   rules: Rule[];
 }
 
@@ -391,7 +436,21 @@ function checkMatch(t: { above?: unknown; below?: unknown }, what: string, err: 
   if (t.below !== undefined && typeof t.below !== "number") err(`${what} below must be a number`);
 }
 
-function checkTracking(t: Exclude<Trigger, ScheduleTrigger>, names: Set<string>, err: (m: string) => void) {
+/** A modbus read source: register fields, or sunspec without them. */
+function checkModbusSource(w: ModbusSource, err: (m: string) => void) {
+  if (w.sunspec === undefined) return checkModbus(w as ModbusTarget, false, err);
+  // host/unit/timeout checks are shared; register 0 stands in for the one SunSpec finds
+  checkModbus({ ...w, register: 0, kind: undefined, format: undefined, scale: undefined, wordOrder: undefined }, false, err);
+  for (const f of ["register", "kind", "format", "wordOrder", "scale"] as const)
+    if (w[f] !== undefined) err(`modbus ${f} can't be combined with sunspec (the device's SunSpec map says where the value is)`);
+  if (!parsePoint(w.sunspec)) {
+    const fam = typeof w.sunspec === "string" && w.sunspec.includes(".") ? w.sunspec.split(".")[0]!.toLowerCase() : "inverter";
+    const f = FAMILIES[fam as keyof typeof FAMILIES];
+    err(f ? `unknown sunspec point "${w.sunspec}"; ${f.name} points: ${pointNames(f)}` : `sunspec "${w.sunspec}": use a point like "W", "inverter.WH" or "meter.TotWhImp"`);
+  }
+}
+
+function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => void) {
   const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
   const tracked = t.increase !== undefined || t.for !== undefined;
   if (tracked && t.type === "telegram" && !t.ga) err("increase/for need a single source: set ga");
@@ -460,6 +519,34 @@ export function validate(cfg: Config): Config {
       }
   }
 
+  if (cfg.grid !== undefined) {
+    const g = cfg.grid;
+    const dur = (v: string | undefined, def: string) => parseDuration(v ?? def);
+    if (!((dur(g?.every, "2s") ?? 0) >= 1000)) errs.push('grid.every must be a duration of at least 1s, like "2s"');
+    if (dur(g?.downAfter, "5s") === null) errs.push('grid.downAfter must be a duration like "5s" (or "0s")');
+    if (dur(g?.upAfter, "1m") === null) errs.push('grid.upAfter must be a duration like "1m"');
+    if (g?.unreachable !== undefined && g.unreachable !== "down" && g.unreachable !== "ignore") errs.push("grid.unreachable must be down or ignore");
+    if (!Array.isArray(g?.checks) || !g.checks.length) errs.push("grid.checks needs at least one check, like { modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.PhVphA }, above: 195 }");
+    else
+      g.checks.forEach((c, i) => {
+        const where = `grid.checks[${i}]${c?.name ? ` (${c.name})` : ""}`;
+        if (!c || (c.modbus === undefined) === (c.ga === undefined)) return errs.push(`${where}: give exactly one source: modbus or ga`);
+        if (c.modbus) checkModbusSource(c.modbus, (m) => errs.push(`${where}: ${m}`));
+        if (c.ga !== undefined) {
+          if (typeof c.ga !== "string" || !GROUP_ADDR.test(c.ga)) errs.push(`${where}: ga must be a group address like 0/7/1`);
+          else if (!cfg.groupAddresses?.[c.ga]) errs.push(`${where}: ${c.ga} must be listed in groupAddresses (its DPT decodes the value)`);
+          if (c.interface && !names.has(c.interface)) errs.push(`${where}: unknown interface "${c.interface}"`);
+        }
+        if (c.maxAge !== undefined) {
+          if (c.ga === undefined) errs.push(`${where}: maxAge only works with ga (modbus checks are read every time)`);
+          if (!((parseDuration(c.maxAge) ?? 0) >= 2000)) errs.push(`${where}: maxAge must be a duration of at least 2s, like "3m"`);
+        }
+        if (c.value === undefined && c.above === undefined && c.below === undefined)
+          errs.push(`${where}: needs value, above or below (what "grid OK" looks like)`);
+        checkMatch(c, where, (m) => errs.push(m));
+      });
+  }
+
   const checkAction = (a: Action, where: string) => {
     if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
       errs.push(`${where}: unknown interface "${a.interface}"`);
@@ -525,24 +612,21 @@ export function validate(cfg: Config): Config {
       checkMatch(w, "http", (m) => errs.push(`${where}: ${m}`));
     }
     if (r.when?.type === "modbus") {
-      const w = r.when;
-      if (w.sunspec === undefined) checkModbus(w as ModbusTarget, false, (m) => errs.push(`${where}: ${m}`));
-      else {
-        // host/unit/timeout checks are shared; register 0 stands in for the one SunSpec finds
-        checkModbus({ ...w, register: 0, kind: undefined, format: undefined, scale: undefined, wordOrder: undefined }, false, (m) => errs.push(`${where}: ${m}`));
-        for (const f of ["register", "kind", "format", "wordOrder", "scale"] as const)
-          if (w[f] !== undefined) errs.push(`${where}: modbus ${f} can't be combined with sunspec (the device's SunSpec map says where the value is)`);
-        if (!parsePoint(w.sunspec)) {
-          const fam = typeof w.sunspec === "string" && w.sunspec.includes(".") ? w.sunspec.split(".")[0]!.toLowerCase() : "inverter";
-          const f = FAMILIES[fam as keyof typeof FAMILIES];
-          errs.push(f ? `${where}: unknown sunspec point "${w.sunspec}"; ${f.name} points: ${pointNames(f)}` : `${where}: sunspec "${w.sunspec}": use a point like "W", "inverter.WH" or "meter.TotWhImp"`);
-        }
-      }
+      checkModbusSource(r.when, (m) => errs.push(`${where}: ${m}`));
       checkMatch(r.when, "modbus", (m) => errs.push(`${where}: ${m}`));
     }
     if (r.when && isPollTrigger(r.when) && !((parseDuration(r.when.every) ?? 0) >= 1000))
       errs.push(`${where}: ${r.when.type} trigger needs "every", a duration of at least 1s like "30s" or "10m"`);
-    if (r.when && r.when.type !== "schedule") checkTracking(r.when, names, (m) => errs.push(`${where}: ${m}`));
+    if (r.when && isValueTrigger(r.when)) checkTracking(r.when, names, (m) => errs.push(`${where}: ${m}`));
+    if (r.when?.type === "grid") {
+      if (!cfg.grid) errs.push(`${where}: grid trigger needs the top-level "grid" config`);
+      if (r.when.event !== "down" && r.when.event !== "up") errs.push(`${where}: grid trigger needs event: down or up`);
+      if (r.when.for !== undefined && !parseDuration(r.when.for)) errs.push(`${where}: grid for must be a duration like "15m"`);
+    }
+    if (r.if?.grid !== undefined) {
+      if (!cfg.grid) errs.push(`${where}: if.grid needs the top-level "grid" config`);
+      if (r.if.grid !== "up" && r.if.grid !== "down") errs.push(`${where}: if.grid must be up or down`);
+    }
     if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
     if (r.if?.state !== undefined && !Array.isArray(r.if.state)) errs.push(`${where}: if.state must be a list like [{ ga: 2/1/1, value: true }]`);
     else
