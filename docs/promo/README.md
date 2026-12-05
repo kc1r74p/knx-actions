@@ -23,8 +23,8 @@ docker run --rm -v "$PWD:/work" -v /path/to/fonts:/fonts:ro knx-promo-render --c
 
 On Windows (Git Bash): `-v "$(pwd -W):/work" -v "C:/Windows/Fonts:/fonts:ro"`.
 
-Fonts are not in the repo: the render expects `comicbd.ttf` (captions), `impact.ttf` (sound effects) and
-`consolab.ttf` (code) in the mounted font folder, and falls back to Pillow's default font without them.
+Fonts are not in the repo: the render uses Arial, `arialbd.ttf` (captions, code) and `ariblk.ttf` (Arial Black:
+titles, sound effects), from the mounted font folder, and falls back to Pillow's default font without them.
 
 ## Add or change a scene
 

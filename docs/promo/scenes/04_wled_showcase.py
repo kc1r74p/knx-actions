@@ -156,7 +156,7 @@ def frame(t: float) -> Image.Image:
     flow_strip(img, when, wl, then, step, mid_tag="WLED")
 
     if finale:
-        burst(img, "WLED!", (640, 282), radius=52, scale=pop(t, T_FINALE, 0.3), rot=0.1)
+        burst(img, "WLED!", (640, 278), radius=62, scale=pop(t, T_FINALE, 0.3), rot=0.1)
 
     panel_border(img)
     return img

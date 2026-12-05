@@ -44,8 +44,8 @@ FONT_DIR = os.environ.get("FONT_DIR", "/fonts")
 
 @lru_cache(maxsize=None)
 def font(size: int, kind: str = "comic") -> ImageFont.FreeTypeFont:
-    """kind: 'comic' (Comic Sans Bold, captions/bubbles), 'sfx' (Impact, onomatopoeia/titles), 'mono' (Consolas Bold, code)."""
-    files = {"comic": "comicbd.ttf", "sfx": "impact.ttf", "mono": "consolab.ttf"}
+    """kind: 'comic' (Arial Bold, captions/bubbles), 'sfx' (Arial Black, onomatopoeia/titles), 'mono' (Arial Bold, code/addresses)."""
+    files = {"comic": "arialbd.ttf", "sfx": "ariblk.ttf", "mono": "arialbd.ttf"}
     size = max(1, int(size))  # pop-in scales can round to 0 on the first frame
     try:
         return ImageFont.truetype(os.path.join(FONT_DIR, files[kind]), size)
@@ -169,8 +169,13 @@ def burst(img: Image.Image, text: str, center, radius: int = 120, color=YELLOW, 
         rr = r if i % 2 == 0 else r * 0.68
         pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
     d.polygon(pts, fill=color, outline=INK, width=OUTLINE)
-    f = font(int(radius * 0.42 * scale), "sfx")
+    size = int(radius * 0.42 * scale)
+    f = font(size, "sfx")
     w, h = _text_size(text, f)
+    while w > r * 1.3 and size > 6:  # keep the word inside the burst's inner circle, whatever the font's width
+        size -= 1
+        f = font(size, "sfx")
+        w, h = _text_size(text, f)
     for dx, dy in ((-3, -3), (3, -3), (-3, 3), (3, 3), (0, 4)):  # ink outline around letters
         d.text((cx - w / 2 + dx, cy - h / 2 - r * 0.08 + dy), text, font=f, fill=INK)
     d.text((cx - w / 2, cy - h / 2 - r * 0.08), text, font=f, fill=text_color)

@@ -98,7 +98,7 @@ def frame(t: float) -> Image.Image:
 
     # beat 1 (0.0-0.35): burst + logo pop in
     burst(img, "", (cx, cy), radius=380, color=YELLOW, scale=pop(t, 0.0, 0.3), spikes=18, rot=t * 0.2)
-    sfx_text(img, [("knx", RED), ("-actions", WHITE)], (cx, cy - 10), 170, scale=pop(t, 0.08, 0.35), rot=6)
+    sfx_text(img, [("knx", RED), ("-actions", WHITE)], (cx, cy - 10), 128, scale=pop(t, 0.08, 0.35), rot=6)
 
     # beat 2 (0.4-0.75): the knx-actions box hops up on the right and waves hello
     up = progress(t, 0.4, 0.75)

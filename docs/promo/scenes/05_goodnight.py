@@ -71,7 +71,8 @@ def frame(t: float) -> Image.Image:
     pressed = T_PRESS <= t < T_PRESS + 0.45
     wall_switch(img, SW_X, SW_Y, on=not pressed and t < T_OFF[0], glow=pressed)
     d = ImageDraw.Draw(img)
-    d.text((SW_X - 52, SW_Y + 62), "GOOD NIGHT", font=font(22, "sfx"), fill=INK if dark < 0.5 else PAPER)
+    fl = font(18, "sfx")
+    d.text((SW_X - d.textlength("GOOD NIGHT", font=fl) / 2, SW_Y + 62), "GOOD NIGHT", font=fl, fill=INK if dark < 0.5 else PAPER)
 
     # sleepy person in pyjamas, yawning
     arm = progress(t, 0.2, T_PRESS) * (1 - progress(t, 1.3, 1.7))
