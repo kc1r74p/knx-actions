@@ -11,7 +11,7 @@ Runs in a throwaway container (Python + Pillow + ffmpeg), so nothing is installe
 cd docs/promo
 docker build -t knx-promo-render -f Dockerfile.render .
 
-# full render -> knx-actions.gif + knx-actions.mp4 (at most 40 s)
+# full render -> knx-actions.gif + knx-actions.mp4 (at most 60 s)
 docker run --rm -v "$PWD:/work" -v /path/to/fonts:/fonts:ro knx-promo-render
 
 # stills of one scene, for checking -> preview/ (gitignored)
@@ -39,6 +39,9 @@ def frame(t: float) -> Image.Image: # t in [0, DURATION), returns a 1280x720 RGB
     panel_border(img)
     return img
 ```
+
+`render.py` adds `EXTRA` (3 s) to every scene: half of it slows the scene down evenly, half holds its last frame,
+so viewers have time to read. Write `DURATION` and the beats at normal speed; previews (`--preview`) use scene time.
 
 Use the palette and helpers from `style.py` (caption, bubble, burst, rule_card, person, lamp, window, ...) so
 everything stays in one look. Frames are drawn at 1280x720 and downscaled to 640x360 at 12 fps.

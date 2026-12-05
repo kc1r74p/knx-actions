@@ -112,7 +112,7 @@ describe("for", () => {
     await engine.onTelegram(tg("7/5/3", 400));
     await engine.onTelegram(tg("7/5/3", 2)); // pause in the program ...
     await Bun.sleep(30);
-    await engine.onTelegram(tg("7/5/3", 900)); // ... spinning again: cancelled
+    await engine.onTelegram(tg("7/5/3", 900)); // ... spinning again: canceled
     await Bun.sleep(80);
     expect(writes).toEqual([]);
     await engine.onTelegram(tg("7/5/3", 2));

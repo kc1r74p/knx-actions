@@ -59,7 +59,7 @@ export const metrics = {
   mqttMessages: reg(new Counter(`${P}_mqtt_messages_total`, "MQTT messages received on subscribed topics.")),
   ruleFired: reg(new Counter(`${P}_rule_fired_total`, "Rules whose trigger and conditions matched and that ran.")),
   ruleSkipped: reg(new Counter(`${P}_rule_skipped_total`, "Rules that matched but were skipped (reason=cooldown).")),
-  ruleCancelled: reg(new Counter(`${P}_rule_cancelled_total`, "Rule runs cancelled because the rule fired again (mode restart).")),
+  ruleCancelled: reg(new Counter(`${P}_rule_cancelled_total`, "Rule runs canceled because the rule fired again (mode restart).")),
   polls: reg(new Counter(`${P}_polls_total`, "http/modbus trigger polls by rule and result (ok|error).")),
   actions: reg(new Counter(`${P}_actions_total`, "Actions run, by type and result (ok|error).")),
   verify: reg(new Counter(`${P}_verify_total`, "Verified writes by outcome (confirmed|confirmed_by_read|failed).")),

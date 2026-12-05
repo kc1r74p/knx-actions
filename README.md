@@ -1,30 +1,27 @@
 # knx-actions
 
-> **Your light switch has been holding back. Time to give it ambition.**
+![knx-actions in 40 seconds: a push alert when there's motion and nobody's phone is home, a heating rod on stable PV surplus, a verified write that catches a stuck relay, a power outage handled on a UPS with a staged return, and more (wallbox, laundry, Wake-on-LAN, WLED)](docs/promo/knx-actions.gif)
 
-![knx-actions in 40 seconds: sunset, a presence sensor and the sunrise trigger KNX, WLED and MQTT actions; one good-night button does the rest](docs/promo/knx-actions.gif)
+**We have software. Let's use it.** KNX is an open standard on the wire, but the *logic* in a KNX building still
+mostly lives in hardware: a logic module here, a presence or scene controller there, a gateway per brand, each
+with its own vendor-specific parameters in ETS, its own app, and often its own license. Want "blinds down when
+it's hot, but only if the window is closed and nobody is home"? That's usually another device, another vendor's
+feature list, or another visit from the integrator.
 
-<sub>[MP4 version](docs/promo/knx-actions.mp4) · [how it's made](docs/promo/README.md)</sub>
-
-Ever wanted your hallway switch to launch nukes?\
-Your fridge to snitch on midnight snackers?\
-Your bathroom light to deploy to production, but only on Fridays after 17:00?
-
-**Search no more.** knx-actions turns every button, sensor and thermostat on your KNX bus into a trigger for
-whatever you can imagine.
-
-- 🔘 **Press a button** → close the blinds, ping a webhook, publish to MQTT, wake up Home Assistant
-- 🌡️ **Too hot?** → blinds down and a passive-aggressive push notification, at most once every 2 hours
-- 🌇 **Sunset minus 30 minutes** → garden lights on, adjusted for the seasons, no cron arithmetic required
-- ✅ **"Did the light actually turn off?"** → it checks, retries, and tattles on the relay if it didn't
+**knx-actions** moves that logic into software. One small open-source container (MIT) listens to your bus and does
+what you write in one text file. The sensors and actuators you already have stay where they are; rules,
+conditions, delays, schedules and connections to everything else (MQTT, webhooks, Modbus, WLED, Hue,
+Wake-on-LAN, ...) come on top. The goal: **open up KNX so you can fulfill almost every wish for next to
+nothing**, with as little vendor lock-in and cost as possible. All it takes is a KNX/IP interface you probably
+already have, a small Linux machine (a Raspberry Pi will do) and plain YAML: no cloud, no subscription, no
+proprietary logic box. Hardware keeps doing what hardware should: switching loads and running the safety
+functions in the actuators.
 
 It works like Outlook mail rules for your building: *when* something happens, *if* conditions hold,
-*then* run actions. One small container, one config file, no cloud, no subscription.
+*then* run actions.
 
-<sub>Nukes and Friday deploys sold separately /s. Please do NOT connect your house to anything that can end the
+<sub>Please do NOT connect your house to anything that can end the
 world (or your job). The authors accept no responsibility for lights turned on at 3 a.m. by over-eager rules.</sub>
-
-Built with [Bun](https://bun.sh) and [knxultimate](https://github.com/Supergiovane/KNXUltimate) (KNX/IP tunnelling UDP/TCP, routing, KNX Secure).
 
 ## Quick start
 
@@ -98,7 +95,7 @@ Details and options: [cli/README.md](cli/README.md).
 - **The DPTs of your group addresses**, from the ETS project. The `.knxproj` export plus the
   [importer](#start-from-your-ets-project) saves the typing.
 - **A KNX IP interface (or IP router) and one connection to it.** knx-actions opens a single tunnel (`TunnelUDP`,
-  the default) and keeps it, so it needs **one free tunnel slot**; ETS or a visualisation use slots of their own.
+  the default) and keeps it, so it needs **one free tunnel slot**; ETS or a visualization use slots of their own.
   IP routers offer tunnel slots too, so no special hardware is needed. (Routing via multicast is an alternative
   for IP routers, not a requirement.)
   - For **KNX Secure**: a secure-capable gateway and the keyring export (`.knxkeys`) from ETS.
@@ -464,7 +461,7 @@ value (`voltage: [360, 440]`). Measuring at the meter, voltage drop inside the h
 - **`from` on `up`** picks where the grid came back from: `from: down` only after an outage, `from: unstable` only
   after bad quality. Without it, both.
 - **A state change cancels the others:** when the grid goes down or becomes unstable, pending `for` timers of `up`
-  rules are dropped and their running actions (e.g. waiting in a `delay`) are cancelled, and so on for each
+  rules are dropped and their running actions (e.g. waiting in a `delay`) are canceled, and so on for each
   event. A staged return can't keep switching loads on into the next outage or a bad spell. Still prefer `for`
   over `delay` for steps.
 - **`if: { grid: up }`** keeps rules quiet on battery **and** while the grid is unstable: add it to every rule that
@@ -484,7 +481,7 @@ value (`voltage: [360, 440]`). Measuring at the meter, voltage drop inside the h
   implement, neither fails a check nor lets the grid come back on its own; at least one check must be normal.
 - **Short events are missed:** checks are sampled every `every` (2 s), and meters often average over a period.
   Dips of a few milliseconds that trip devices won't show up; this is for outages and lasting quality problems,
-  not a power quality analyser.
+  not a power quality analyzer.
 - **At start the grid counts as up:** a start during an outage reports `down` after `downAfter`; a start with
   power doesn't fire `up`.
 - **What must be on the UPS:** the machine running knx-actions, the network switch (and the router, for
@@ -511,12 +508,12 @@ value (`voltage: [360, 440]`). Measuring at the meter, voltage drop inside the h
 
 What if the button is pressed again during those 3 minutes? That's the rule's `mode`:
 
-| `mode` | Behaviour |
+| `mode` | Behavior |
 | --- | --- |
-| `restart` (default) | the earlier run is cancelled and the rule starts over: each press gives another full 3 minutes |
+| `restart` (default) | the earlier run is canceled and the rule starts over: each press gives another full 3 minutes |
 | `parallel` | runs overlap: every run finishes on its own. Use it for rules that fire for many GAs (no `ga` filter), so one GA doesn't cancel another's run |
 
-A cancelled run stops before its next action (an action already in progress, such as a webhook or a verified
+A canceled run stops before its next action (an action already in progress, such as a webhook or a verified
 write, finishes first). `cooldown` still applies: a locked rule doesn't fire, so it doesn't restart either.
 `/status` shows `running` per rule. Delays live in memory: a restart drops runs that are waiting.
 
@@ -575,7 +572,7 @@ still switches off if the meter stops sending or knx-actions is down. See [safet
 
 **`for`**
 
-- The timer starts when the value **enters** the range and is cancelled by a value outside it. A value that is
+- The timer starts when the value **enters** the range and is canceled by a value outside it. A value that is
   already in range at the first telegram after start doesn't count (no "washing machine done" after every
   restart); it fires again only after the value left the range and came back.
 - The actions see the latest value in the range as `{{value}}`.
@@ -1594,7 +1591,7 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 | `knx_actions_mqtt_messages_total` | | MQTT messages received |
 | `knx_actions_rule_fired_total` | `rule` | |
 | `knx_actions_rule_skipped_total` | `rule`, `reason` | `reason="cooldown"` |
-| `knx_actions_rule_cancelled_total` | `rule` | runs cancelled because the rule fired again (`mode: restart`) |
+| `knx_actions_rule_cancelled_total` | `rule` | runs canceled because the rule fired again (`mode: restart`) |
 | `knx_actions_polls_total` | `rule`, `result` | http/modbus polls, `result="ok"\|"error"` |
 | `knx_actions_actions_total` | `action`, `result` | `result="ok"\|"error"` |
 | `knx_actions_verify_total` | `result` | `confirmed`, `confirmed_by_read`, `failed` |
@@ -1746,7 +1743,7 @@ cd cli && bun test && bun run typecheck   # the .knxproj importer
 Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
 `<type>(<scope>): <subject>`, e.g. `feat(grid): add unstable state` or `fix(modbus): handle short responses`.
 Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. Breaking changes
-(config fields, defaults, metrics, rule behaviour) get a `!` (`feat(config)!: ...`) and a `BREAKING CHANGE:` footer
+(config fields, defaults, metrics, rule behavior) get a `!` (`feat(config)!: ...`) and a `BREAKING CHANGE:` footer
 saying what to change. PRs are squash-merged, so the PR title becomes the commit on `main`. Scopes and
 details: [CLAUDE.md](CLAUDE.md#commits-and-prs). Versions are still set by CI, not by
 commit types.

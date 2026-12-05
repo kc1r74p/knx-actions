@@ -237,7 +237,7 @@ describe("grid rules", () => {
   const up: GridEvent = { event: "up", downFor: "5m", since: "" };
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  test("event match, for (staged), cancelled by the opposite event", async () => {
+  test("event match, for (staged), canceled by the opposite event", async () => {
     const { e, writes } = engine([
       { name: "down", when: { type: "grid", event: "down" }, then: [{ action: "write", ga: "1/1/1", value: false }] },
       { name: "up later", when: { type: "grid", event: "up", for: "40ms" }, then: [{ action: "write", ga: "1/1/2", value: true }] },
@@ -275,7 +275,7 @@ describe("grid rules", () => {
     expect(writes).toEqual([]);
   });
 
-  test("a running grid-up sequence is cancelled when the grid goes down again", async () => {
+  test("a running grid-up sequence is canceled when the grid goes down again", async () => {
     const { e, writes } = engine([
       { name: "down", when: { type: "grid", event: "down" }, then: [{ action: "log", message: "down" }] },
       {

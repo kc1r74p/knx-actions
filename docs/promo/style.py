@@ -579,3 +579,192 @@ def presence_sensor(img: Image.Image, x: float, y: float, active: float = 0.0, t
     d.rectangle((x - 16, y, x + 16, y + 14), fill=WHITE, outline=INK, width=4)
     d.chord((x - 52, y - 6, x + 52, y + 70), 0, 180, fill=WHITE, outline=INK, width=OUTLINE)
     d.ellipse((x - 9, y + 30, x + 9, y + 48), fill=lerp_color(GREY, RED, active), outline=INK, width=3)
+
+
+# --- v4: special features (presence, energy, verify, grid) ------------------------------------------
+def modbus_msg(img: Image.Image, points, p: float, label: str, tag: str = "SunSpec"):
+    """Modbus / SunSpec read: orange pill with a tag. Network (dashed) like MQTT, but orange."""
+    tagged_msg(img, points, p, label, ORANGE, INK, tag, lerp_color(ORANGE, INK, 0.35))
+
+
+def phone_chip(img: Image.Image, x: float, y: float, name: str, home: float, scale: float = 1.0):
+    """A phone in the Wi-Fi list: phone icon + name + status. home 1 = connected (green, arcs), 0 = gone (grey)."""
+    d = ImageDraw.Draw(img)
+    s = scale
+    col = lerp_color(GREY, GREEN, home)
+    d.rounded_rectangle((x + 6, y + 6, x + 330 * s + 6, y + 86 * s + 6), radius=18, fill=INK)
+    d.rounded_rectangle((x, y, x + 330 * s, y + 86 * s), radius=18, fill=WHITE, outline=INK, width=OUTLINE)
+    # phone
+    px, py = x + 24 * s, y + 12 * s
+    d.rounded_rectangle((px, py, px + 38 * s, py + 62 * s), radius=8, fill=INK)
+    d.rounded_rectangle((px + 5 * s, py + 9 * s, px + 33 * s, py + 50 * s), radius=4, fill=lerp_color((90, 90, 90), SKY_DAY, home))
+    # wifi arcs
+    ax, ay = px + 66 * s, py + 46 * s
+    for k in range(3):
+        r = (10 + k * 10) * s
+        d.arc((ax - r, ay - r, ax + r, ay + r), 225, 315, fill=col if home > 0.5 or k == 0 else (205, 205, 205), width=max(3, int(5 * s)))
+    d.ellipse((ax - 4 * s, ay - 4 * s, ax + 4 * s, ay + 4 * s), fill=col)
+    d.text((x + 108 * s, y + 10 * s), name, font=font(int(30 * s), "sfx"), fill=INK)
+    d.text((x + 108 * s, y + 48 * s), "home" if home > 0.5 else "gone", font=font(int(24 * s)), fill=lerp_color(GREY, KNX_GREEN, home))
+
+
+def check_badge(img: Image.Image, center, ok: bool, scale: float = 1.0, label: str = ""):
+    """Round green check (ok) or red cross badge with an optional caption to the right. scale from pop()."""
+    if scale <= 0.01:
+        return
+    d = ImageDraw.Draw(img)
+    cx, cy = center
+    r = 34 * scale
+    d.ellipse((cx - r + 5, cy - r + 5, cx + r + 5, cy + r + 5), fill=INK)
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=GREEN if ok else RED, outline=INK, width=OUTLINE)
+    w = max(4, int(9 * scale))
+    if ok:
+        d.line((cx - 16 * scale, cy + 1 * scale, cx - 4 * scale, cy + 14 * scale, cx + 18 * scale, cy - 14 * scale), fill=INK, width=w, joint="curve")
+    else:
+        for sx in (-1, 1):
+            d.line((cx - 14 * scale, cy - 14 * scale * sx, cx + 14 * scale, cy + 14 * scale * sx), fill=WHITE, width=w)
+    if label:
+        f = font(int(28 * scale), "sfx")
+        tw, th = _text_size(label, f)
+        x0 = cx + r + 10 * scale
+        d.rounded_rectangle((x0, cy - th / 2 - 12 * scale, x0 + tw + 24 * scale, cy + th / 2 + 10 * scale), radius=10, fill=WHITE, outline=INK, width=4)
+        d.text((x0 + 12 * scale, cy - th / 2 - 8 * scale), label, font=f, fill=KNX_GREEN if ok else RED)
+
+
+def timer_ring(img: Image.Image, center, frac: float, label: str, sub: str = "", r: int = 62, color=BLUE):
+    """Countdown/hold ring: a clock face filling clockwise to frac (0..1), big label inside, small sub line below."""
+    d = ImageDraw.Draw(img)
+    cx, cy = center
+    d.ellipse((cx - r + 6, cy - r + 6, cx + r + 6, cy + r + 6), fill=INK)
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=WHITE, outline=INK, width=OUTLINE)
+    if frac > 0.005:
+        d.pieslice((cx - r + 10, cy - r + 10, cx + r - 10, cy + r - 10), -90, -90 + 360 * clamp(frac), fill=lerp_color(color, WHITE, 0.45))
+    f = font(30, "sfx")
+    w, h = _text_size(label, f)
+    d.text((cx - w / 2, cy - h / 2 - 8), label, font=f, fill=INK)
+    if sub:
+        caption(img, sub, (cx - _text_size(sub, font(24))[0] / 2 - 12, cy + r + 10), bg=WHITE, size=24, pad=10)
+
+
+def readout(img: Image.Image, box, value: str, title: str = "", color=GREEN, bg=(30, 34, 40)):
+    """Digital display (meter, inverter): dark screen with a colored value, small title above the value."""
+    d = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = box
+    d.rounded_rectangle((x0 + 5, y0 + 5, x1 + 5, y1 + 5), radius=10, fill=INK)
+    d.rounded_rectangle(box, radius=10, fill=bg, outline=INK, width=5)
+    if title:
+        d.text((x0 + 10, y0 + 4), title, font=font(18, "sfx"), fill=(170, 170, 170))
+    f = font(34, "mono")
+    w, h = _text_size(value, f)
+    d.text((x1 - w - 12, y1 - h - 16), value, font=f, fill=color)
+
+
+def inverter(img: Image.Image, box, value: str, sun: float = 1.0):
+    """PV inverter on the wall: grey box, sun symbol, readout."""
+    d = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = box
+    d.rectangle((x0 + 7, y0 + 7, x1 + 7, y1 + 7), fill=INK)
+    d.rectangle(box, fill=(225, 228, 232), outline=INK, width=OUTLINE)
+    sx, sy = x0 + 36, y0 + 34
+    d.ellipse((sx - 16, sy - 16, sx + 16, sy + 16), fill=lerp_color(GREY, YELLOW, sun), outline=INK, width=3)
+    d.text((x0 + 62, y0 + 18), "inverter", font=font(22, "sfx"), fill=INK)
+    readout(img, (x0 + 14, y0 + 64, x1 - 14, y1 - 14), value, "AC POWER", color=lerp_color(GREY, YELLOW, sun))
+
+
+def actuator(img: Image.Image, box, label: str, on: bool, stuck: bool = False):
+    """KNX switch actuator on a DIN rail: white module, label, status LED (green on / grey off), red flash if stuck."""
+    d = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = box
+    d.rectangle((x0 + 6, y0 + 6, x1 + 6, y1 + 6), fill=INK)
+    d.rectangle(box, fill=WHITE, outline=INK, width=OUTLINE)
+    d.rectangle((x0, y0, x1, y0 + 26), fill=KNX_GREEN, outline=INK, width=4)
+    d.text((x0 + 10, y0 + 1), "KNX", font=font(20, "sfx"), fill=WHITE)
+    d.text((x0 + 12, y0 + 36), label, font=font(22, "mono"), fill=INK)
+    lx, ly = x1 - 26, y1 - 24
+    d.ellipse((lx - 12, ly - 12, lx + 12, ly + 12), fill=RED if stuck else (GREEN if on else GREY), outline=INK, width=3)
+
+
+def water_tank(img: Image.Image, box, heat: float):
+    """Hot water tank with a heating rod; heat 0..1 makes the rod glow and the water warm up."""
+    d = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = box
+    d.rounded_rectangle((x0 + 7, y0 + 7, x1 + 7, y1 + 7), radius=40, fill=INK)
+    d.rounded_rectangle(box, radius=40, fill=lerp_color((200, 214, 226), (255, 196, 160), heat), outline=INK, width=OUTLINE)
+    # heating rod (zigzag) near the bottom
+    rod = lerp_color(GREY, RED, heat)
+    pts = [(x0 + 30 + i * (x1 - x0 - 60) / 8, y1 - 60 + (12 if i % 2 else -12)) for i in range(9)]
+    if heat > 0.3:
+        over = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(over).line(pts, fill=(*ORANGE, int(200 * heat)), width=34, joint="curve")
+        over = over.filter(ImageFilter.GaussianBlur(10))
+        img.paste(Image.alpha_composite(img.convert("RGBA"), over).convert("RGB"))
+        d = ImageDraw.Draw(img)
+    d.line(pts, fill=INK, width=14, joint="curve")
+    d.line(pts, fill=rod, width=8, joint="curve")
+    d.text((x0 + 22, y0 + 24), "hot water", font=font(24, "sfx"), fill=INK)
+
+
+def heat_pump(img: Image.Image, box, run: float, t: float = 0.0):
+    """Outdoor heat pump unit with a fan; run 0..1 spins the fan and adds air lines."""
+    d = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = box
+    d.rectangle((x0 + 7, y0 + 7, x1 + 7, y1 + 7), fill=INK)
+    d.rectangle(box, fill=(232, 236, 240), outline=INK, width=OUTLINE)
+    r = min(x1 - x0, y1 - y0) * 0.34
+    cx, cy = x0 + (x1 - x0) * 0.42, (y0 + y1) / 2
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(60, 66, 76), outline=INK, width=5)
+    a0 = t * 14 * run
+    for k in range(3):
+        a = a0 + k * 2 * math.pi / 3
+        d.polygon([(cx, cy), (cx + r * 0.9 * math.cos(a), cy + r * 0.9 * math.sin(a)),
+                   (cx + r * 0.9 * math.cos(a + 0.6), cy + r * 0.9 * math.sin(a + 0.6))], fill=lerp_color(GREY, SKY_DAY, run))
+    d.ellipse((cx - 8, cy - 8, cx + 8, cy + 8), fill=INK)
+    if run > 0.3:
+        for k in range(3):
+            yy = y0 + 30 + k * (y1 - y0 - 60) / 2
+            ph = (t * 2 + k * 0.3) % 1
+            d.line((x1 + 14 + ph * 30, yy, x1 + 44 + ph * 30, yy), fill=lerp_color(SKY_DAY, WHITE, ph), width=5)
+    d.text((x1 - 92, y0 + 10), "heat", font=font(20, "sfx"), fill=INK)
+    d.text((x1 - 92, y0 + 32), "pump", font=font(20, "sfx"), fill=INK)
+
+
+def ups_box(img: Image.Image, box, on_battery: float, t: float = 0.0):
+    """UPS under the server: battery gauge, lightning bolt; on_battery 1 = running on battery (orange pulse)."""
+    d = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = box
+    d.rectangle((x0 + 7, y0 + 7, x1 + 7, y1 + 7), fill=INK)
+    pulse = on_battery * (0.6 + 0.4 * math.sin(t * 8))
+    d.rectangle(box, fill=lerp_color((70, 74, 82), ORANGE, pulse * 0.5), outline=INK, width=OUTLINE)
+    d.text((x0 + 14, y0 + 8), "UPS", font=font(30, "sfx"), fill=WHITE)
+    bx, by = x1 - 92, y0 + 14
+    d.rectangle((bx, by, bx + 70, by + 30), fill=INK, outline=WHITE, width=3)
+    d.rectangle((bx + 70, by + 9, bx + 78, by + 21), fill=WHITE)
+    level = 1.0 - 0.25 * on_battery
+    d.rectangle((bx + 5, by + 5, bx + 5 + 60 * level, by + 25), fill=GREEN if on_battery < 0.5 else YELLOW)
+
+
+def power_line(img: Image.Image, points, live: float):
+    """Mains cable (thick, dark) into the house; live 1 = energized (yellow sparks travel), 0 = dead (grey)."""
+    d = ImageDraw.Draw(img)
+    d.line(points, fill=INK, width=18, joint="curve")
+    d.line(points, fill=lerp_color((110, 110, 110), YELLOW, live), width=10, joint="curve")
+
+
+def lightning(img: Image.Image, top, bottom, scale: float = 1.0):
+    """Comic lightning bolt from top (x, y) down to bottom (x, y)."""
+    if scale <= 0.01:
+        return
+    d = ImageDraw.Draw(img)
+    (x0, y0), (x1, y1) = top, bottom
+    mx = (x0 + x1) / 2
+    pts = [(x0, y0), (mx + 40, lerp(y0, y1, 0.4)), (mx - 10, lerp(y0, y1, 0.45)), (x1 + 30, lerp(y0, y1, 0.8)), (x1 - 10, lerp(y0, y1, 0.78)), (x1, y1),
+           (x1 - 40, lerp(y0, y1, 0.72)), (x1 - 4, lerp(y0, y1, 0.74)), (mx - 50, lerp(y0, y1, 0.38)), (mx + 2, lerp(y0, y1, 0.34)), (x0 - 30, y0)]
+    d.polygon(pts, fill=YELLOW, outline=INK, width=OUTLINE)
+
+
+def overlay(img: Image.Image, color, alpha: float):
+    """Tint the whole frame (darkness, glow)."""
+    if alpha <= 0.01:
+        return
+    over = Image.new("RGBA", img.size, (*color, int(255 * alpha)))
+    img.paste(Image.alpha_composite(img.convert("RGBA"), over).convert("RGB"))

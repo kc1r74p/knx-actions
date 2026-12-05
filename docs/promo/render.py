@@ -1,5 +1,6 @@
 """
 Compose all scenes (scenes/NN_name.py, in order) into knx-actions.gif and knx-actions.mp4.
+Every scene gets EXTRA seconds: it plays slower and holds its last frame, so there is time to read.
 
   python render.py                         # full render
   python render.py --preview 03 --times 0,1.5,3.9   # PNG stills of scene 03 into preview/ (for checking)
@@ -21,6 +22,8 @@ from pathlib import Path
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
+EXTRA = 3.0        # seconds added to every scene: half slows it down evenly, half holds the last frame (reading time)
+MAX_TOTAL = 60.0
 sys.path.insert(0, str(HERE))
 import style  # noqa: E402
 
@@ -40,11 +43,20 @@ def to_out(img: Image.Image) -> Image.Image:
     return img.convert("RGB").resize((style.OUT_W, style.OUT_H), Image.LANCZOS)
 
 
+def duration(mod) -> float:
+    return mod.DURATION + EXTRA
+
+
+def scene_time(mod, t: float) -> float:
+    """Played time -> the scene's own time: slowed by EXTRA/2 spread over the scene, then a hold of EXTRA/2."""
+    return min(t * mod.DURATION / (mod.DURATION + EXTRA / 2), mod.DURATION - 1e-3)
+
+
 def frames(scenes):
     for name, mod in scenes:
-        n = round(mod.DURATION * style.FPS)
+        n = round(duration(mod) * style.FPS)
         for i in range(n):
-            yield name, to_out(mod.frame(i / style.FPS))
+            yield name, to_out(mod.frame(scene_time(mod, i / style.FPS)))
 
 
 def main():
@@ -56,8 +68,8 @@ def main():
 
     scenes = load_scenes()
     prev = HERE / "preview"
-    total = sum(m.DURATION for _, m in scenes)
-    print(f"{len(scenes)} scenes, {total:.1f}s: " + ", ".join(f"{n} ({m.DURATION}s)" for n, m in scenes))
+    total = sum(duration(m) for _, m in scenes)
+    print(f"{len(scenes)} scenes, {total:.1f}s: " + ", ".join(f"{n} ({duration(m):.1f}s)" for n, m in scenes))
 
     if args.preview:
         prev.mkdir(exist_ok=True)
@@ -81,8 +93,8 @@ def main():
         print("wrote", prev / "contact.png")
         return
 
-    if total > 40:
-        sys.exit(f"total {total:.1f}s is over 40s")
+    if total > MAX_TOTAL:
+        sys.exit(f"total {total:.1f}s is over {MAX_TOTAL:.0f}s")
 
     imgs = [img for _, img in frames(scenes)]
     # GIF: one shared adaptive palette keeps colors stable between frames (no flicker); no dithering = flat comic look

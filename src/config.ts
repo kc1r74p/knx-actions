@@ -133,7 +133,7 @@ export interface ModbusTrigger extends Omit<ModbusTarget, "register">, Tracking 
 /**
  * Fires when the grid monitor (top-level `grid`) changes state: `down` after a check failed for downAfter,
  * `up` once all checks held for upAfter. `for`: only after the new state lasted that much longer
- * (staged reconnect); cancelled when the state flips back first.
+ * (staged reconnect); canceled when the state flips back first.
  */
 export interface GridTrigger {
   type: "grid";
@@ -297,7 +297,7 @@ export interface Rule {
   cooldown?: string;
   /**
    * What happens when the rule fires while an earlier run is still busy (e.g. in a delay).
-   * restart (default): the earlier run is cancelled. parallel: both keep running.
+   * restart (default): the earlier run is canceled. parallel: both keep running.
    */
   mode?: "restart" | "parallel";
 }
