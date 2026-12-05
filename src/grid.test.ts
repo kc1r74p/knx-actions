@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { fmtDuration, GridMonitor, type GridEvent, type GridIO } from "./grid";
+import { fmtDuration, GridMonitor, judge, type GridEvent, type GridIO } from "./grid";
+import { gridLimits, REGIONS } from "./gridlimits";
 import { conditionsMet, RuleEngine } from "./rules";
 import { validate, type Config, type GridConfig, type Rule } from "./config";
 import type { ActionContext } from "./actions";
@@ -62,7 +63,7 @@ describe("GridMonitor", () => {
     expect(events).toEqual([]);
     await at(13);
     expect(m.state).toBe("down");
-    expect(events).toEqual([{ event: "down", reason: "L1 = 0", since: new Date(13 * S).toISOString() }]);
+    expect(events).toEqual([{ event: "down", from: "up", reason: "L1 = 0", since: new Date(13 * S).toISOString() }]);
   });
 
   test("up only after upAfter stable; a failure in between restarts the wait; downFor is the outage", async () => {
@@ -83,14 +84,14 @@ describe("GridMonitor", () => {
     expect(m.state).toBe("down");
     await at(220);
     expect(m.state).toBe("up");
-    expect(events[1]).toEqual({ event: "up", downFor: "3m 40s", since: new Date(220 * S).toISOString() });
+    expect(events[1]).toEqual({ event: "up", from: "down", downFor: "3m 40s", since: new Date(220 * S).toISOString() });
   });
 
   test("unreachable meter: down by default, ignored with unreachable: ignore", async () => {
     const a = monitor(cfg({ downAfter: "0s" }));
     a.io.volts = new Error("no response within 5000 ms");
     await a.at(0);
-    expect(a.events[0]).toMatchObject({ event: "down", reason: "L1 unreachable" });
+    expect(a.events[0]).toMatchObject({ event: "down", reason: "L1 unreachable (no response within 5000 ms)" });
     const b = monitor(cfg({ downAfter: "0s", unreachable: "ignore" }));
     b.io.volts = new Error("no response within 5000 ms");
     await b.at(0);
@@ -141,6 +142,78 @@ describe("GridMonitor", () => {
     expect(m.state).toBe("up");
   });
 
+  // region checks: eu limits (207-253 V, 49.5-50.5 Hz, outage below 11.5 V)
+  const measured = (extra: Partial<GridConfig> = {}) =>
+    monitor(cfg({ downAfter: "0s", unstableAfter: "10s", upAfter: "1m", checks: [
+      { name: "L1", modbus: { host: "m", unit: 240, sunspec: "meter.PhVphA" }, measure: "voltage" },
+    ], ...extra }));
+
+  test("measure voltage: dip -> unstable after unstableAfter, back to normal -> up from unstable", async () => {
+    const { io, events, m, at } = measured();
+    await at(0);
+    io.volts = 199; // dip below 207 V, still supplied
+    await at(2);
+    await at(11);
+    expect(m.state).toBe("up");
+    await at(12);
+    expect(m.state).toBe("unstable");
+    expect(events[0]).toEqual({ event: "unstable", from: "up", reason: "L1 = 199 V", since: new Date(12 * S).toISOString() });
+    io.volts = 230;
+    await at(20);
+    io.volts = 255; // swell during recovery: wait starts over
+    await at(30);
+    io.volts = 231;
+    await at(40);
+    await at(99);
+    expect(m.state).toBe("unstable");
+    await at(100);
+    expect(events[1]).toEqual({ event: "up", from: "unstable", since: new Date(100 * S).toISOString() });
+  });
+
+  test("measure voltage: outage -> down; power back out of range -> unstable with downFor; then up", async () => {
+    const { io, events, at } = measured();
+    io.volts = 0;
+    await at(0);
+    io.volts = 190; // back, but low
+    await at(60);
+    await at(70);
+    expect(events[1]).toMatchObject({ event: "unstable", from: "down", downFor: "1m 10s", reason: "L1 = 190 V" });
+    io.volts = 229;
+    await at(80);
+    await at(140);
+    expect(events[2]).toEqual({ event: "up", from: "unstable", since: new Date(140 * S).toISOString() }); // downFor reported once
+  });
+
+  test("unstable -> down on an outage", async () => {
+    const { io, events, at } = measured();
+    io.volts = 260;
+    await at(0);
+    await at(10);
+    io.volts = 3;
+    await at(11);
+    expect(events.map((e) => [e.event, e.from])).toEqual([["unstable", "up"], ["down", "unstable"]]);
+  });
+
+  test("judge: regions and overrides", () => {
+    const f = { measure: "frequency" } as const;
+    const v = { measure: "voltage" } as const;
+    expect(judge(f, 49.9, gridLimits())).toBe("ok");
+    expect(judge(f, 49.4, gridLimits())).toBe("off");
+    expect(judge(f, 49.9, gridLimits("eu", { frequency: [49.95, 50.05] }))).toBe("off");
+    expect(judge(f, 60.1, gridLimits("na"))).toBe("ok");
+    expect(judge(f, 50, gridLimits("na"))).toBe("off");
+    expect(judge(v, 120, gridLimits("na"))).toBe("ok");
+    expect(judge(v, 112, gridLimits("na"))).toBe("off");
+    expect(judge(v, 4, gridLimits("na"))).toBe("fail");
+    expect(judge(v, 210, gridLimits("uk"))).toBe("off"); // UK: -6 % = 216.2 V
+    expect(judge(v, 210, gridLimits("eu"))).toBe("ok"); // EU: -10 % = 207 V
+    expect(judge(v, 100, gridLimits("jp-east"))).toBe("ok");
+    expect(judge(v, "x", gridLimits())).toBe("unknown");
+    expect(judge(v, 236, gridLimits("cn"))).toBe("off"); // China: +7 % = 235.4 V
+    expect(judge(f, 59.9, gridLimits("kr"))).toBe("ok");
+    expect(Object.keys(REGIONS)).toEqual(["eu", "uk", "au", "na", "nz", "cn", "in", "kr", "jp-east", "jp-west"]);
+  });
+
   test("fmtDuration", () => {
     expect(fmtDuration(0)).toBe("0s");
     expect(fmtDuration(65_000)).toBe("1m 5s");
@@ -178,6 +251,28 @@ describe("grid rules", () => {
     await sleep(60);
     expect(writes.at(-1)).toEqual(["house", "1/1/2", true, undefined]);
     e.stop();
+  });
+
+  test("up rules with from: only after an outage, not after an unstable spell", async () => {
+    const { e, writes } = engine([
+      { name: "back after outage", when: { type: "grid", event: "up", from: "down" }, then: [{ action: "write", ga: "1/1/1", value: true }] },
+      { name: "any up", when: { type: "grid", event: "up" }, then: [{ action: "write", ga: "1/1/2", value: true }] },
+    ]);
+    await e.onGrid({ event: "up", from: "unstable", since: "" });
+    expect(writes.map((w) => w[1])).toEqual(["1/1/2"]);
+    await e.onGrid({ event: "up", from: "down", downFor: "1m", since: "" });
+    expect(writes.map((w) => w[1])).toEqual(["1/1/2", "1/1/1", "1/1/2"]);
+  });
+
+  test("an unstable event cancels a staged grid-up rule", async () => {
+    const { e, writes } = engine([
+      { name: "heavy", when: { type: "grid", event: "up", for: "30ms" }, then: [{ action: "write", ga: "7/3/1", value: true }] },
+      { name: "warn", when: { type: "grid", event: "unstable" }, then: [{ action: "log", message: "unstable" }] },
+    ]);
+    await e.onGrid(up);
+    await e.onGrid({ event: "unstable", from: "up", reason: "f = 49.3 Hz", since: "" });
+    await sleep(50);
+    expect(writes).toEqual([]);
   });
 
   test("a running grid-up sequence is cancelled when the grid goes down again", async () => {
@@ -218,10 +313,11 @@ describe("validate grid", () => {
   test("ok", () => {
     expect(() => validate(base(cfg(), { if: { grid: "down" } }))).not.toThrow();
     expect(() => validate(base(cfg(), { when: { type: "grid", event: "up", for: "15m" } }))).not.toThrow();
+    expect(() => validate(base({ region: "na", limits: { voltage: [110, 127] }, checks: [{ ga: "0/7/1", measure: "voltage" }] }, { when: { type: "grid", event: "up", from: "down" }, if: { grid: "unstable" } }))).not.toThrow();
   });
   test("errors", () => {
     expect(() => validate(base(undefined))).toThrow(/grid trigger needs the top-level "grid"/);
-    expect(() => validate(base(cfg(), { when: { type: "grid", event: "gone" as never } }))).toThrow(/event: down or up/);
+    expect(() => validate(base(cfg(), { when: { type: "grid", event: "gone" as never } }))).toThrow(/event: down, up or unstable/);
     expect(() => validate(base({ checks: [] }))).toThrow(/at least one check/);
     expect(() => validate(base({ checks: [{ ga: "0/7/1" }] }))).toThrow(/needs value, above or below/);
     expect(() => validate(base({ checks: [{ ga: "0/7/9", value: true }] }))).toThrow(/must be listed in groupAddresses/);
@@ -229,8 +325,14 @@ describe("validate grid", () => {
     expect(() => validate(base({ checks: [{ modbus: { host: "x", sunspec: "meter.Volts" }, above: 1 }] }))).toThrow(/unknown sunspec point/);
     expect(() => validate(base({ every: "100ms", checks: cfg().checks }))).toThrow(/at least 1s/);
     expect(() => validate(base(cfg({ unreachable: "maybe" as never })))).toThrow(/unreachable must be down or ignore/);
-    expect(() => validate(base(cfg(), { if: { grid: "on" as never } }))).toThrow(/if.grid must be up or down/);
+    expect(() => validate(base(cfg(), { if: { grid: "on" as never } }))).toThrow(/if.grid must be up, unstable or down/);
     expect(() => validate(base({ checks: [{ modbus: { host: "x", register: 1 }, above: 1, maxAge: "1m" }] }))).toThrow(/maxAge only works with ga/);
     expect(() => validate(base({ checks: [{ ga: "0/7/1", value: true, maxAge: "1s" }] }))).toThrow(/at least 2s/);
+    expect(() => validate(base({ region: "mars", checks: [{ ga: "0/7/1", measure: "voltage" }] }))).toThrow(/grid.region must be one of: eu, uk, au, na, nz, cn, in, kr, jp-east, jp-west/);
+    expect(() => validate(base({ limits: { frequency: [50.2, 49.8] }, checks: [{ ga: "0/7/1", measure: "frequency" }] }))).toThrow(/low < high/);
+    expect(() => validate(base({ limits: { volts: [1, 2] }, checks: [{ ga: "0/7/1", measure: "frequency" }] }))).toThrow(/unknown field "volts"/);
+    expect(() => validate(base({ checks: [{ ga: "0/7/1", measure: "voltage", above: 200 }] }))).toThrow(/drop value\/above\/below/);
+    expect(() => validate(base({ checks: [{ ga: "0/7/1", measure: "power" }] }))).toThrow(/measure must be voltage or frequency/);
+    expect(() => validate(base(cfg(), { when: { type: "grid", event: "down", from: "down" } }))).toThrow(/from only works with event: up/);
   });
 });

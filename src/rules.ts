@@ -114,7 +114,7 @@ export function conditionsMet(
   loc?: Location,
   state?: StateLookup,
   home?: HomeLookup,
-  grid?: () => "up" | "down" | undefined,
+  grid?: () => "up" | "unstable" | "down" | undefined,
 ): boolean {
   if (!c) return true;
   if (c.grid && grid?.() !== c.grid) return false; // no monitor / unknown never matches
@@ -354,8 +354,8 @@ export class RuleEngine {
 
   /**
    * Called by the grid monitor on a state change. Rules for this event fire (after their `for`, if any);
-   * rules for the other event lose their pending `for` and their running actions are cancelled, so a staged
-   * "grid up" sequence never keeps switching loads on after the grid failed again.
+   * rules for the other events lose their pending `for` and their running actions are cancelled, so a staged
+   * "grid up" sequence never keeps switching loads on after the grid failed again or became unstable.
    */
   async onGrid(ev: GridEvent, now = new Date()) {
     const runs: Promise<void>[] = [];
@@ -368,6 +368,7 @@ export class RuleEngine {
         this.cancel(r, `grid is ${ev.event}`);
         continue;
       }
+      if (r.when.from !== undefined && r.when.from !== ev.from) continue; // e.g. "up after an outage" only
       if (r.when.for === undefined) {
         if (this.hit(r, now)) runs.push(this.fire(r, ev));
         continue;

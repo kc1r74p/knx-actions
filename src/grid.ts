@@ -1,25 +1,34 @@
-// Grid monitor: is mains power there? knx-actions, the network and KNX may run on a UPS, so a meter
-// (phase voltages, frequency via Modbus/SunSpec) or a KNX binary input on a grid-powered relay tells.
+// Grid monitor: is mains power there, and is it within spec? knx-actions, the network and KNX may run on a
+// UPS, so a meter (phase voltages, frequency via Modbus/SunSpec) or KNX values (a grid relay on a binary
+// input, an energy actuator's RMS voltage) tell.
 //
-// State machine, polled every `every`:
-//   up   -> down: any check failed for `downAfter` without a break        -> event "down"
-//   down -> up:   all checks passed for `upAfter` without a break (stable)  -> event "up"
-// A check that fails again while waiting to come back restarts the upAfter wait ("unstable").
+// Each check, each sample, is one of:
+//   ok      normal (inside the region's range for `measure` checks, or matching value/above/below)
+//   off     outside the normal range but supplied (measure checks only: voltage dip/swell, frequency off)
+//   fail    no supply: voltage below the outage level, plain check not matching, meter unreachable, stale GA
+//   unknown no value: proves nothing either way
+//
+// States, polled every `every`:
+//   any check fail for downAfter             -> down       (event "down")
+//   any check off (none fail) for unstableAfter -> unstable (event "unstable"; also when power returns out of spec)
+//   all checks ok for upAfter, no break      -> up         (event "up", from down or unstable)
 // Assumed up at start: a start during an outage reports "down" after downAfter, a start with grid never "up".
 
 import { parseDuration, type GridCheck, type GridConfig, type ModbusTarget } from "./config";
+import { gridLimits, type GridLimits } from "./gridlimits";
 import { matchesValue } from "./rules";
 import { modbusRead, sunspecRead } from "./modbus";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
-export type GridState = "up" | "down";
+export type GridState = "up" | "unstable" | "down";
 
-/** Handed to grid rules as placeholders: {{event}} {{reason}} {{downFor}} {{since}}. */
+/** Handed to grid rules as placeholders: {{event}} {{reason}} {{from}} {{downFor}} {{since}}. */
 export interface GridEvent {
   event: GridState;
-  reason?: string; // down: the failing check and its value
-  downFor?: string; // up: how long the outage lasted, e.g. "12m 5s"
+  reason?: string; // down / unstable: the failing or out-of-range check and its value
+  from?: GridState; // the state before
+  downFor?: string; // after an outage: how long it lasted, e.g. "12m 5s"
   since: string; // ISO time the new state began
 }
 
@@ -37,7 +46,12 @@ export interface GridIO extends GridKnx {
   now(): number;
 }
 
-type Result = { ok: true; value: unknown } | { ok: false; value?: unknown; reason: string } | { ok: undefined; value?: unknown; reason?: string };
+type Status = "ok" | "off" | "fail" | "unknown";
+interface Result {
+  status: Status;
+  value?: unknown;
+  reason?: string;
+}
 
 export const checkName = (c: GridCheck) =>
   c.name ?? (c.ga ? c.ga : c.modbus?.sunspec ? `${c.modbus.host} ${c.modbus.sunspec}` : `${c.modbus?.host} register ${c.modbus?.register}`);
@@ -54,6 +68,15 @@ export function fmtDuration(ms: number): string {
   return parts.filter(([n]) => n).map(([n, u]) => `${n}${u}`).join(" ") || "0s";
 }
 
+/** Judge one value: measure checks by the limits, plain checks by value/above/below. */
+export function judge(c: GridCheck, v: unknown, limits: GridLimits): Status {
+  if (c.measure === undefined) return matchesValue(c, v) ? "ok" : "fail";
+  if (typeof v !== "number") return "unknown";
+  if (c.measure === "voltage" && v < limits.outage) return "fail";
+  const [lo, hi] = limits[c.measure];
+  return v >= lo && v <= hi ? "ok" : "off";
+}
+
 const realIO = (knx: GridKnx): GridIO => ({
   readModbus: (c) => {
     const m = c.modbus!;
@@ -67,8 +90,10 @@ const realIO = (knx: GridKnx): GridIO => ({
 export class GridMonitor {
   private st: GridState = "up";
   private since: number;
-  private badSince?: number; // up: first failing sample of the current stretch
-  private goodSince?: number; // down: first sample of the current all-good stretch
+  private outageStart?: number; // when the last outage began (for downFor, also across down -> unstable -> up)
+  private failSince?: number; // first sample of the current stretch with a failing check
+  private offSince?: number; // first sample of the current stretch with an out-of-range check (none failing)
+  private goodSince?: number; // first sample of the current all-ok stretch
   private reason?: string;
   private results: Result[] = [];
   private started: number;
@@ -77,6 +102,8 @@ export class GridMonitor {
   private every: number;
   private downAfter: number;
   private upAfter: number;
+  private unstableAfter: number;
+  readonly limits: GridLimits;
   private io: GridIO;
 
   constructor(
@@ -88,11 +115,17 @@ export class GridMonitor {
     this.every = parseDuration(cfg.every ?? "2s")!;
     this.downAfter = parseDuration(cfg.downAfter ?? "5s")!;
     this.upAfter = parseDuration(cfg.upAfter ?? "1m")!;
+    this.unstableAfter = parseDuration(cfg.unstableAfter ?? "10s")!;
+    this.limits = gridLimits(cfg.region, cfg.limits);
     this.since = this.started = this.io.now();
   }
 
   get state(): GridState {
     return this.st;
+  }
+
+  private unreachable(reason: string): Result {
+    return (this.cfg.unreachable ?? "down") === "ignore" ? { status: "unknown", reason } : { status: "fail", reason };
   }
 
   private async check(c: GridCheck): Promise<Result> {
@@ -107,65 +140,71 @@ export class GridMonitor {
           this.lastRead.set(c, now);
           this.io.read(c.interface, c.ga).catch((e) => log.warn(`grid: read ${c.ga} failed: ${(e as Error).message}`));
         }
-        if (age > max) {
-          const reason = `${checkName(c)}: no value for ${fmtDuration(age)}`;
-          return (this.cfg.unreachable ?? "down") === "ignore" ? { ok: undefined, reason } : { ok: false, reason };
-        }
+        if (age > max) return this.unreachable(`${checkName(c)}: no value for ${fmtDuration(age)}`);
       }
       v = s?.value;
     } else
       try {
         v = await this.io.readModbus(c);
       } catch (e) {
-        if ((this.cfg.unreachable ?? "down") === "ignore") return { ok: undefined, reason: (e as Error).message };
-        return { ok: false, reason: `${checkName(c)} unreachable` };
+        return this.unreachable(`${checkName(c)} unreachable (${(e as Error).message})`);
       }
-    if (v === undefined) return { ok: undefined }; // unknown: neither proves nor disproves the grid
-    return matchesValue(c, v) ? { ok: true, value: v } : { ok: false, value: v, reason: `${checkName(c)} = ${JSON.stringify(v)}` };
+    if (v === undefined) return { status: "unknown" }; // neither proves nor disproves the grid
+    const status = judge(c, v, this.limits);
+    const unit = c.measure === "voltage" ? " V" : c.measure === "frequency" ? " Hz" : "";
+    return { status, value: v, ...(status !== "ok" && { reason: `${checkName(c)} = ${JSON.stringify(v)}${unit}` }) };
   }
 
   /** One sample of all checks; switches state and emits events. */
   async tick() {
     this.results = await Promise.all(this.cfg.checks.map((c) => this.check(c)));
     const now = this.io.now();
-    const bad = this.results.find((r) => r.ok === false) as { reason: string } | undefined;
-    const good = !bad && this.results.some((r) => r.ok === true);
-    if (this.st === "up") {
-      if (!bad) return void (this.badSince = undefined);
-      this.badSince ??= now;
-      if (now - this.badSince < this.downAfter) return;
-      this.switchTo("down", now, bad.reason);
-    } else {
-      if (bad) {
-        if (this.goodSince !== undefined) {
-          log.warn(`grid: unstable, ${bad.reason}; waiting ${fmtDuration(this.upAfter)} again`);
-          metrics.gridUnstable.inc();
-        }
-        this.goodSince = undefined;
-        this.reason = bad.reason;
-        return;
-      }
-      if (!good) return; // only unknowns: no evidence either way
-      if (this.goodSince === undefined) {
-        this.goodSince = now;
-        if (this.upAfter) log.info(`grid: checks pass again, up if stable for ${fmtDuration(this.upAfter)}`);
-      }
-      if (now - this.goodSince < this.upAfter) return;
-      this.switchTo("up", now);
+    const fail = this.results.find((r) => r.status === "fail");
+    const off = this.results.find((r) => r.status === "off");
+    const good = !fail && !off && this.results.some((r) => r.status === "ok");
+
+    // stretches: each starts at its first sample and ends at the first sample without it
+    this.failSince = fail ? (this.failSince ?? now) : undefined;
+    this.offSince = off && !fail ? (this.offSince ?? now) : undefined;
+    if (!good && this.goodSince !== undefined && this.st !== "up" && (fail || off)) {
+      log.warn(`grid: recovery interrupted, ${(fail ?? off)!.reason}; waiting ${fmtDuration(this.upAfter)} again`);
+      metrics.gridRecoveryRestarts.inc();
     }
+    if (!good && (fail || off)) this.goodSince = undefined; // only unknowns keep a running recovery wait
+    if (fail || off) this.reason = (fail ?? off)!.reason;
+
+    if (fail) {
+      if (this.st !== "down" && now - this.failSince! >= this.downAfter) this.switchTo("down", now);
+      return;
+    }
+    if (off) {
+      if (this.st !== "unstable" && now - this.offSince! >= this.unstableAfter) this.switchTo("unstable", now);
+      return;
+    }
+    if (!good || this.st === "up") return; // only unknowns: no evidence; or nothing to recover from
+    if (this.goodSince === undefined) {
+      this.goodSince = now;
+      if (this.upAfter) log.info(`grid: checks normal again, up if stable for ${fmtDuration(this.upAfter)}`);
+    }
+    if (now - this.goodSince >= this.upAfter) this.switchTo("up", now);
   }
 
-  private switchTo(st: GridState, now: number, reason?: string) {
-    const ev: GridEvent = { event: st, since: new Date(now).toISOString() };
-    if (st === "down") ev.reason = reason;
-    else ev.downFor = fmtDuration(now - this.since);
+  private switchTo(st: GridState, now: number) {
+    const ev: GridEvent = { event: st, from: this.st, since: new Date(now).toISOString() };
+    if (st === "down") this.outageStart = now;
+    else if (this.outageStart !== undefined) {
+      ev.downFor = fmtDuration(now - this.outageStart); // power is back (in spec or not)
+      this.outageStart = undefined;
+    }
+    if (st !== "up") ev.reason = this.reason;
+    else this.reason = undefined;
     this.st = st;
     this.since = now;
-    this.reason = reason;
-    this.badSince = this.goodSince = undefined;
+    this.goodSince = undefined;
     metrics.gridEvents.inc({ event: st });
-    if (st === "down") log.warn(`grid: DOWN (${reason})`);
-    else log.info(`grid: up again, stable for ${fmtDuration(this.upAfter)} (outage ${ev.downFor})`);
+    if (st === "down") log.warn(`grid: DOWN (${ev.reason})`);
+    else if (st === "unstable") log.warn(`grid: UNSTABLE (${ev.reason})${ev.downFor ? `, back after ${ev.downFor} but out of range` : ""}`);
+    else log.info(`grid: up, stable for ${fmtDuration(this.upAfter)} (was ${ev.from}${ev.downFor ? `, outage ${ev.downFor}` : ""})`);
     this.onEvent(ev);
   }
 
@@ -188,8 +227,9 @@ export class GridMonitor {
       state: this.st,
       since: new Date(this.since).toISOString(),
       ...(this.reason && { reason: this.reason }),
-      ...(this.st === "down" && this.goodSince !== undefined && { upInSeconds: Math.ceil((this.goodSince + this.upAfter - this.io.now()) / 1000) }),
-      checks: this.cfg.checks.map((c, i) => ({ name: checkName(c), value: this.results[i]?.value, ok: this.results[i]?.ok })),
+      ...(this.st !== "up" && this.goodSince !== undefined && { upInSeconds: Math.ceil((this.goodSince + this.upAfter - this.io.now()) / 1000) }),
+      limits: this.limits,
+      checks: this.cfg.checks.map((c, i) => ({ name: checkName(c), value: this.results[i]?.value, status: this.results[i]?.status })),
     };
   }
 }

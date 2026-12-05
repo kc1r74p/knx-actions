@@ -137,7 +137,7 @@ Details and options: [cli/README.md](cli/README.md).
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
 - [Presence](#presence-who-is-home): `if.home` / `if.away`, who is home, from the LAN's ARP table
-- [Grid monitor](#grid-monitor-power-outages): `grid` trigger and `if.grid`, act on power outages and a stable return
+- [Grid monitor](#grid-monitor-power-outages): `grid` trigger and `if.grid`, power outages, out-of-spec voltage/frequency per region, a stable return
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
 - [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
@@ -224,11 +224,11 @@ rules:
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
-| `when` grid | `event`: `down` \| `up`, `for` (only after the state lasted that long; staged reconnect). See [Grid monitor](#grid-monitor-power-outages). |
+| `when` grid | `event`: `down` \| `unstable` \| `up`, `from` (up only: `down` \| `unstable`), `for` (only after the state lasted that long; staged reconnect). See [Grid monitor](#grid-monitor-power-outages). |
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
 | `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| down` ([grid monitor](#grid-monitor-power-outages)). All must hold. |
-| `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `value` / `above` / `below` = grid OK, `name`), `every` (`2s`), `downAfter` (`5s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)). All must hold. |
+| `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -371,25 +371,30 @@ networks:
 ### Grid monitor (power outages)
 
 knx-actions, the network and the KNX power supply can run on a UPS. Then rules can react when **mains power
-fails** and when it's **back and stable**: send an alert, switch to emergency lighting, shut down a NAS, and
-bring loads back one step at a time instead of all at once.
+fails**, when it's **out of spec** (voltage dips/swells, frequency off), and when it's **back and stable**:
+send an alert, switch to emergency lighting, shut down a NAS, keep heavy loads off, and bring loads back one
+step at a time instead of all at once.
 
-The `grid` block watches one or more **checks**. A check is a value (a meter's phase voltage or frequency via
-[Modbus / SunSpec](#modbus-tcp), or a KNX group address such as the RMS voltage of a switch actuator with
-energy measurement) and what "grid OK" looks like:
+The `grid` block watches one or more **checks**: a meter's phase voltage or frequency via
+[Modbus / SunSpec](#modbus-tcp), or a KNX group address such as the RMS voltage of a switch actuator with energy
+measurement or a relay on a binary input. With `measure: voltage | frequency` a check is judged by the normal
+ranges of your **region**; other checks say themselves what "grid OK" looks like (`value` / `above` / `below`):
 
 ```yaml
 grid:
+  region: eu                   # normal ranges, see the table below (default eu)
+  # limits: { frequency: [49.8, 50.2] }   # override single ranges
   every: 2s                    # how often the checks are read (default)
-  downAfter: 5s                # a check failing this long = grid down (default)
-  upAfter: 1m                  # all checks OK this long, without a break = grid up again (default)
+  downAfter: 5s                # a check failing this long = down (default)
+  unstableAfter: 10s           # a measure out of its normal range this long = unstable (default)
+  upAfter: 1m                  # all checks normal this long, without a break = up again (default)
   checks:
-    - { name: L1, modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.PhVphA, timeout: 1s }, above: 195, below: 253 }
-    - { name: L2, modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.PhVphB, timeout: 1s }, above: 195, below: 253 }
-    - { name: L3, modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.PhVphC, timeout: 1s }, above: 195, below: 253 }
-    - { name: frequency, modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.Hz, timeout: 1s }, above: 49, below: 51 }
+    - { name: L1, modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.PhVphA, timeout: 1s }, measure: voltage }
+    - { name: L2, modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.PhVphB, timeout: 1s }, measure: voltage }
+    - { name: L3, modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.PhVphC, timeout: 1s }, measure: voltage }
+    - { name: frequency, modbus: { host: 192.168.1.70, unit: 240, sunspec: meter.Hz, timeout: 1s }, measure: frequency }
+    - { name: L1 actuator, ga: 0/7/2, measure: voltage, maxAge: 3m }   # RMS voltage of an energy actuator, DPT 14.027
     - { name: grid relay, ga: 0/7/1, value: true }   # binary input on a relay powered from the grid (not the UPS)
-    - { name: L1 actuator, ga: 0/7/2, above: 195, below: 253, maxAge: 3m }   # RMS voltage of an energy actuator, DPT 14.027
 
 rules:
   - name: Power outage -> alert and emergency light
@@ -398,13 +403,19 @@ rules:
       - { action: write, ga: 1/9/1, value: true }                       # emergency lighting (on the UPS)
       - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Power outage: {{reason}}" }
 
+  - name: Grid out of spec -> alert
+    when: { type: grid, event: unstable }
+    cooldown: 30m
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Grid unstable: {{reason}}" }
+
   - name: NAS shutdown after 10 minutes without power
     when: { type: grid, event: down, for: 10m }
     then:
       - { action: webhook, url: "http://192.168.1.20:8080/shutdown", method: POST }
 
-  - name: Grid back (stable for 1 min) -> alert, lights back to normal
-    when: { type: grid, event: up }
+  - name: Power back after an outage (stable for 1 min) -> alert, lights back to normal
+    when: { type: grid, event: up, from: down }
     then:
       - { action: write, ga: 1/9/1, value: false }
       - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Power is back after {{downFor}}" }
@@ -415,42 +426,74 @@ rules:
       - { action: write, ga: 7/6/2, value: false, verify: { ga: 7/6/12 } }
 ```
 
-- **Down:** any check fails (out of range, or a meter that doesn't answer) for `downAfter` without a break.
-- **Up (stability):** *all* checks pass for `upAfter` without a break. If a check fails again while waiting,
-  the wait starts over (logged as unstable, `knx_actions_grid_unstable_total`). Grid codes for PV inverters
-  wait in a similar way (about a minute in range) before they reconnect; for heavy loads, wait longer with `for`.
+**States and events:**
+
+| State / event | When |
+| --- | --- |
+| `down` | any check **fails** for `downAfter` without a break: a voltage below the region's outage level, a plain check that doesn't match, a meter that doesn't answer, a stale GA |
+| `unstable` | no check fails, but a `measure` check is **outside its normal range** for `unstableAfter`: voltage dip or swell, frequency off. Also when power comes back out of range after an outage. |
+| `up` | **all** checks normal for `upAfter` without a break (from `down` or `unstable`). A check failing or leaving its range while waiting restarts the wait (logged, `knx_actions_grid_recovery_restarts_total`). |
+
+**Normal ranges per region** (`measure` checks; phase voltage, line to neutral):
+
+| `region` | Voltage normal | Frequency normal | Outage below | Basis |
+| --- | --- | --- | --- | --- |
+| `eu` (default) | 207–253 V (230 V ±10 %) | 49.5–50.5 Hz (±1 %) | 11.5 V (5 %) | EN 50160 |
+| `uk` | 216.2–253 V (230 V +10/−6 %) | 49.5–50.5 Hz | 11.5 V | ESQCR |
+| `au` | 216.2–253 V (230 V +10/−6 %) | 49.5–50.5 Hz | 11.5 V | AS 60038; frequency typical |
+| `na` | 114–126 V (120 V ±5 %, per leg) | 59.5–60.5 Hz | 6 V | ANSI C84.1 Range A; frequency typical |
+| `nz` | 216.2–243.8 V (230 V ±6 %) | 49.8–50.2 Hz | 11.5 V | frequency typical |
+| `cn` | 198–235.4 V (220 V +7/−10 %) | 49.8–50.2 Hz (±0.2 Hz) | 11 V | GB/T 12325, GB/T 15945 |
+| `in` | 216.2–243.8 V (230 V ±6 %) | 49.5–50.5 Hz | 11.5 V | frequency typical (the grid code's operating band is tighter) |
+| `kr` | 207–233 V (220 V ±13 V) | 59.8–60.2 Hz (±0.2 Hz) | 11 V | |
+| `jp-east` | 95–107 V (101 V ±6 V) | 49.5–50.5 Hz | 5 V | frequency typical |
+| `jp-west` | 95–107 V (101 V ±6 V) | 59.5–60.5 Hz | 5 V | frequency typical |
+
+Other countries: pick the region with the same nominal voltage and frequency and set `limits`. These are the
+supply-quality limits as published for the region; frequency bands marked *typical* have no single
+standard. Your grid operator's rules win. Check them, and override with `limits`, e.g. a tighter frequency band
+(`frequency: [49.8, 50.2]`), 240 V legs in North America (`voltage: [228, 252]`) or a 400 V line-to-line meter
+value (`voltage: [360, 440]`). Measuring at the meter, voltage drop inside the house doesn't count.
+
 - **`for` on the trigger** fires only after the state lasted that much longer: `up` + `for: 15m` = 15 minutes
   after the grid counted as up, so 16 minutes stable with the default `upAfter`. Use it to **stage the return**:
   lights first, then blinds, heavy loads last, so not everything starts at once (inrush current, a weak grid
-  right after an outage).
-- **A new outage cancels the return:** when the grid goes down, pending `for` timers of `up` rules are dropped
-  and their running actions (e.g. waiting in a `delay`) are cancelled, and the other way round. A staged return
-  can't keep switching loads on into the next outage. Still prefer `for` over `delay` for steps.
-- **`if: { grid: up }`** keeps rules quiet on battery: add it to every rule that switches a heavy load, so a PV
-  or schedule trigger doesn't start the heat pump while the house runs on the UPS. Without a monitor, `if.grid`
-  never matches.
+  right after an outage). Grid codes for PV inverters wait in a similar way (about a minute in range) before they
+  reconnect; for heavy loads, wait longer.
+- **`from` on `up`** picks where the grid came back from: `from: down` only after an outage, `from: unstable` only
+  after bad quality. Without it, both.
+- **A state change cancels the others:** when the grid goes down or becomes unstable, pending `for` timers of `up`
+  rules are dropped and their running actions (e.g. waiting in a `delay`) are cancelled, and so on for each
+  event. A staged return can't keep switching loads on into the next outage or a bad spell. Still prefer `for`
+  over `delay` for steps.
+- **`if: { grid: up }`** keeps rules quiet on battery **and** while the grid is unstable: add it to every rule that
+  switches a heavy load. `if.grid` also takes `unstable` or `down`. Without a monitor, `if.grid` never matches.
 - **Voltage from KNX:** switch actuators with energy measurement (e.g. MDT) can send the channel's **RMS
-  voltage** on the bus (DPT 14.027, V). List the GA in `groupAddresses` with `dpt: "14.027"` and check it with
-  `above`/`below`. Such actuators run on bus power, so with a UPS-backed KNX supply they keep talking during an
-  outage: they send 0 V, or they stop sending. **`maxAge`** covers the second case: a value older than that
+  voltage** on the bus (DPT 14.027, V). List the GA in `groupAddresses` with `dpt: "14.027"` and use
+  `measure: voltage`. Such actuators run on bus power, so with a UPS-backed KNX supply they keep talking during
+  an outage: they send 0 V, or they stop sending. **`maxAge`** covers the second case: a value older than that
   counts as failing, like a meter that doesn't answer (`unreachable`). At half of `maxAge` knx-actions sends a
   read to the GA. Set the actuator in ETS to send the voltage on change and **cyclically** (e.g. every minute),
   and `maxAge` to at least twice that period. A GA not seen yet gets `maxAge` from the start before it counts
-  as stale (KNX may still be connecting).
+  as stale (KNX may still be connecting). How fast a dip shows up depends on the actuator's send settings.
 - **Unreachable meter:** a meter is usually powered by the grid, so by default a modbus check that doesn't
   answer counts as failing (`unreachable: down`). Set a short `timeout` (`1s`) on the checks. If the meter or the
   network in between is not reliable, use `unreachable: ignore` and add a second kind of check (the grid relay).
 - **Unknown values prove nothing:** a GA without a known value, or a SunSpec point the meter doesn't
-  implement, neither fails a check nor lets the grid come back on its own; at least one check must pass.
+  implement, neither fails a check nor lets the grid come back on its own; at least one check must be normal.
+- **Short events are missed:** checks are sampled every `every` (2 s), and meters often average over a period.
+  Dips of a few milliseconds that trip devices won't show up; this is for outages and lasting quality problems,
+  not a power quality analyser.
 - **At start the grid counts as up:** a start during an outage reports `down` after `downAfter`; a start with
   power doesn't fire `up`.
 - **What must be on the UPS:** the machine running knx-actions, the network switch (and the router, for
   alerts over the internet), the KNX power supply and IP interface, the actuators you want to switch, and the
   Modbus gateway if the meter's voltage should still be read during the outage.
-- **Placeholders:** `{{event}}` (`down` / `up`), `{{reason}}` (down: e.g. `L1 = 0` or `L1 unreachable`),
-  `{{downFor}}` (up: outage duration, e.g. `12m 5s`), `{{since}}`.
-- `/status` shows `grid`: state, since when, the reason, each check's last value, and while waiting to come
-  back, `upInSeconds`.
+- **Placeholders:** `{{event}}` (`down` / `unstable` / `up`), `{{from}}` (the state before), `{{reason}}`
+  (down/unstable: e.g. `L1 = 0 V`, `frequency = 49.3 Hz`, `L1 unreachable (...)`), `{{downFor}}` (outage duration,
+  e.g. `12m 5s`, on the first event after an outage), `{{since}}`.
+- `/status` shows `grid`: state, since when, the reason, the limits in use, each check's last value and status
+  (`ok` / `off` / `fail` / `unknown`), and while waiting to come back, `upInSeconds`.
 
 ### Delays and run mode
 
@@ -550,7 +593,7 @@ still switches off if the meter stops sending or knx-actions is down. See [safet
 
 Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
 telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
-http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}` (`{{sunspec}}` instead of `{{register}}` with SunSpec), grid triggers `{{event}} {{reason}} {{downFor}} {{since}}`,
+http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}` (`{{sunspec}}` instead of `{{register}}` with SunSpec), grid triggers `{{event}} {{from}} {{reason}} {{downFor}} {{since}}`,
 and `increase` triggers add `{{increase}} {{baseline}}`.
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
 as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
@@ -1038,7 +1081,7 @@ by mistake wears contactors and compressors, trips fuses and can overheat things
   An unknown lock state never matches, so the rule stays off until the lock state is known.
 - **Stagger big loads:** a `delay: 30s` between switching two of them on, instead of both at once.
 - **Not on battery:** with a [grid monitor](#grid-monitor-power-outages), add `if: { grid: up }` so heavy loads never
-  start while the house runs on a UPS or battery, and bring them back last after an outage (`event: up, for: 15m`).
+  start while the house runs on a UPS or battery or the grid is out of spec, and bring them back last after an outage (`event: up, for: 15m`).
 - **Try new rules with a `log` action first**, then switch the real load.
 
 **Heat pumps have no common API.** Each brand has its own Modbus register list, often only through a gateway
@@ -1425,9 +1468,10 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 | `knx_actions_interface_connected` | `interface` | gauge, 1/0 |
 | `knx_actions_mqtt_connected` | | gauge, 1/0 (only with MQTT) |
 | `knx_actions_presence_home` | `person` | gauge, 1/0 (only with `presence`) |
-| `knx_actions_grid_up` | | gauge, 1/0 (only with `grid`) |
-| `knx_actions_grid_events_total` | `event` | grid state changes, `down` / `up` |
-| `knx_actions_grid_unstable_total` | | grid came back but failed again before `upAfter` |
+| `knx_actions_grid_up` | | gauge, 1 when up and in spec, else 0 (only with `grid`) |
+| `knx_actions_grid_state` | `state` | gauge, 1 for the current state (`up` / `unstable` / `down`) |
+| `knx_actions_grid_events_total` | `event` | grid state changes, `down` / `unstable` / `up` |
+| `knx_actions_grid_recovery_restarts_total` | | recovery interrupted before `upAfter` (wait restarted) |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_start_time_seconds` | | gauge |
 

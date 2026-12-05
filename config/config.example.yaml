@@ -50,20 +50,24 @@ presence:
     anna: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]   # phone, watch
     ben:  ["aa:bb:cc:dd:ee:03"]
 
-# Optional: grid monitor for power outages (knx-actions, network and KNX on a UPS). Grid down when a check
-# fails for downAfter; up again only when all checks pass for upAfter without a break (stable).
+# Optional: grid monitor (knx-actions, network and KNX on a UPS). down: a check fails for downAfter (outage);
+# unstable: a measure check outside the region's normal range for unstableAfter; up: all checks normal for
+# upAfter without a break (stable).
 grid:
+  region: eu            # normal ranges: eu (EN 50160: 207-253 V, 49.5-50.5 Hz), uk, au, na, nz, cn, in, kr, jp-east, jp-west
+  # limits: { frequency: [49.8, 50.2] }   # override single ranges; your grid operator's rules win
   # every: 2s
   # downAfter: 5s
+  # unstableAfter: 10s
   # upAfter: 1m
   # unreachable: down   # a meter that doesn't answer counts as failing (it's usually grid-powered); or: ignore
   checks:
-    - { name: L1, modbus: { host: 192.168.1.72, unit: 240, sunspec: meter.PhVphA, timeout: 1s }, above: 195, below: 253 }
-    - { name: frequency, modbus: { host: 192.168.1.72, unit: 240, sunspec: meter.Hz, timeout: 1s }, above: 49, below: 51 }
+    - { name: L1, modbus: { host: 192.168.1.72, unit: 240, sunspec: meter.PhVphA, timeout: 1s }, measure: voltage }
+    - { name: frequency, modbus: { host: 192.168.1.72, unit: 240, sunspec: meter.Hz, timeout: 1s }, measure: frequency }
     - { name: grid relay, ga: 0/7/1, value: true }   # binary input on a relay powered from the grid, not the UPS
     # RMS voltage from a switch actuator with energy measurement (e.g. MDT), DPT 14.027. maxAge: a value older
     # than that counts as failing (the actuator may stop sending in an outage); set it to send cyclically.
-    - { name: L1 actuator, ga: 0/7/2, above: 195, below: 253, maxAge: 3m }
+    - { name: L1 actuator, ga: 0/7/2, measure: voltage, maxAge: 3m }
 
 # Datapoint types per group address (from your ETS project). Needed to decode values and to write.
 groupAddresses:
@@ -266,8 +270,14 @@ rules:
       - { action: write, ga: 1/9/1, value: true }
       - { action: webhook, url: *ntfy, body: "Power outage: {{reason}}" }
 
-  - name: Power back (stable 1 min) - alert
-    when: { type: grid, event: up }
+  - name: Grid out of spec - alert
+    when: { type: grid, event: unstable }
+    cooldown: 30m
+    then:
+      - { action: webhook, url: *ntfy, body: "Grid unstable: {{reason}}" }
+
+  - name: Power back after an outage (stable 1 min) - alert
+    when: { type: grid, event: up, from: down }
     then:
       - { action: write, ga: 1/9/1, value: false }
       - { action: webhook, url: *ntfy, body: "Power is back after {{downFor}}" }
