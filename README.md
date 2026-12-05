@@ -804,16 +804,6 @@ Meant to run without a maintainer:
   in [ci.yml](.github/workflows/ci.yml); pin to a recent version or a series tag like `0.1`, not an old one.
 - **License guard:** an update that pulls in a non-permissive license fails `bun run licenses`, so it isn't merged.
 
-**One-time setup on GitHub** (repository *Settings*):
-
-1. *Code security*: enable **Dependabot alerts** and **Dependabot security updates** (security fixes then come
-   immediately instead of weekly, and go through the same auto-merge).
-2. Optional but recommended, *Secrets and variables → Dependabot*: add `AUTOMERGE_TOKEN`, a fine-grained personal
-   access token for this repository with read/write on *Contents*, *Pull requests* and *Workflows*. Without it,
-   GitHub Actions updates (they change `.github/workflows`) can't be merged automatically and get a comment
-   instead, and other merges are released by the daily run rather than immediately.
-3. After the first release: make the `knx-actions` image and chart packages **public** (*Packages*).
-
 Things that still need a person: held major updates, a failing CI run (Dependabot rebases and retries, but a real
 break needs a fix), and renewing `AUTOMERGE_TOKEN` before it expires.
 

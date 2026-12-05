@@ -95,7 +95,7 @@ jobs:
             exit 0
           fi
           if ! gh pr merge "$PR" --squash --delete-branch; then
-            gh pr comment "$PR" --body "CI is green but auto-merge failed. Updates that change .github/workflows need the AUTOMERGE_TOKEN Dependabot secret (see README, Maintenance). Please merge by hand."
+            gh pr comment "$PR" --body "CI is green but auto-merge failed. Updates that change .github/workflows need the AUTOMERGE_TOKEN Dependabot secret (see the automerge job comment in .github/workflows/ci.yml). Please merge by hand."
             exit 1
           fi
 
