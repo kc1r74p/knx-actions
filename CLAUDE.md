@@ -31,7 +31,7 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/presence.ts` – `Presence`: `if.home`/`if.away` from `/proc/net/arp` (probe last known IPs via UDP, sweep the local subnet every 5 min while a device is missing). Home = any device seen within `awayAfter`; everyone home for `awayAfter` after start; unreadable table → away. IO injected (`PresenceIO`) for tests.
 - `src/grid.ts` – `GridMonitor`: polls `grid.checks` (modbus/SunSpec values or GAs via `hub.stateAt`; `maxAge` on GA checks: stale = failing, read at half), states up/unstable/down: a failing check for `downAfter` → down, a `measure` check outside the region range (`src/gridlimits.ts`, pure: eu/uk/au/na/nz/cn/in/kr/jp, `limits` overrides) for `unstableAfter` → unstable, all normal for `upAfter` → up (wait restarts on fail/off); assumed up at start. `RuleEngine.onGrid()` fires `type: grid` rules (`for` = staged timer, `from` filter on up) and cancels pending timers + running actions of the other events; `if.grid` via `ActionContext.grid`. IO injected (`GridIO`) for tests.
 - `src/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
-- `src/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behaviour that can fail should get a counter.
+- `src/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behavior that can fail should get a counter.
 - `src/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
 - `src/index.ts` – wiring (builds the `ActionContext` from hub + mqtt) + HTTP (`/healthz`, `/status`, `/metrics`).
 - `cli/` – standalone `.knxproj` → YAML importer (own package.json, not in the Docker image; `cd cli && bun test`).
@@ -42,10 +42,11 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 ## Conventions
 
 - Keep it minimal: no new runtime deps without a strong reason; hand-written validation, no schema libs.
+- US English in all docs, comments, log and error messages (behavior, color, canceled, analyzer, fulfill). Existing identifiers like the metric `knx_actions_rule_cancelled_total` keep their names.
 - The project is MIT: new dependencies must be permissively licensed (MIT/ISC/BSD/Apache-2.0/...). No GPL/LGPL/AGPL/SSPL. Check with `bun run licenses`.
 - New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in README, update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
 - New config fields must be validated in `validate()` and documented in the README tables.
-- Rule engine and actions must stay testable without KNX: inject behaviour via `ActionContext`; test with stubs/fakes (see `src/verify.test.ts`).
+- Rule engine and actions must stay testable without KNX: inject behavior via `ActionContext`; test with stubs/fakes (see `src/verify.test.ts`).
 - Config is YAML, maintained by humans: keep `config.example.yaml` commented. Docs/examples use YAML; quote `{{placeholders}}`, `${VAR}` inside `{ }`, colors (`"#ff0000"`) and DPTs (`"1.001"`). `parseConfig()` rejects unquoted `{{...}}` (YAML turns it into a `[object Object]` key).
 - `${VAR}` in any config string is replaced from the environment at load (`substituteEnv`). Never put real secrets in examples; use `${VAR}`.
 - Durations in config are strings like `"5s"`, `"30m"`, `"1h30m"` → `parseDuration()`.
@@ -69,9 +70,9 @@ Full notes: `node_modules/knxultimate/AGENTS.md`. The important ones:
 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for every commit and PR title (history before the switch isn't rewritten):
 
 - Format: `<type>(<scope>): <subject>`, scope optional. Subject: imperative, lower case, no period, ≤ 72 chars. Body: what and why, wrapped at 72.
-- Types: `feat` (new behaviour/config), `fix` (bug), `docs` (README, CLAUDE.md, comments only), `refactor`, `perf`, `test`, `build` (Dockerfile, deps, package.json), `ci` (workflows, Dependabot), `chore` (anything else), `revert`.
+- Types: `feat` (new behavior/config), `fix` (bug), `docs` (README, CLAUDE.md, comments only), `refactor`, `perf`, `test`, `build` (Dockerfile, deps, package.json), `ci` (workflows, Dependabot), `chore` (anything else), `revert`.
 - Scopes: the area touched, e.g. `rules`, `config`, `actions`, `knx`, `mqtt`, `poll`, `modbus`, `sunspec`, `grid`, `presence`, `hue`, `wled`, `wol`, `metrics`, `cli`, `helm`, `docker`, `deps`. One scope; leave it out when a change spans many.
-- Breaking changes (config field renamed/removed, changed defaults, renamed metrics, changed rule behaviour): `!` after the type/scope **and** a `BREAKING CHANGE: <what to do>` footer.
+- Breaking changes (config field renamed/removed, changed defaults, renamed metrics, changed rule behavior): `!` after the type/scope **and** a `BREAKING CHANGE: <what to do>` footer.
 - Trailers (`Co-Authored-By: ...`) go in the footer, after a blank line.
 - PR titles use the same format: PRs are squash-merged (merge commits are off), so the title becomes the commit on `main`. Rebase merge is allowed for PRs whose commits are all conventional. Branch names `<type>/<short-desc>`, e.g. `feat/grid-unstable`.
 - Dependabot is configured to match (`chore(deps)`, `chore(deps-dev)`, `chore(cli)`, `build(deps)`, `ci(deps)`).

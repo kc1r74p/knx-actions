@@ -62,7 +62,7 @@ jobs:
   # Dependabot PRs merge themselves when test + build pass. Policy:
   #   patch/minor: always. major: GitHub Actions, Docker base image and dev dependencies too;
   #   major updates of runtime dependencies (knxultimate, mqtt, ...) get a comment and wait for a human,
-  #   because tests can't catch every behaviour change against real KNX hardware.
+  #   because tests can't catch every behavior change against real KNX hardware.
   #   To merge those as well, set HOLD_RUNTIME_MAJORS to "false".
   # Optional Dependabot secret AUTOMERGE_TOKEN (fine-grained PAT: contents + pull requests + workflows, read/write):
   #   - needed to merge updates that touch .github/workflows (GitHub Actions bumps): GITHUB_TOKEN may not;

@@ -354,7 +354,7 @@ export class RuleEngine {
 
   /**
    * Called by the grid monitor on a state change. Rules for this event fire (after their `for`, if any);
-   * rules for the other events lose their pending `for` and their running actions are cancelled, so a staged
+   * rules for the other events lose their pending `for` and their running actions are canceled, so a staged
    * "grid up" sequence never keeps switching loads on after the grid failed again or became unstable.
    */
   async onGrid(ev: GridEvent, now = new Date()) {
@@ -387,7 +387,7 @@ export class RuleEngine {
   private cancel(rule: Rule, why: string) {
     const runs = this.running.get(rule.name);
     for (const old of runs ?? []) {
-      log.info(`rule "${rule.name}": run cancelled (${why})`);
+      log.info(`rule "${rule.name}": run canceled (${why})`);
       metrics.ruleCancelled.inc({ rule: rule.name });
       old.abort();
       runs!.delete(old);
@@ -418,7 +418,7 @@ export class RuleEngine {
           await runAction(a, this.ctx, trigger, ac.signal);
           metrics.actions.inc({ action: a.action, result: "ok" });
         } catch (e) {
-          if (ac.signal.aborted) return; // cancelled while waiting: not an error
+          if (ac.signal.aborted) return; // canceled while waiting: not an error
           metrics.actions.inc({ action: a.action, result: "error" });
           log.error(`rule "${rule.name}" action ${a.action} failed: ${(e as Error).message}`);
         }

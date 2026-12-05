@@ -295,7 +295,7 @@ rules:
       - { action: write, ga: 1/9/1, value: false }
       - { action: webhook, url: *ntfy, body: "Power is back after {{downFor}}" }
 
-  - name: Power stable for 15 min - heavy loads allowed again   # staged: cancelled if the grid fails again
+  - name: Power stable for 15 min - heavy loads allowed again   # staged: canceled if the grid fails again
     when: { type: grid, event: up, for: 15m }
     then:
       - { action: log, message: "grid stable for 15 min, heavy loads may start" }

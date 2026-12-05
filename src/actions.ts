@@ -29,13 +29,13 @@ export interface ActionContext {
   grid?(): "up" | "unstable" | "down" | undefined;
 }
 
-/** Resolves after ms, rejects early when the signal aborts (the rule run was cancelled). */
+/** Resolves after ms, rejects early when the signal aborts (the rule run was canceled). */
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new Error("cancelled"));
+    if (signal?.aborted) return reject(new Error("canceled"));
     const onAbort = () => {
       clearTimeout(timer);
-      reject(new Error("cancelled"));
+      reject(new Error("canceled"));
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
@@ -47,7 +47,7 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 /**
  * `trigger` feeds {{placeholders}}; onFail adds {{error}} on top of the original event.
- * `signal` aborts a delay when the rule run is cancelled.
+ * `signal` aborts a delay when the rule run is canceled.
  */
 export async function runAction(a: Action, ctx: ActionContext, trigger?: TriggerEvent | { error: string }, signal?: AbortSignal) {
   // default to the interface the telegram came from
