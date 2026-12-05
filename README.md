@@ -150,7 +150,8 @@ Details and options: [cli/README.md](cli/README.md).
 - [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
 - [MQTT](#mqtt): triggers, actions, mirroring the bus to a broker
 - [Home Assistant](#home-assistant): working together over MQTT and webhooks
-- [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, energy meters
+- [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, energy meters; SunSpec points by name
+- [Recipes: heat pumps and PV](#recipes-heat-pumps-and-pv): safety with heavy loads, SG Ready via a KNX actuator, heating rod on PV surplus, Fronius Solar API
 - [Wake-on-LAN](#wake-on-lan): wake PCs, NAS and media players
 - [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota): recipes, no extra integration needed
 - [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp
@@ -223,7 +224,7 @@ rules:
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
-| `when` modbus | `host`, `register`, `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
+| `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)). All must hold. |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
@@ -413,13 +414,21 @@ current. `above`/`below` work on power right away. For the counter and for "how 
     increase: 500
     since: { ga: 7/4/11, value: true }                     # counting restarts when the channel switches on
   then:
-    - { action: write, ga: 7/4/11, value: false }
+    - action: write
+      ga: 7/4/11
+      value: false
+      verify:                                              # check the channel's status object, retry, else alert
+        ga: 7/4/13
+        onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Bathroom heater did NOT switch off: {{error}}" }]
 
 - name: Washing machine finished
   when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # channel power, W (DPT 14.056)
   then:
     - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washing machine is done" }
 ```
+
+For heaters, also set a **maximum on-time in the actuator channel** (most switch actuators have one): it
+still switches off if the meter stops sending or knx-actions is down. See [safety with heavy loads](#safety-with-heavy-loads).
 
 **`increase`**
 
@@ -454,7 +463,7 @@ current. `above`/`below` work on power right away. For the counter and for "how 
 
 Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
 telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
-http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}`,
+http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}` (`{{sunspec}}` instead of `{{register}}` with SunSpec),
 and `increase` triggers add `{{increase}} {{baseline}}`.
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
 as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
@@ -819,9 +828,12 @@ knx-actions reads registers with the `modbus` trigger (polled, same firing rules
     register: 30775
     format: int32                                        # uint16 (default) | int16 | uint32 | int32 | float32
     every: 30s
-    above: 3000                                          # watts
+    above: 3000                                          # watts ...
+    for: 5m                                              # ... for 5 minutes, not one sunny moment
+  cooldown: 15m                                          # at most one switch-on per 15 minutes
   then:
-    - { action: write, ga: 7/3/1, value: true }
+    - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }   # confirmed by the status object
+    # off rule, max runtime and alerts: see "Recipes: heat pumps and PV"
 
 - name: Inverter power -> KNX display (DPT 14.056, W)
   when: { type: modbus, host: 192.168.1.70, unit: 3, kind: input, register: 30775, format: int32, every: 1m }
@@ -829,7 +841,8 @@ knx-actions reads registers with the `modbus` trigger (polled, same firing rules
     - { action: write, ga: 7/3/10, value: "{{value}}" }
 
 - name: KNX setpoint -> heat pump (register in tenths of °C)
-  when: { type: telegram, ga: 3/4/1 }                    # DPT 9.001
+  when: { type: telegram, ga: 3/4/1, above: 15, below: 55 }   # DPT 9.001; only plausible values, others are ignored
+  cooldown: 1m                                           # a flapping visu can't hammer the heat pump
   then:
     - { action: modbus, host: 192.168.1.71, register: 1200, value: "{{value}}", format: int16, scale: 0.1 }
 ```
@@ -845,10 +858,187 @@ knx-actions reads registers with the `modbus` trigger (polled, same firing rules
 | `scale` | read: `raw × scale`; write: `value ÷ scale`, rounded (e.g. `0.1` for registers in tenths) |
 | `timeout` | default `5s` |
 
-The action's `value` may be a placeholder (`"{{value}}"`; numeric strings are fine). Values outside the
+The action's `value` may be a placeholder (`"{{value}}"`; numeric strings are fine). Unlike KNX writes, `modbus`
+actions have no `verify`: limit what reaches the device with `above`/`below` on the trigger, and watch the
+register with a `modbus` trigger (its value shows in `/status`). Values outside the
 format's range fail the action instead of wrapping around. Each request opens a short TCP connection, and
 requests to the same host run one at a time (many devices accept only one or two connections). Modbus has no
 authentication: keep these devices in a trusted network.
+
+#### SunSpec (PV inverters and meters)
+
+Many PV inverters and energy meters follow [SunSpec](https://sunspec.org/): a standard register layout on top of
+Modbus TCP. SMA, Fronius, SolarEdge, Kostal, KACO and others do. With `sunspec` you name the value instead of
+looking up registers, formats and scale factors:
+
+```yaml
+- name: PV surplus -> heating rod on
+  when: { type: modbus, host: 192.168.1.70, unit: 126, sunspec: W, every: 30s, above: 3000, for: 5m }   # inverter AC power
+  cooldown: 15m
+  then:
+    - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }   # off rule and limits: see the recipes below
+
+- name: Inverter energy -> KNX (DPT 13.010, Wh)
+  when: { type: modbus, host: 192.168.1.70, unit: 126, sunspec: WH, every: 5m }
+  then:
+    - { action: write, ga: 7/3/11, value: "{{value}}" }
+
+- name: "Grid meter: every 1 kWh imported"
+  when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.TotWhImp, every: 1m, increase: 1000 }
+  then:
+    - { action: log, message: "another kWh from the grid ({{value}} Wh total)" }
+```
+
+- `sunspec: <point>` reads from the inverter model (SunSpec 101/102/103 with scale factors, or 111/112/113 float);
+  `meter.<point>` from the meter model (201–204, 211–214). Names are SunSpec's, case-insensitive.
+- **Inverter points:** `W` (AC power, W), `WH` (lifetime energy, Wh), `DCW` / `DCV` / `DCA` (DC side), `A`, `AphA`–`AphC`,
+  `PhVphA`–`PhVphC`, `PPVphAB`–`PPVphCA` (V), `Hz`, `VA`, `VAr`, `PF`, `TmpCab` / `TmpSnk` / `TmpTrns` / `TmpOt` (°C),
+  `St` (state: 1 off, 2 sleeping, 3 starting, 4 producing (MPPT), 5 throttled, 6 shutting down, 7 fault, 8 standby),
+  `StVnd`, `Evt1`, `Evt2`, `EvtVnd1`–`EvtVnd4`.
+- **Meter points:** `W`, `WphA`–`WphC`, `TotWhImp` / `TotWhExp` (+ `PhA`–`PhC`, Wh), `A`, `AphA`–`AphC`, `PhV`, `PhVphA`–`PhVphC`,
+  `PPV`, `PPVphAB`–`PPVphCA`, `Hz`, `VA`, `VAR`, `PF` (each also per phase). The sign of `W` (import vs. export) differs between
+  meters: check yours once in `/status`.
+- On the first poll knx-actions finds the SunSpec map (marker `SunS` at register 40000, 0 or 50000) and walks
+  its models; the result is cached and looked up again after an error.
+- `unit` matters: SunSpec devices often use their own unit id (SMA: 126; meters behind an inverter, e.g. 240 or 200). See the
+  device's Modbus/SunSpec documentation, and enable "Modbus TCP" / "SunSpec" in its settings first (often off by default).
+- Values the device doesn't implement (SunSpec's "not implemented" markers, e.g. at night) skip that poll, like a missing http field.
+- `register`, `kind`, `format`, `wordOrder` and `scale` can't be combined with `sunspec`. Read-only: writes (power
+  limits) still use plain `modbus` actions with registers.
+- Not SunSpec, so use registers: Sungrow, Huawei, Growatt and most heat pumps.
+
+### Recipes: heat pumps and PV
+
+#### Safety with heavy loads
+
+Heating rods, heat pumps, heaters and wallboxes draw kilowatts. Switching them too often or leaving them on
+by mistake wears contactors and compressors, trips fuses and can overheat things. In every rule that switches one:
+
+- **knx-actions is convenience, not a safety device.** Keep the hardware protections: the heating rod's own
+  thermostat and safety cut-out, the heat pump's internal minimum run and pause times, correctly rated
+  actuators/contactors and fuses.
+- **Wait for a stable signal:** `for: 5m` on the trigger, so a cloud or a kettle doesn't switch anything.
+- **Hysteresis:** the on and off thresholds need a gap bigger than the load itself (heating rod 3 kW: on at
+  3.5 kW export, off when importing), otherwise switching it on immediately triggers the off rule.
+- **Minimum time between switchings:** `cooldown` (15–20 min for compressors).
+- **Confirm every switch:** `verify` with the actuator's status object, and `onFail` to alert you when it
+  didn't switch, especially when it didn't switch *off*.
+- **Always an off rule**, plus a **maximum runtime**: a `delay` then off in the rule, and, better, the
+  actuator channel's own maximum on-time / staircase function. A knx-actions restart drops a waiting `delay`;
+  the actuator's timer still runs.
+- **Plausibility limits** on values written to devices: `above`/`below` on the trigger (`modbus` actions have no `verify`).
+- **Stay within the allowed power.** Never let rules switch on more load than the circuit, the actuator/contactor,
+  the main fuse and your grid connection allow, and never switch several big loads on together beyond that.
+  If a device or a combination needs more power than you're allowed, **contact your grid operator first**
+  (and an electrician): bigger loads often have to be registered or approved. In Germany, for example, wallboxes,
+  heat pumps and storage above 4.2 kW are "controllable devices" under §14a EnWG and must be registered with the
+  grid operator; wallboxes above 11 kW need its approval. Rules in knx-actions don't replace that.
+- **Never work around a remote shutdown.** When the grid operator blocks or dims a load (utility lock / "EVU-Sperre",
+  ripple control receiver, §14a control box, SG Ready state 1), no rule may switch it back on, raise its power or
+  bridge the contact: that is not allowed, and the lock protects the grid. Wire the lock to the device as the
+  operator specifies. If the lock signal is also on the bus (e.g. via a binary input), use it to keep your own
+  rules from switching during the lock:
+
+  ```yaml
+  - name: PV surplus -> wallbox on
+    when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, below: -4500, for: 5m }
+    if: { state: [{ ga: 7/0/1, value: false }] }           # utility lock not active (binary input on the control box relay)
+    cooldown: 15m
+    then:
+      - { action: write, ga: 7/7/1, value: true, verify: { ga: 7/7/2 } }
+  ```
+
+  An unknown lock state never matches, so the rule stays off until the lock state is known.
+- **Stagger big loads:** a `delay: 30s` between switching two of them on, instead of both at once.
+- **Try new rules with a `log` action first**, then switch the real load.
+
+**Heat pumps have no common API.** Each brand has its own Modbus register list, often only through a gateway
+(Stiebel Eltron ISG, Daikin, Nibe and Lambda built in), or a cloud API (Viessmann, Vaillant, Panasonic) that knx-actions
+doesn't use. Easiest first:
+
+1. **A KNX gateway for the heat pump**, if the vendor sells one: then it's plain group addresses.
+2. **SG Ready**: almost every German heat pump has it. It's just **two contacts**, so any KNX switch
+   actuator drives it, no API needed:
+
+   | Contact 1 | Contact 2 | State |
+   | --- | --- | --- |
+   | closed | open | 1: blocked (utility lock) |
+   | open | open | 2: normal |
+   | open | closed | 3: recommended on (e.g. PV surplus: heat the buffer/hot water more) |
+   | closed | closed | 4: forced on |
+
+   Which terminal is contact 1 or 2 differs by vendor: check the manual.
+
+   ```yaml
+   - name: PV surplus -> heat pump SG Ready state 3
+     when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, below: -2000, for: 10m }  # exporting > 2 kW
+     cooldown: 20m                                          # no state change more often than every 20 minutes
+     then:
+       - action: write
+         ga: 7/6/2                                          # actuator channel on contact 2
+         value: true
+         verify: { ga: 7/6/12, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "SG Ready contact did not close: {{error}}" }] }
+
+   - name: No surplus -> back to normal
+     when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, above: 0, for: 10m }       # importing again
+     cooldown: 20m
+     then:
+       - action: write
+         ga: 7/6/2
+         value: false
+         verify: { ga: 7/6/12, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "SG Ready contact did not open: {{error}}" }] }
+   ```
+
+   `for` and `cooldown` in minutes keep the compressor from cycling. SG Ready is a *request*: the heat pump
+   still applies its own run and pause times. Leave state 1 (utility lock) to the utility's control box, and
+   use state 4 (forced on) only if the manual allows it for your setup.
+
+   **Heating rod on PV surplus**, with hysteresis, confirmation, a max runtime and an off rule:
+
+   ```yaml
+   - name: PV surplus -> heating rod on (max 2 h)
+     when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, below: -3500, for: 5m }  # exporting > 3.5 kW (rod: 3 kW)
+     cooldown: 15m
+     then:
+       - action: write
+         ga: 7/3/1
+         value: true
+         verify: { ga: 7/3/2, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Heating rod did not switch on: {{error}}" }] }
+       - { action: delay, for: 2h }                         # max runtime (set one in the actuator channel too)
+       - action: write
+         ga: 7/3/1
+         value: false
+         verify: { ga: 7/3/2, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Heating rod did NOT switch off: {{error}}" }] }
+
+   - name: Surplus gone -> heating rod off
+     when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, above: 0, for: 2m }      # importing: rod uses more than PV gives
+     then:
+       - action: write
+         ga: 7/3/1
+         value: false
+         verify: { ga: 7/3/2, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Heating rod did NOT switch off: {{error}}" }] }
+   ```
+
+   With the rod on, the meter shows 3 kW less export, so the on threshold (3.5 kW export) is above the rod's
+   own power: switching on doesn't push the reading into the off range.
+3. **Modbus TCP with the vendor's register list** ([Modbus TCP](#modbus-tcp)). Start with read-only triggers;
+   write setpoints only after checking register, format and scale against the manual, and limit them with
+   `above`/`below` on the trigger. Some heat pumps store holding registers in flash: don't write them every
+   minute (use `cooldown`, and write only on change).
+
+**PV without Modbus:** some inverters offer a local HTTP API, which the [`http` trigger](#polling-http-apis)
+polls directly. Example: Fronius Solar API (enable it in the inverter's web UI; check the field names once in a browser):
+
+```yaml
+- name: Fronius PV power -> KNX (DPT 14.056, W)
+  when:
+    type: http
+    url: http://192.168.1.70/solar_api/v1/GetPowerFlowRealtimeData.fcgi
+    every: 1m
+    path: Body.Data.Site.P_PV                            # W; P_Grid (< 0: feeding in), P_Load
+  then:
+    - { action: write, ga: 7/3/10, value: "{{value.Body.Data.Site.P_PV}}" }
+```
 
 ### Wake-on-LAN
 

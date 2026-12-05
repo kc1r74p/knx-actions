@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, type Location } from "./sun";
 import { isMac } from "./wol";
+import { FAMILIES, parsePoint, pointNames } from "./sunspec";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
@@ -114,9 +115,14 @@ export interface ModbusTarget {
   timeout?: string; // default "5s"
 }
 
-/** Polls a Modbus TCP register like the http trigger polls a URL (same firing rules). */
-export interface ModbusTrigger extends ModbusTarget, Tracking {
+/**
+ * Polls a Modbus TCP register like the http trigger polls a URL (same firing rules). With `sunspec` a named
+ * SunSpec point is read instead (register/kind/format/wordOrder/scale come from the device's SunSpec map).
+ */
+export interface ModbusTrigger extends Omit<ModbusTarget, "register">, Tracking {
   type: "modbus";
+  register?: number; // required without sunspec
+  sunspec?: string; // "W", "WH", "inverter.DCW", "meter.TotWhImp", ...
   every: string;
   value?: unknown;
   above?: number;
@@ -519,7 +525,19 @@ export function validate(cfg: Config): Config {
       checkMatch(w, "http", (m) => errs.push(`${where}: ${m}`));
     }
     if (r.when?.type === "modbus") {
-      checkModbus(r.when, false, (m) => errs.push(`${where}: ${m}`));
+      const w = r.when;
+      if (w.sunspec === undefined) checkModbus(w as ModbusTarget, false, (m) => errs.push(`${where}: ${m}`));
+      else {
+        // host/unit/timeout checks are shared; register 0 stands in for the one SunSpec finds
+        checkModbus({ ...w, register: 0, kind: undefined, format: undefined, scale: undefined, wordOrder: undefined }, false, (m) => errs.push(`${where}: ${m}`));
+        for (const f of ["register", "kind", "format", "wordOrder", "scale"] as const)
+          if (w[f] !== undefined) errs.push(`${where}: modbus ${f} can't be combined with sunspec (the device's SunSpec map says where the value is)`);
+        if (!parsePoint(w.sunspec)) {
+          const fam = typeof w.sunspec === "string" && w.sunspec.includes(".") ? w.sunspec.split(".")[0]!.toLowerCase() : "inverter";
+          const f = FAMILIES[fam as keyof typeof FAMILIES];
+          errs.push(f ? `${where}: unknown sunspec point "${w.sunspec}"; ${f.name} points: ${pointNames(f)}` : `${where}: sunspec "${w.sunspec}": use a point like "W", "inverter.WH" or "meter.TotWhImp"`);
+        }
+      }
       checkMatch(r.when, "modbus", (m) => errs.push(`${where}: ${m}`));
     }
     if (r.when && isPollTrigger(r.when) && !((parseDuration(r.when.every) ?? 0) >= 1000))
