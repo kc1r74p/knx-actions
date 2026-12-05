@@ -73,7 +73,7 @@ Full notes: `node_modules/knxultimate/AGENTS.md`. The important ones:
 - Scopes: the area touched, e.g. `rules`, `config`, `actions`, `knx`, `mqtt`, `poll`, `modbus`, `sunspec`, `grid`, `presence`, `hue`, `wled`, `wol`, `metrics`, `cli`, `helm`, `docker`, `deps`. One scope; leave it out when a change spans many.
 - Breaking changes (config field renamed/removed, changed defaults, renamed metrics, changed rule behaviour): `!` after the type/scope **and** a `BREAKING CHANGE: <what to do>` footer.
 - Trailers (`Co-Authored-By: ...`) go in the footer, after a blank line.
-- PR titles use the same format (they end up in merge/squash commits); branch names `<type>/<short-desc>`, e.g. `feat/grid-unstable`.
+- PR titles use the same format: PRs are squash-merged (merge commits are off), so the title becomes the commit on `main`. Rebase merge is allowed for PRs whose commits are all conventional. Branch names `<type>/<short-desc>`, e.g. `feat/grid-unstable`.
 - Dependabot is configured to match (`chore(deps)`, `chore(deps-dev)`, `chore(cli)`, `build(deps)`, `ci(deps)`).
 - Versions still come from CI (patch bump per merge, minor/major via package.json); commit types don't bump versions.
 

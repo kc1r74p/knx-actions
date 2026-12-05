@@ -1612,5 +1612,6 @@ Commits and PR titles follow [Conventional Commits](https://www.conventionalcomm
 `<type>(<scope>): <subject>`, e.g. `feat(grid): add unstable state` or `fix(modbus): handle short responses`.
 Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. Breaking changes
 (config fields, defaults, metrics, rule behaviour) get a `!` (`feat(config)!: ...`) and a `BREAKING CHANGE:` footer
-saying what to change. Scopes and details: [CLAUDE.md](CLAUDE.md#commits-and-prs). Versions are still set by CI, not by
+saying what to change. PRs are squash-merged, so the PR title becomes the commit on `main`. Scopes and
+details: [CLAUDE.md](CLAUDE.md#commits-and-prs). Versions are still set by CI, not by
 commit types.
