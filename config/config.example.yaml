@@ -176,6 +176,11 @@ rules:
     then:
       - { action: wled, host: *stripe, state: { bri: "~-25" } }            # relative: -25
 
+  - name: "Cinema scene - wake the media PC"   # Wake-on-LAN (needs host networking, the default)
+    when: { type: telegram, ga: 5/1/3, value: 2 }   # LED stripe scene 3 = 2
+    then:
+      - { action: wol, mac: "aa:bb:cc:dd:ee:ff" }
+
   # --- Philips Hue (local bridge API; names as in the Hue app, list them: bun run hue list <bridge>) ---
 
   - name: Kitchen Hue on/off with the KNX switch

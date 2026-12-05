@@ -4,6 +4,7 @@ import { parseDuration, type Action, type Verify } from "./config";
 import { sendWled, wledState } from "./wled";
 import { sendHue } from "./hue";
 import { modbusWrite } from "./modbus";
+import { sendWol } from "./wol";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./rules";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "./mqtt";
@@ -54,6 +55,8 @@ export async function runAction(a: Action, ctx: ActionContext, trigger?: Trigger
       if (!a.verify) return ctx.write(iface, a.ga, value, a.dpt);
       return writeVerified(ctx, iface, a.ga, value, a.dpt, a.verify, trigger, signal);
     }
+    case "wol":
+      return sendWol(renderString(a.mac, trigger), a.address, a.port);
     case "delay":
       return sleep(parseDuration(a.for)!, signal);
     case "modbus":

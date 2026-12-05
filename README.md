@@ -90,6 +90,7 @@ Details and options: [cli/README.md](cli/README.md).
 | Hue actions | a Hue bridge (v2, square) reachable over HTTPS from the host |
 | Webhooks, `http` triggers | outbound HTTP(S) from the host to the target |
 | Modbus TCP | the device's Modbus TCP port (502) reachable from the host, and its register list |
+| Wake-on-LAN | host networking (the default) and the target in the same network; WoL enabled in its BIOS/OS |
 | `sunrise`/`sunset`/`dawn`/`dusk` | `location` (latitude/longitude) in the config |
 | Metrics | Prometheus (or anything that scrapes `/metrics`) |
 | `.knxproj` import | Bun on the machine that runs the importer ([cli/](cli/)) |
@@ -97,7 +98,7 @@ Details and options: [cli/README.md](cli/README.md).
 ## Contents
 
 - **[Config](#config):** [YAML tips](#yaml-tips) · [Times](#times) · [Bus state conditions](#conditions-on-bus-state) · [Delays](#delays-and-run-mode) · [Placeholders](#placeholders) · [Secrets](#secrets-from-environment-variables)
-- **Actions and integrations:** [Webhooks](#webhooks) · [Polling HTTP APIs](#polling-http-apis) · [WLED](#wled) · [Philips Hue](#philips-hue) · [MQTT](#mqtt) · [Home Assistant](#home-assistant) · [Modbus TCP](#modbus-tcp) · [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota) · [Push and chat messages](#recipes-push-and-chat-messages) · [DALI](#dali)
+- **Actions and integrations:** [Webhooks](#webhooks) · [Polling HTTP APIs](#polling-http-apis) · [WLED](#wled) · [Philips Hue](#philips-hue) · [MQTT](#mqtt) · [Home Assistant](#home-assistant) · [Modbus TCP](#modbus-tcp) · [Wake-on-LAN](#wake-on-lan) · [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota) · [Push and chat messages](#recipes-push-and-chat-messages) · [DALI](#dali)
 - **KNX:** [Verified writes](#verified-writes) · [KNX Secure](#knx-secure)
 - **Running it:** [HTTP](#http) · [Env](#env) · [Deploy](#deploy) · [Proxies and tunnels](#proxies-port-forwards-and-tunnels) · [Caveats](#caveats-poc) · [Maintenance](#maintenance) · [Dev](#dev)
 
@@ -157,7 +158,7 @@ rules:
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `vars` | Anything; ignored by the server. A home for YAML anchors (see above). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
 
@@ -629,6 +630,30 @@ The action's `value` may be a placeholder (`"{{value}}"`; numeric strings are fi
 format's range fail the action instead of wrapping around. Each request opens a short TCP connection, and
 requests to the same host run one at a time (many devices accept only one or two connections). Modbus has no
 authentication: keep these devices in a trusted network.
+
+### Wake-on-LAN
+
+Wake a PC, NAS or media player with a "magic packet", e.g. when the KNX scene "cinema" is called:
+
+```yaml
+- name: "KNX scene 3: cinema -> wake the media PC"
+  when: { type: telegram, ga: 5/0/1, value: 2 }          # DPT 17.001, scene 3 = 2
+  then:
+    - { action: wol, mac: "aa:bb:cc:dd:ee:ff" }          # also aa-bb-cc-dd-ee-ff or aabbccddeeff
+    - { action: wled, host: 192.168.1.50, preset: 3 }
+```
+
+| Field | |
+| --- | --- |
+| `mac` | MAC address of the target's network card. Required; may be a `{{placeholder}}`. |
+| `address` | where to send it, default `255.255.255.255` (this network). For a target in another subnet, its broadcast address, e.g. `192.168.20.255` (only works if the router forwards directed broadcasts, most don't). |
+| `port` | UDP port, default `9` (some devices want `7`) |
+
+- The packet is a broadcast in the local network: it needs **host networking** (`network_mode: host` /
+  `hostNetwork: true`, the default). In a Docker bridge network it only reaches the bridge.
+- The target needs WoL switched on (BIOS/UEFI and network driver; on Windows also "Fast startup" off), and a
+  wired connection is far more reliable than Wi-Fi.
+- WoL can't confirm the device woke up. To check, follow up with a `delay` and an `http` trigger or webhook to it.
 
 ### Recipes: Shelly, Zigbee2MQTT, Tasmota
 

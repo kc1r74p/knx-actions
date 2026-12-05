@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, type Location } from "./sun";
+import { isMac } from "./wol";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
@@ -161,6 +162,7 @@ export type Action =
     }
   | { action: "mqtt"; topic: string; payload?: unknown; retain?: boolean; qos?: 0 | 1 | 2 }
   | { action: "delay"; for: string }
+  | { action: "wol"; mac: string; address?: string; port?: number } // address: broadcast IP, default 255.255.255.255
   | ({ action: "modbus"; value: unknown } & ModbusTarget)
   | WledAction
   | HueAction;
@@ -411,6 +413,12 @@ export function validate(cfg: Config): Config {
     }
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
+    if (a.action === "wol") {
+      if (!isPlaceholder(a.mac) && !isMac(a.mac)) errs.push(`${where}: wol needs "mac", like "aa:bb:cc:dd:ee:ff"`);
+      if (a.address !== undefined && isIP(a.address) !== 4)
+        errs.push(`${where}: wol address must be an IPv4 broadcast address, e.g. "192.168.1.255" (hostnames don't broadcast)`);
+      if (a.port !== undefined && !(Number.isInteger(a.port) && a.port > 0 && a.port < 65536)) errs.push(`${where}: wol port must be 1-65535`);
+    }
     if (a.action === "delay" && !parseDuration(a.for)) errs.push(`${where}: delay needs "for", a duration like "5m" or "500ms"`);
     if (a.action === "modbus") {
       checkModbus(a, true, (m) => errs.push(`${where}: ${m}`));
