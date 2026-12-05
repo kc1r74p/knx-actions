@@ -147,6 +147,8 @@ export interface Conditions {
   between?: [string, string]; // ["22:00", "06:00"] or ["sunset", "sunrise"] — wraps over midnight
   days?: Day[];
   state?: StateCondition[];
+  home?: string[]; // presence: at least one of these people is home
+  away?: string[]; // presence: all of these people are away
 }
 
 export type Day = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
@@ -256,6 +258,16 @@ export function parseDuration(s: string): number | null {
   return (((d * 24 + h) * 60 + min) * 60 + sec) * 1000 + ms;
 }
 
+/**
+ * Who is home, from the kernel's ARP table (Linux, host networking): a person is home while any of
+ * their devices answered within `awayAfter`.
+ */
+export interface PresenceConfig {
+  every?: string; // probe interval, default "15s"
+  awayAfter?: string; // default "10m"
+  people: Record<string, string[]>; // name -> MACs of the devices they carry (phones, watches, ...)
+}
+
 export interface Config {
   /** Free-form, ignored by the server: a place for YAML anchors (&name) to reuse values, e.g. WLED hosts. */
   vars?: unknown;
@@ -267,6 +279,7 @@ export interface Config {
   interfaces: InterfaceConfig[];
   groupAddresses?: Record<string, GroupAddressConfig>;
   mqtt?: MqttConfig;
+  presence?: PresenceConfig;
   rules: Rule[];
 }
 
@@ -429,6 +442,24 @@ export function validate(cfg: Config): Config {
   if (cfg.mqtt && !/^(mqtts?|wss?):\/\/./.test(cfg.mqtt.url ?? ""))
     errs.push("mqtt.url must start with mqtt://, mqtts://, ws:// or wss://");
 
+  const people = new Set<string>();
+  if (cfg.presence !== undefined) {
+    const p = cfg.presence;
+    const every = parseDuration(p?.every ?? "15s");
+    const awayAfter = parseDuration(p?.awayAfter ?? "10m");
+    if (!(every !== null && every >= 5000)) errs.push('presence.every must be a duration of at least 5s, like "15s"');
+    if (awayAfter === null) errs.push('presence.awayAfter must be a duration like "10m"');
+    else if (every !== null && awayAfter < 2 * every) errs.push("presence.awayAfter must be at least twice presence.every (one missed probe must not mean away)");
+    if (!p?.people || typeof p.people !== "object" || Array.isArray(p.people) || !Object.keys(p.people).length)
+      errs.push('presence.people needs at least one person, like { anna: ["aa:bb:cc:dd:ee:01"] }');
+    else
+      for (const [name, macs] of Object.entries(p.people)) {
+        people.add(name);
+        if (!Array.isArray(macs) || !macs.length) errs.push(`presence.people.${name} must be a list of MAC addresses, like ["aa:bb:cc:dd:ee:01"]`);
+        else for (const m of macs) if (!isMac(m)) errs.push(`presence.people.${name}: "${m}" is not a MAC address like aa:bb:cc:dd:ee:ff`);
+      }
+  }
+
   const checkAction = (a: Action, where: string) => {
     if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
       errs.push(`${where}: unknown interface "${a.interface}"`);
@@ -526,6 +557,13 @@ export function validate(cfg: Config): Config {
           errs.push(`${where}: if.state ${c.ga} needs value, above or below`);
         checkMatch(c, `if.state ${c.ga}`, (m) => errs.push(`${where}: ${m}`));
       }
+    for (const k of ["home", "away"] as const) {
+      const list = r.if?.[k];
+      if (list === undefined) continue;
+      if (!cfg.presence) errs.push(`${where}: if.${k} needs the top-level "presence" config`);
+      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of people, like [anna, ben]`);
+      else for (const n of list) if (!people.has(n)) errs.push(`${where}: if.${k}: unknown person "${n}" (not in presence.people)`);
+    }
     if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
       errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);
     if (r.if?.between && !(Array.isArray(r.if.between) && r.if.between.length === 2))

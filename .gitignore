@@ -5,3 +5,4 @@ config/config.yaml
 secrets/
 cli/dist/
 *.knxproj
+.vscode/settings.json

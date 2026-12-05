@@ -136,6 +136,7 @@ Details and options: [cli/README.md](cli/README.md).
 - [YAML tips](#yaml-tips): quoting, anchors for reused values
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
+- [Presence](#presence-who-is-home): `if.home` / `if.away`, who is home, from the LAN's ARP table
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
 - [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
@@ -224,7 +225,8 @@ rules:
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
 | `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)). All must hold. |
+| `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `vars` | Anything; ignored by the server. A home for YAML anchors (see above). |
@@ -277,6 +279,91 @@ when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact
 - **Unknown state never matches:** a rule with an unknown `if.state` GA doesn't fire.
 - `interface` picks the interface the state is tracked on (default: the first one).
 - `/status` lists the values known for these GAs (`state`).
+
+### Presence (who is home)
+
+`if.home` / `if.away` check who is home, e.g. "alert on motion, but only when nobody is home". No router API:
+a device on the LAN has to answer ARP, so knx-actions sends each device a tiny UDP packet and reads the
+kernel's ARP table (`/proc/net/arp`). Works with any router.
+
+```yaml
+presence:
+  awayAfter: 10m                                          # no answer for this long = away (default)
+  people:
+    anna: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]      # phone, watch
+    ben:  ["aa:bb:cc:dd:ee:03"]
+    kids: ["aa:bb:cc:dd:ee:04", "aa:bb:cc:dd:ee:05"]      # a "person" can be a group of devices
+
+rules:
+  - name: Motion while nobody is home
+    when: { type: telegram, ga: 8/1/1, value: true }      # presence detector: occupied
+    if: { away: [anna, ben, kids] }                       # all of them away
+    cooldown: 10m
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Motion in the hallway, nobody is home!" }
+
+  - name: Welcome light when someone is home
+    when: { type: schedule, at: sunset }
+    if: { home: [anna, ben] }                             # at least one of them home
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+```
+
+- A person is **home while any of their devices** answered within `awayAfter`. Sleeping phones miss a probe
+  now and then; `awayAfter` bridges that. Keep it at minutes, not seconds.
+- **Only list devices that leave with the person** (phone, watch). A laptop or tablet left at home keeps
+  its owner "home" and silences the alarm.
+- **Fixed MACs:** iOS "Private Wi-Fi Address" must be **Fixed** (not *Rotating*) for your home network;
+  Android keeps one random MAC per network, which is fine. Take the MAC from the phone's Wi-Fi details or
+  your router's device list.
+- Every `every` (`15s`) the last known IP of each device is probed; while a device is not found, the whole
+  local subnet (only `/22` and smaller) is swept every 5 minutes to find it, e.g. after its IP changed. A DHCP
+  reservation for the phones makes arriving show up within seconds instead of minutes.
+- **After a start everyone counts as home** for `awayAfter`: a restart sends no alerts.
+- **Fail-safe:** if the ARP table can't be read, nobody is seen, so everyone turns *away* after
+  `awayAfter` and alarms still fire. Watch `knx_actions_presence_scans_total{result="error"}`.
+- `/status` shows each person and device (`presence`: `home`, `ip`, `lastSeen`).
+
+#### LAN requirement
+
+**knx-actions must sit on the same LAN segment (subnet / VLAN) as the phones.** ARP never crosses a router,
+so presence does **not** work:
+
+- from a Docker bridge network or a normal Kubernetes pod network (use host networking or macvlan, below),
+- over a VPN (WireGuard, IPsec, Tailscale: all routed) or from a cloud host,
+- across VLANs, e.g. phones in a guest/IoT Wi-Fi with its own subnet while the server sits in another,
+- on Docker Desktop (Windows/macOS: the "host" is a VM) or with `bun run dev` on Windows/macOS (no `/proc/net/arp`).
+
+Linux with **host networking** (`network_mode: host` / `hostNetwork: true`, the default) on a machine in that
+LAN works. If you can't use host networking, give the container its own address on the LAN with
+**macvlan**. The container then gets its own IP and MAC next to the host, and ARP works like on a real device:
+
+```yaml
+# compose.yaml (instead of network_mode: host)
+services:
+  knx-actions:
+    networks:
+      lan: { ipv4_address: 192.168.1.240 }     # /status is then at http://192.168.1.240:8080/status
+networks:
+  lan:
+    driver: macvlan
+    driver_opts: { parent: eth0 }              # the host's wired LAN interface (ip -br link)
+    ipam:
+      config:
+        - { subnet: 192.168.1.0/24, gateway: 192.168.1.1, ip_range: 192.168.1.240/29 }
+```
+
+- Pick `ip_range` **outside your router's DHCP pool**, or reserve those addresses there.
+- `parent` must be a **wired** interface: most Wi-Fi access points drop frames from extra MACs.
+- The **host can't reach its own macvlan containers** (and the other way round) by default: everything else on
+  the LAN can. So `mqtt://localhost` or a broker on the same host won't work. Point to the host's LAN IP via an
+  extra macvlan "shim" interface on the host, or run the broker elsewhere.
+- No `ports:` needed: the container's IP is reachable directly.
+- The parent interface must allow extra MACs. On a VM that means promiscuous mode / "allow MAC changes"
+  on its virtual switch (Proxmox, ESXi, Hyper-V).
+- Kubernetes: the same with [Multus](https://github.com/k8snetworkplumbingwg/multus-cni) and a macvlan
+  `NetworkAttachmentDefinition` instead of `hostNetwork`.
+- Wake-on-LAN broadcasts also work over macvlan; KNX Multicast should too (not tested).
 
 ### Delays and run mode
 
@@ -1229,7 +1316,7 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), loaded rules (incl.
   remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /metrics` – Prometheus metrics:
@@ -1245,8 +1332,10 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 | `knx_actions_actions_total` | `action`, `result` | `result="ok"\|"error"` |
 | `knx_actions_verify_total` | `result` | `confirmed`, `confirmed_by_read`, `failed` |
 | `knx_actions_verify_retries_total` | | repeated write attempts |
+| `knx_actions_presence_scans_total` | `result` | ARP table reads for presence, `result="ok"\|"error"` |
 | `knx_actions_interface_connected` | `interface` | gauge, 1/0 |
 | `knx_actions_mqtt_connected` | | gauge, 1/0 (only with MQTT) |
+| `knx_actions_presence_home` | `person` | gauge, 1/0 (only with `presence`) |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_start_time_seconds` | | gauge |
 
@@ -1296,6 +1385,8 @@ settings, or add an `imagePullSecret` to pull them.
 
 ### Networking note
 
+- **Presence** ([ARP](#presence-who-is-home)) and **Wake-on-LAN** need host networking too, or a
+  [macvlan](#lan-requirement) network: they talk to the LAN directly, and presence must be in the phones' subnet.
 - **Multicast (routing)** needs host networking: multicast does not cross Docker bridge / pod networks.
 - **Tunnelling (UDP and TCP)** should also work from a bridge network or a normal pod: knxultimate connects in
   NAT mode (it announces `0.0.0.0:0`, so the gateway replies to the packet's source address).
@@ -1338,7 +1429,7 @@ HTTP and SOCKS proxies are not supported. For those, run a tunnel (e.g. `ssh -L`
   same bus, a write via one is seen as a real telegram on the other. Avoid rules that can ping-pong.
 - KNX Secure is wired and checked against a real ETS test keyring, but not yet tested against secure hardware.
   A wrong keyring password is logged and retried every 5s (auto-reconnect); watch `knx_actions_interface_connected`.
-- Cooldowns, running delays, `if.state` values, poll baselines and `increase`/`for` state are kept in memory: a restart clears them
+- Cooldowns, running delays, `if.state` values, presence, poll baselines and `increase`/`for` state are kept in memory: a restart clears them
   (a light waiting in a `delay` to switch off stays on).
 - Config is read once at startup; restart to reload (Helm does this automatically on config change).
 

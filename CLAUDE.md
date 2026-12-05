@@ -28,6 +28,7 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `if.state` / `delay`: `KnxHub` keeps the last value per interface+GA (bus writes/responses + own writes) and reads `if.state` GAs after each connect; `RuleEngine` tracks runs per rule (`mode: restart` aborts the earlier run via `AbortSignal`, observed by `delay` and between actions).
 - `increase`/`since`/`for` on triggers: per-rule `Track` state in `RuleEngine` (`step()`, `count()`, `resetBaselines()`); polls do `for` in `pollStep()` and hand every new value to the engine for `increase`. First value = baseline everywhere (no firing after a restart).
 - `src/wol.ts` – Wake-on-LAN action: `magicPacket()` + UDP broadcast via `node:dgram` (needs host networking).
+- `src/presence.ts` – `Presence`: `if.home`/`if.away` from `/proc/net/arp` (probe last known IPs via UDP, sweep the local subnet every 5 min while a device is missing). Home = any device seen within `awayAfter`; everyone home for `awayAfter` after start; unreadable table → away. IO injected (`PresenceIO`) for tests.
 - `src/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
 - `src/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behaviour that can fail should get a counter.
 - `src/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.

@@ -3,6 +3,7 @@ import { KnxHub } from "./knx";
 import { RuleEngine, startScheduler } from "./rules";
 import { MqttBridge } from "./mqtt";
 import { Pollers } from "./poll";
+import { Presence } from "./presence";
 import type { ActionContext } from "./actions";
 import { sunToday } from "./sun";
 import { gauge, renderMetrics } from "./metrics";
@@ -40,6 +41,7 @@ const hub = new KnxHub(
   readOnConnect,
 );
 
+const presence = config.presence ? new Presence(config.presence) : undefined;
 const ctx: ActionContext = {
   defaultInterface: hub.defaultInterface,
   write: (...a) => hub.write(...a),
@@ -50,6 +52,7 @@ const ctx: ActionContext = {
     return mqtt.publish(...a);
   },
   state: (iface, ga) => hub.state(iface, ga),
+  home: (person) => presence?.isHome(person),
 };
 engine = new RuleEngine(config.rules, ctx, config.location);
 const pollers = new Pollers(config.rules, (r, ev) => void engine.onPoll(r, ev));
@@ -58,6 +61,10 @@ gauge("interface_connected", "1 if the KNX interface is connected.", () =>
   hub.status().map((i) => [{ interface: i.name }, i.connected ? 1 : 0]),
 );
 if (mqtt) gauge("mqtt_connected", "1 if connected to the MQTT broker.", () => [[{}, mqtt.connected ? 1 : 0]]);
+if (presence)
+  gauge("presence_home", "1 if the person is home (any of their devices seen within awayAfter).", () =>
+    Object.entries(presence.status()).map(([person, p]) => [{ person }, p.home ? 1 : 0]),
+  );
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
 );
@@ -65,6 +72,7 @@ gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
 hub.start();
 mqtt?.start();
 pollers.start();
+presence?.start();
 const ticker = startScheduler((now) => void engine.onTick(now));
 
 const server = Bun.serve({
@@ -79,6 +87,7 @@ const server = Bun.serve({
         ...(config.location && { sun: sunToday(config.location) }),
         interfaces: hub.status(),
         state: hub.states(),
+        ...(presence && { presence: presence.status() }),
         ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: config.rules.map((r) => ({
           name: r.name,
@@ -100,6 +109,7 @@ const shutdown = async () => {
   log.info("shutting down");
   clearInterval(ticker);
   pollers.stop();
+  presence?.stop();
   engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

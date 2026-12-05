@@ -23,6 +23,8 @@ export interface ActionContext {
   publish(topic: string, payload: string, opts?: PublishOptions): Promise<void>;
   /** Last known value of a GA on an interface (for if.state); undefined when unknown. */
   state?(iface: string, ga: string): unknown;
+  /** Presence of a person (for if.home / if.away); undefined when unknown. */
+  home?(person: string): boolean | undefined;
 }
 
 /** Resolves after ms, rejects early when the signal aborts (the rule run was cancelled). */

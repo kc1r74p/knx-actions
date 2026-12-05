@@ -39,6 +39,17 @@ mqtt:
   # password: ${MQTT_PASSWORD}
   publishTelegrams: { prefix: knx, retain: true }
 
+# Optional: who is home, from the LAN's ARP table (Linux + host networking, no router API).
+# A person is home while any of their devices answered within awayAfter. List only devices that leave
+# the house with the person (phone, watch): a tablet left on the sofa keeps them "home".
+# Phones: set the Wi-Fi's private address to "Fixed" (iOS) / keep the per-network MAC (Android).
+presence:
+  # every: 15s       # probe interval
+  # awayAfter: 10m   # no answer for this long = away
+  people:
+    anna: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]   # phone, watch
+    ben:  ["aa:bb:cc:dd:ee:03"]
+
 # Datapoint types per group address (from your ETS project). Needed to decode values and to write.
 groupAddresses:
   1/1/1:  { name: Hallway button,             dpt: "1.001" }
@@ -62,6 +73,7 @@ groupAddresses:
   7/4/3:  { name: Bathroom heater status,     dpt: "1.001" }
   7/5/3:  { name: Washing machine power,      dpt: "14.056" }   # same actuator type, power in W
   8/0/1:  { name: Rain sensor,                dpt: "1.005" }
+  8/1/1:  { name: Hallway presence,           dpt: "1.018" }
 
 # Rules: WHEN (trigger) -> IF (optional conditions) -> THEN (actions, run in order).
 rules:
@@ -219,6 +231,13 @@ rules:
     when: { type: telegram, ga: 5/1/5, value: false }
     then:
       - { action: wled, host: *stripe, state: { bri: "~-25" } }            # relative: -25
+
+  - name: Motion while nobody is home
+    when: { type: telegram, ga: 8/1/1, value: true }   # presence detector: occupied
+    if: { away: [anna, ben] }                          # all of them away
+    cooldown: 10m
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Motion in the hallway, nobody is home!" }
 
   - name: "Cinema scene - wake the media PC"   # Wake-on-LAN (needs host networking, the default)
     when: { type: telegram, ga: 5/1/3, value: 2 }   # LED stripe scene 3 = 2

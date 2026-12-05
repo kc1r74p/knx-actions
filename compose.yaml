@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     # Required for Multicast (routing). Tunnelling uses NAT mode and should also work
     # without it (not yet verified on hardware) - see README "Networking note".
-    network_mode: host
+    network_mode: host         # presence (ARP) also works with a macvlan network: README "LAN requirement"
     environment:
       TZ: Europe/Berlin        # fallback; "timezone" in config.yaml wins if set
       PORT: "8080"
