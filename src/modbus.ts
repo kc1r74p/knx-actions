@@ -4,6 +4,7 @@
 
 import { Socket } from "node:net";
 import { parseDuration, type ModbusFormat, type ModbusTarget } from "./config";
+import { decodePoint, parsePoint, span } from "./sunspec";
 
 const WIDTH: Record<ModbusFormat, number> = { uint16: 1, int16: 1, uint32: 2, int32: 2, float32: 2, bool: 1 };
 
@@ -129,22 +130,86 @@ function transact(hostPort: string, unit: number, pdu: Buffer, timeoutMs: number
   });
 }
 
-const timeout = (t: ModbusTarget) => parseDuration(t.timeout ?? "5s")!;
+const timeout = (t: { timeout?: string }) => parseDuration(t.timeout ?? "5s")!;
+
+/** Read `count` registers (FC3 holding, FC4 input) starting at `register`. */
+export async function readRegisters(host: string, unit: number, register: number, count: number, timeoutMs: number, fc: 3 | 4 = 3): Promise<Buffer> {
+  const pdu = Buffer.alloc(5);
+  pdu.writeUInt8(fc, 0);
+  pdu.writeUInt16BE(register, 1);
+  pdu.writeUInt16BE(count, 3);
+  const res = await request(host, unit, pdu, timeoutMs);
+  const data = res.subarray(2, 2 + res[1]!);
+  if (data.length < count * 2) throw new Error(`modbus ${host}: short response (${data.length} bytes)`);
+  return data;
+}
+
+const SUNSPEC_BASES = [40000, 0, 50000];
+/** "host|unit" -> SunSpec model id -> register of its first point (after the ID/length header). */
+const sunspecMaps = new Map<string, Map<number, number>>();
+
+/** Find the "SunS" marker and walk the model chain. Cached per host and unit. */
+async function sunspecModels(host: string, unit: number, ms: number): Promise<Map<number, number>> {
+  const key = `${host}|${unit}`;
+  const cached = sunspecMaps.get(key);
+  if (cached) return cached;
+  let lastErr = "";
+  for (const base of SUNSPEC_BASES) {
+    let marker: Buffer;
+    try {
+      marker = await readRegisters(host, unit, base, 2, ms);
+    } catch (e) {
+      lastErr = (e as Error).message;
+      if (/no response|ECONNREFUSED|EHOSTUNREACH|connection closed/.test(lastErr)) break; // device not there at all
+      continue;
+    }
+    if (marker.toString("latin1") !== "SunS") continue;
+    const models = new Map<number, number>();
+    let addr = base + 2;
+    for (let i = 0; i < 64; i++) {
+      const head = await readRegisters(host, unit, addr, 2, ms);
+      const id = head.readUInt16BE(0);
+      if (id === 0xffff) break; // end of the chain
+      models.set(id, addr + 2);
+      addr += 2 + head.readUInt16BE(2);
+    }
+    sunspecMaps.set(key, models);
+    return models;
+  }
+  throw new Error(`sunspec ${host} unit ${unit}: no SunSpec map found at registers ${SUNSPEC_BASES.join(", ")}${lastErr ? ` (${lastErr})` : ""}`);
+}
+
+/** Read a SunSpec point ("W", "meter.TotWhImp"), scaled. undefined when the device doesn't implement it. */
+export async function sunspecRead(t: { host: string; unit?: number; sunspec: string; timeout?: string }): Promise<number | undefined> {
+  const p = parsePoint(t.sunspec);
+  if (!p) throw new Error(`sunspec: unknown point "${t.sunspec}"`);
+  const unit = t.unit ?? 1;
+  try {
+    const models = await sunspecModels(t.host, unit, timeout(t));
+    const id = [...p.family.int, ...p.family.float].find((m) => models.has(m));
+    if (id === undefined)
+      throw new Error(`sunspec ${t.host} unit ${unit}: no ${p.family.name} model (${[...p.family.int, ...p.family.float].join("/")}); the device has ${[...models.keys()].join(", ") || "none"}`);
+    const point = (p.family.float.includes(id) ? p.family.points.float : p.family.points.int).get(p.point)!;
+    const [from, to] = span(point);
+    const data = await readRegisters(t.host, unit, models.get(id)! + from, to - from, timeout(t));
+    return decodePoint(point, data, from);
+  } catch (e) {
+    sunspecMaps.delete(`${t.host}|${unit}`); // look the map up again next time (firmware update, other device)
+    throw e;
+  }
+}
 
 /** Read the value a target points at: bool for coil/discrete, else a (scaled) number. */
 export async function modbusRead(t: ModbusTarget): Promise<boolean | number> {
   const kind = t.kind ?? "holding";
   const format = t.format ?? "uint16";
   const bits = kind === "coil" || kind === "discrete";
-  const fc = { coil: 1, discrete: 2, holding: 3, input: 4 }[kind];
-  const pdu = Buffer.alloc(5);
-  pdu.writeUInt8(fc, 0);
-  pdu.writeUInt16BE(t.register, 1);
-  pdu.writeUInt16BE(bits ? 1 : WIDTH[format], 3);
-  const res = await request(t.host, t.unit ?? 1, pdu, timeout(t));
-  const data = res.subarray(2, 2 + res[1]!);
-  if (bits) return (data[0]! & 1) === 1;
-  if (data.length < WIDTH[format] * 2) throw new Error(`modbus ${t.host}: short response (${data.length} bytes)`);
+  if (bits) {
+    const pdu = Buffer.from([kind === "coil" ? 1 : 2, t.register >> 8, t.register & 0xff, 0, 1]);
+    const res = await request(t.host, t.unit ?? 1, pdu, timeout(t));
+    return (res[2]! & 1) === 1;
+  }
+  const data = await readRegisters(t.host, t.unit ?? 1, t.register, WIDTH[format], timeout(t), kind === "input" ? 4 : 3);
   const raw = decodeRegisters(data, format, t.wordOrder);
   return t.scale === undefined ? raw : round(raw * t.scale);
 }

@@ -1,9 +1,9 @@
 // Poll triggers: http (GET a URL) and modbus (read a register) every `every`, fire on edges (pollStep).
 
-import { isPollTrigger, parseDuration, type HttpTrigger, type PollTrigger, type Rule } from "./config";
+import { isPollTrigger, parseDuration, type HttpTrigger, type ModbusTarget, type PollTrigger, type Rule } from "./config";
 import { pollStep, type PollEvent, type PollState } from "./rules";
 import { parsePayload } from "./mqtt";
-import { modbusRead } from "./modbus";
+import { modbusRead, sunspecRead } from "./modbus";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -25,7 +25,8 @@ export async function httpPoll(t: HttpTrigger): Promise<PollEvent> {
 
 export async function poll(t: PollTrigger): Promise<PollEvent> {
   if (t.type === "http") return httpPoll(t);
-  return { host: t.host, unit: t.unit ?? 1, register: t.register, value: await modbusRead(t) };
+  if (t.sunspec !== undefined) return { host: t.host, unit: t.unit ?? 1, sunspec: t.sunspec, value: await sunspecRead({ ...t, sunspec: t.sunspec }) };
+  return { host: t.host, unit: t.unit ?? 1, register: t.register, value: await modbusRead(t as ModbusTarget) };
 }
 
 export interface PollStatus {

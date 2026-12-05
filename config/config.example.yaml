@@ -55,9 +55,11 @@ groupAddresses:
   5/1/3:  { name: LED stripe scene,           dpt: "17.001" }
   5/1/5:  { name: LED stripe brighter/darker, dpt: "1.007" }
   7/3/1:  { name: Heating rod,                dpt: "1.001" }
+  7/3/2:  { name: Heating rod status,         dpt: "1.001" }
   7/3/10: { name: PV power,                   dpt: "14.056" }
   7/4/1:  { name: Bathroom heater,            dpt: "1.001" }
   7/4/2:  { name: Bathroom heater energy,     dpt: "13.010" }   # energy-metering switch actuator, Wh
+  7/4/3:  { name: Bathroom heater status,     dpt: "1.001" }
   7/5/3:  { name: Washing machine power,      dpt: "14.056" }   # same actuator type, power in W
   8/0/1:  { name: Rain sensor,                dpt: "1.005" }
 
@@ -137,10 +139,32 @@ rules:
 
   # --- Energy (Modbus TCP: register numbers from the device's Modbus documentation) -------------
 
-  - name: PV surplus - heating rod on
-    when: { type: modbus, <<: *inverter, kind: input, register: 30775, format: int32, every: 30s, above: 3000 }
+  # Heavy loads: wait for a stable signal (for), keep a gap between the on and off thresholds, limit how often
+  # they switch (cooldown), confirm with the status object (verify + onFail alert), always have an off rule
+  # and a max runtime. Also set a max on-time in the actuator channel: it works even when knx-actions doesn't.
+  # Never switch more load than circuit, actuator, main fuse and grid connection allow; for bigger loads talk
+  # to your grid operator first (registration/approval, e.g. §14a EnWG in Germany). Never switch a load back on
+  # or bridge its contact while the grid operator blocks/dims it (utility lock, §14a control box, SG Ready 1).
+  - name: PV surplus - heating rod on (max 2 h)
+    when: { type: modbus, <<: *inverter, kind: input, register: 30775, format: int32, every: 30s, above: 3500, for: 5m }
+    cooldown: 15m
     then:
-      - { action: write, ga: 7/3/1, value: true }
+      - action: write
+        ga: 7/3/1
+        value: true
+        verify: { ga: 7/3/2, onFail: [{ action: webhook, url: *ntfy, body: "Heating rod did not switch on: {{error}}" }] }
+      - { action: delay, for: 2h }
+      - { action: write, ga: 7/3/1, value: false, verify: { ga: 7/3/2, onFail: [{ action: webhook, url: *ntfy, body: "Heating rod did NOT switch off: {{error}}" }] } }
+
+  - name: PV production dropped - heating rod off
+    when: { type: modbus, <<: *inverter, kind: input, register: 30775, format: int32, every: 30s, below: 2000, for: 2m }
+    then:
+      - { action: write, ga: 7/3/1, value: false, verify: { ga: 7/3/2, onFail: [{ action: webhook, url: *ntfy, body: "Heating rod did NOT switch off: {{error}}" }] } }
+
+  - name: Grid power from a SunSpec meter    # SunSpec: points by name, no register list needed
+    when: { type: modbus, host: 192.168.1.72, unit: 240, sunspec: meter.W, every: 1m }   # e.g. a meter behind the inverter
+    then:
+      - { action: log, message: "grid {{value}} W" }
 
   # --- Energy-metering switch actuators --------------------------------------------------------
 
@@ -151,7 +175,7 @@ rules:
       increase: 500                           # fires when it rose by 500 Wh ...
       since: { ga: 7/4/1, value: true }       # ... counted from the moment the heater switched on
     then:
-      - { action: write, ga: 7/4/1, value: false }
+      - { action: write, ga: 7/4/1, value: false, verify: { ga: 7/4/3, onFail: [{ action: webhook, url: *ntfy, body: "Bathroom heater did NOT switch off: {{error}}" }] } }
       - { action: log, message: "heater used {{increase}} Wh, switched off" }
 
   - name: Washing machine finished

@@ -1,0 +1,144 @@
+// SunSpec point tables (pure, no IO): where a named value like "W" sits inside a SunSpec model and which
+// scale factor belongs to it. The read itself (discovery + request) lives in modbus.ts.
+//
+// The integer models (101-103 inverter, 201-204 meter) store each value with a separate scale factor
+// register (value = raw * 10^SF). The float models (111-113, 211-214) hold the same points in the same
+// order as float32, without the SF registers, so their layout is derived from the integer one.
+
+type Kind = "u16" | "i16" | "acc32" | "enum16" | "bf32" | "sf";
+type Def = [name: string, kind: Kind, sf?: string];
+
+/** Inverter models 101/102/103, length 50. */
+const INVERTER: Def[] = [
+  ["A", "u16", "A_SF"], ["AphA", "u16", "A_SF"], ["AphB", "u16", "A_SF"], ["AphC", "u16", "A_SF"], ["A_SF", "sf"],
+  ["PPVphAB", "u16", "V_SF"], ["PPVphBC", "u16", "V_SF"], ["PPVphCA", "u16", "V_SF"],
+  ["PhVphA", "u16", "V_SF"], ["PhVphB", "u16", "V_SF"], ["PhVphC", "u16", "V_SF"], ["V_SF", "sf"],
+  ["W", "i16", "W_SF"], ["W_SF", "sf"],
+  ["Hz", "u16", "Hz_SF"], ["Hz_SF", "sf"],
+  ["VA", "i16", "VA_SF"], ["VA_SF", "sf"],
+  ["VAr", "i16", "VAr_SF"], ["VAr_SF", "sf"],
+  ["PF", "i16", "PF_SF"], ["PF_SF", "sf"],
+  ["WH", "acc32", "WH_SF"], ["WH_SF", "sf"],
+  ["DCA", "u16", "DCA_SF"], ["DCA_SF", "sf"],
+  ["DCV", "u16", "DCV_SF"], ["DCV_SF", "sf"],
+  ["DCW", "i16", "DCW_SF"], ["DCW_SF", "sf"],
+  ["TmpCab", "i16", "Tmp_SF"], ["TmpSnk", "i16", "Tmp_SF"], ["TmpTrns", "i16", "Tmp_SF"], ["TmpOt", "i16", "Tmp_SF"], ["Tmp_SF", "sf"],
+  ["St", "enum16"], ["StVnd", "enum16"],
+  ["Evt1", "bf32"], ["Evt2", "bf32"], ["EvtVnd1", "bf32"], ["EvtVnd2", "bf32"], ["EvtVnd3", "bf32"], ["EvtVnd4", "bf32"],
+];
+
+/** Meter models 201-204, the first 53 registers (currents, voltages, power, energy). */
+const METER: Def[] = [
+  ["A", "i16", "A_SF"], ["AphA", "i16", "A_SF"], ["AphB", "i16", "A_SF"], ["AphC", "i16", "A_SF"], ["A_SF", "sf"],
+  ["PhV", "i16", "V_SF"], ["PhVphA", "i16", "V_SF"], ["PhVphB", "i16", "V_SF"], ["PhVphC", "i16", "V_SF"],
+  ["PPV", "i16", "V_SF"], ["PPVphAB", "i16", "V_SF"], ["PPVphBC", "i16", "V_SF"], ["PPVphCA", "i16", "V_SF"], ["V_SF", "sf"],
+  ["Hz", "i16", "Hz_SF"], ["Hz_SF", "sf"],
+  ["W", "i16", "W_SF"], ["WphA", "i16", "W_SF"], ["WphB", "i16", "W_SF"], ["WphC", "i16", "W_SF"], ["W_SF", "sf"],
+  ["VA", "i16", "VA_SF"], ["VAphA", "i16", "VA_SF"], ["VAphB", "i16", "VA_SF"], ["VAphC", "i16", "VA_SF"], ["VA_SF", "sf"],
+  ["VAR", "i16", "VAR_SF"], ["VARphA", "i16", "VAR_SF"], ["VARphB", "i16", "VAR_SF"], ["VARphC", "i16", "VAR_SF"], ["VAR_SF", "sf"],
+  ["PF", "i16", "PF_SF"], ["PFphA", "i16", "PF_SF"], ["PFphB", "i16", "PF_SF"], ["PFphC", "i16", "PF_SF"], ["PF_SF", "sf"],
+  ["TotWhExp", "acc32", "TotWh_SF"], ["TotWhExpPhA", "acc32", "TotWh_SF"], ["TotWhExpPhB", "acc32", "TotWh_SF"], ["TotWhExpPhC", "acc32", "TotWh_SF"],
+  ["TotWhImp", "acc32", "TotWh_SF"], ["TotWhImpPhA", "acc32", "TotWh_SF"], ["TotWhImpPhB", "acc32", "TotWh_SF"], ["TotWhImpPhC", "acc32", "TotWh_SF"],
+  ["TotWh_SF", "sf"],
+];
+
+export interface Point {
+  name: string;
+  offset: number; // registers after the model's ID and length header
+  kind: Kind | "f32";
+  sf?: number; // offset of the scale factor register (integer models)
+}
+
+const width = (k: Kind | "f32") => (k === "acc32" || k === "bf32" || k === "f32" ? 2 : 1);
+
+/** Offsets of the named points (scale factors excluded) in the integer and the float variant. */
+function layouts(defs: Def[]) {
+  const int = new Map<string, Point>();
+  const float = new Map<string, Point>();
+  const sfAt = new Map<string, number>();
+  let io = 0;
+  let fo = 0;
+  for (const [name, kind] of defs) {
+    if (kind === "sf") sfAt.set(name, io);
+    io += width(kind);
+  }
+  io = 0;
+  for (const [name, kind, sf] of defs) {
+    if (kind !== "sf") {
+      int.set(name, { name, offset: io, kind, sf: sf ? sfAt.get(sf) : undefined });
+      const fk = kind === "enum16" || kind === "bf32" ? kind : "f32";
+      float.set(name, { name, offset: fo, kind: fk });
+      fo += width(fk);
+    }
+    io += width(kind);
+  }
+  return { int, float };
+}
+
+export interface Family {
+  name: "inverter" | "meter";
+  int: number[]; // model ids with scale factors
+  float: number[]; // float32 model ids
+  points: { int: Map<string, Point>; float: Map<string, Point> };
+}
+
+export const FAMILIES: Record<Family["name"], Family> = {
+  inverter: { name: "inverter", int: [101, 102, 103], float: [111, 112, 113], points: layouts(INVERTER) },
+  meter: { name: "meter", int: [201, 202, 203, 204], float: [211, 212, 213, 214], points: layouts(METER) },
+};
+
+/** "W", "inverter.W" or "meter.TotWhImp" -> family + point name; null when unknown. Names are case-insensitive. */
+export function parsePoint(spec: unknown): { family: Family; point: string } | null {
+  if (typeof spec !== "string") return null;
+  const [fam, name] = spec.includes(".") ? spec.split(".", 2) : ["inverter", spec];
+  const family = FAMILIES[fam!.toLowerCase() as Family["name"]];
+  if (!family) return null;
+  const point = [...family.points.int.keys()].find((k) => k.toLowerCase() === name!.trim().toLowerCase());
+  return point ? { family, point } : null;
+}
+
+/** Point names per family, for error messages. */
+export const pointNames = (f: Family) => [...f.points.int.keys()].join(", ");
+
+/**
+ * Decode a point from the registers read for it: `data` starts at register `from` (model offset).
+ * Returns undefined for SunSpec's "not implemented" values (0x8000, 0xFFFF, acc32 0, NaN).
+ */
+export function decodePoint(p: Point, data: Buffer, from: number): number | undefined {
+  const at = (off: number) => (off - from) * 2;
+  let v: number;
+  switch (p.kind) {
+    case "u16":
+    case "enum16":
+      v = data.readUInt16BE(at(p.offset));
+      if (v === 0xffff) return undefined;
+      break;
+    case "i16":
+      v = data.readInt16BE(at(p.offset));
+      if (v === -0x8000) return undefined;
+      break;
+    case "acc32":
+      v = data.readUInt32BE(at(p.offset));
+      if (v === 0) return undefined;
+      break;
+    case "bf32":
+      v = data.readUInt32BE(at(p.offset));
+      if (v === 0xffffffff) return undefined;
+      break;
+    case "f32":
+      v = data.readFloatBE(at(p.offset));
+      return Number.isNaN(v) ? undefined : Math.round(v * 1e6) / 1e6;
+    default:
+      return undefined;
+  }
+  if (p.sf === undefined) return v;
+  const sf = data.readInt16BE(at(p.sf));
+  if (sf === -0x8000) return undefined;
+  return Math.round(v * 10 ** sf * 1e6) / 1e6;
+}
+
+/** Register range [from, to) that covers a point and its scale factor. */
+export function span(p: Point): [number, number] {
+  const end = p.offset + width(p.kind);
+  return p.sf === undefined ? [p.offset, end] : [Math.min(p.offset, p.sf), Math.max(end, p.sf + 1)];
+}

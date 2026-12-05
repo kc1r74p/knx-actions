@@ -46,8 +46,9 @@ export interface HttpPollEvent {
 export interface ModbusPollEvent {
   host: string;
   unit: number;
-  register: number;
-  value: boolean | number;
+  register?: number;
+  sunspec?: string; // point name instead of a register
+  value: boolean | number | undefined; // undefined: SunSpec point not implemented by the device
 }
 
 export type PollEvent = HttpPollEvent | ModbusPollEvent;
