@@ -101,8 +101,13 @@ export function matchesValue(t: { value?: unknown; above?: number; below?: numbe
 /** Last known value of a GA; undefined when unknown. */
 export type StateLookup = (c: StateCondition) => unknown;
 
-export function conditionsMet(c: Conditions | undefined, now: Date, loc?: Location, state?: StateLookup): boolean {
+/** Presence of a person: true home, false away, undefined unknown. */
+export type HomeLookup = (person: string) => boolean | undefined;
+
+export function conditionsMet(c: Conditions | undefined, now: Date, loc?: Location, state?: StateLookup, home?: HomeLookup): boolean {
   if (!c) return true;
+  if (c.home && !c.home.some((p) => home?.(p) === true)) return false;
+  if (c.away && !c.away.every((p) => home?.(p) === false)) return false;
   for (const s of c.state ?? []) {
     const v = state?.(s);
     if (v === undefined || !matchesValue(s, v)) return false; // unknown state never matches
@@ -177,7 +182,7 @@ export class RuleEngine {
   ) {}
 
   private met(r: Rule, now: Date) {
-    return conditionsMet(r.if, now, this.location, (c) => this.ctx.state?.(c.interface ?? this.ctx.defaultInterface, c.ga));
+    return conditionsMet(r.if, now, this.location, (c) => this.ctx.state?.(c.interface ?? this.ctx.defaultInterface, c.ga), (p) => this.ctx.home?.(p));
   }
 
   /** Runs in progress per rule, for /status. */
