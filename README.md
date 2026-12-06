@@ -88,7 +88,7 @@ Details and options: [cli/README.md](cli/README.md).
 
 ## Requirements
 
-**Must have**
+**Must have** (for KNX; without it, knx-actions still runs for the other integrations: [Without KNX](#without-knx))
 
 - **A working KNX installation**, programmed with ETS: devices linked to group addresses. knx-actions sends and
   listens on group addresses; it does not program devices.
@@ -130,6 +130,7 @@ Details and options: [cli/README.md](cli/README.md).
 
 **[Config](#config)**: the config file and how rules are built
 
+- [Without KNX](#without-knx): run it as a rule engine for MQTT, HTTP, Modbus, ... with no KNX at all
 - [YAML tips](#yaml-tips): quoting, anchors for reused values
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
@@ -202,6 +203,26 @@ rules:
       - { action: write, ga: 1/1/2, value: true }
 ```
 
+### Without KNX
+
+`interfaces` is optional. Leave it out (or empty) and knx-actions runs as a small rule engine for everything
+else: MQTT, HTTP polls, webhooks, Modbus, WLED, Hue, Wake-on-LAN, schedules, presence, grid, prices,
+weather, reachability and aircraft. No KNX connection is opened, and nothing waits for one.
+
+```yaml
+mqtt: { url: mqtt://192.168.1.5 }
+monitors:
+  internet: { targets: ["1.1.1.1:443", "8.8.8.8:53"] }
+rules:
+  - name: Internet down -> LED strip red
+    when: { type: reachable, monitor: internet, event: down }
+    then:
+      - { action: wled, host: 192.168.1.50, on: true, color: "#ff0000" }
+```
+
+The config check refuses everything that needs the bus and says so: `telegram` triggers, `write`/`read`
+actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `interfaces` entry plus a restart.
+
 ### YAML tips
 
 - **Quote anything with braces:** placeholders and env variables, e.g. `value: "{{value}}"`, `host: "${WLED_HOST}"`.
@@ -223,7 +244,7 @@ rules:
 | Part | Options |
 | --- | --- |
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
-| `interfaces[]` | `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
+| `interfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` ([energy counters and durations](#energy-counters-and-durations)) |
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |

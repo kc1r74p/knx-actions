@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resolveHost } from "./knx";
+import { KnxHub, resolveHost } from "./knx";
 import { validate } from "./config";
 
 test("resolveHost: IP passes through, hostname resolves to IPv4", async () => {
@@ -13,4 +13,14 @@ test("validate: port range and localAddress", () => {
   expect(() => validate(cfg({ port: 13671, localAddress: "10.8.0.2" }))).not.toThrow();
   expect(() => validate(cfg({ port: 70000 }))).toThrow(/port/);
   expect(() => validate(cfg({ localAddress: "eth0" }))).toThrow(/localAddress/);
+});
+
+test("no interfaces: the hub starts and stops quietly, KNX actions fail with a clear error", async () => {
+  const hub = new KnxHub({ interfaces: [], rules: [] }, () => {});
+  hub.start();
+  expect(hub.defaultInterface).toBe("");
+  expect(hub.status()).toEqual([]);
+  await expect(hub.write(undefined, "1/1/1", true, "1.001")).rejects.toThrow(/no KNX interface configured/);
+  await expect(hub.read(hub.defaultInterface, "1/1/1")).rejects.toThrow(/no KNX interface configured/);
+  await hub.stop();
 });
