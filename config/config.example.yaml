@@ -15,6 +15,11 @@ http:
   port: 8080                                  # /healthz, /status, /trace, /metrics
 
 # dryRun: true    # try a config on the real bus: changing actions are only logged (see /trace, POST /simulate)
+
+# MCP server for AI assistants at POST /mcp (README "AI assistants (MCP)"): read-only tools to look at
+# values, rules and their trace, and to check and simulate draft rules. Off without this section.
+# mcp:
+#   token: "${MCP_TOKEN}"   # bearer token, at least 16 characters (openssl rand -hex 32)
 # The file is watched: saved changes apply within a second (interfaces, mqtt and http need a restart).
 
 # Ignored by the server: a place to define reusable values with YAML anchors.

@@ -43,6 +43,10 @@ export interface SecureInterfaceConfig {
   groupKeys?: Record<string, string>; // Data Secure keys: GA -> 32 hex chars or base64 (16 bytes)
 }
 
+export interface McpConfig {
+  token: string; // bearer token, at least 16 characters; use "${MCP_TOKEN}"
+}
+
 export interface GroupAddressConfig {
   name?: string;
   dpt: string; // e.g. "1.001", "9.001" — DPT is not discoverable from the bus
@@ -753,6 +757,8 @@ export interface Config {
   /** Needed for sunrise/sunset/dawn/dusk times. */
   location?: Location;
   http?: { port?: number };
+  /** MCP endpoint (POST /mcp) for AI assistants, read-only; on when a token is set. */
+  mcp?: McpConfig;
   /** KNX/IP interfaces. Empty or left out: no KNX, the other triggers and actions still work. */
   interfaces: InterfaceConfig[];
   groupAddresses?: Record<string, GroupAddressConfig>;
@@ -999,6 +1005,14 @@ export function validate(cfg: Config): Config {
     const { latitude: lat, longitude: lng } = cfg.location;
     if (typeof lat !== "number" || lat < -90 || lat > 90) errs.push("location.latitude must be a number between -90 and 90");
     if (typeof lng !== "number" || lng < -180 || lng > 180) errs.push("location.longitude must be a number between -180 and 180");
+  }
+  if (cfg.mcp !== undefined) {
+    if (!cfg.mcp || typeof cfg.mcp !== "object" || Array.isArray(cfg.mcp)) errs.push("mcp must be a mapping with token");
+    else {
+      const extra = Object.keys(cfg.mcp).filter((k) => k !== "token");
+      if (extra.length) errs.push(`mcp: unknown field(s) ${extra.join(", ")}`);
+      if (typeof cfg.mcp.token !== "string" || cfg.mcp.token.length < 16) errs.push('mcp.token must be a string of at least 16 characters (e.g. token: "${MCP_TOKEN}", generate one with: openssl rand -hex 32)');
+    }
   }
   if (cfg.interfaces !== undefined && !Array.isArray(cfg.interfaces)) errs.push("interfaces must be a list (leave it out to run without KNX)");
   // without interfaces knx-actions runs as a plain rule engine (MQTT, HTTP, Modbus, schedules, ...)
@@ -1767,7 +1781,7 @@ export function parseConfig(text: string, path = "config.yaml"): Config {
 }
 
 /** YAML reads an unquoted {{value}} as a nested map {"[object Object]": null}; find those spots. */
-function findUnquotedPlaceholders(v: unknown, path = ""): string[] {
+export function findUnquotedPlaceholders(v: unknown, path = ""): string[] {
   if (Array.isArray(v)) return v.flatMap((x, i) => findUnquotedPlaceholders(x, `${path}[${i}]`));
   if (!v || typeof v !== "object") return [];
   const out: string[] = [];

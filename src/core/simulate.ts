@@ -1,0 +1,57 @@
+// "What would happen if": feed a made-up event to a dry-run copy of the engine (POST /simulate and the MCP
+// simulate tool). The copy has the live state (cooldowns, starting points) but sends nothing.
+
+import type { RuleEngine } from "./engine";
+import type { TraceEntry } from "./trace";
+import { parsePayload } from "../integrations/mqtt";
+import type { AircraftFeed } from "../feeds/aircraft";
+import type { Rule } from "./config";
+
+export const SIMULATE_HELP =
+  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
+
+export interface SimulateDeps {
+  engine: RuleEngine; // the live engine; it is copied, never changed
+  defaultInterface: string;
+  variable?: (name: string) => unknown;
+  aircraft?: Pick<AircraftFeed, "parse">;
+  /** Wait this long for the rules (delays keep the copy busy); default 2 s. */
+  waitMs?: number;
+}
+
+/** Run the event on a dry-run copy (optionally with draft `rules`); the copy's trace says what happened. */
+export async function simulate(body: any, deps: SimulateDeps, rules?: Rule[]): Promise<{ trace: Record<string, TraceEntry[]> } | { error: string }> {
+  const e = deps.engine.dryRunCopy(rules);
+  const b = body;
+  let run: Promise<void>;
+  if (typeof b?.ga === "string")
+    run = e.onTelegram({ interface: b.interface ?? deps.defaultInterface, ga: b.ga, src: b.src ?? "0.0.0", event: b.event ?? "write", value: b.value });
+  else if (typeof b?.topic === "string") {
+    const payload = typeof b.payload === "string" ? b.payload : JSON.stringify(b.payload ?? "");
+    run = e.onMqtt({ topic: b.topic, payload, value: parsePayload(payload) });
+  } else if (b?.weather && typeof b.weather === "object") run = e.onWeather(b.weather);
+  else if (typeof b?.monitor === "string" && (b.event === "down" || b.event === "up"))
+    run = e.onMonitor({ monitor: b.monitor, event: b.event, reason: "simulated", downFor: b.event === "up" ? "0s" : undefined, since: new Date().toISOString() });
+  else if (b?.space && typeof b.space === "object") run = e.onSpace(b.space);
+  else if (typeof b?.ups === "string" && b.values && typeof b.values === "object") run = e.onSource("ups", b.ups, b.values);
+  else if (typeof b?.limit === "boolean")
+    run = e.onLimit({ kind: "limit", event: b.limit ? "start" : "end", ...(b.limit && { limit: typeof b.watts === "number" ? b.watts : 4200 }), failsafe: false });
+  else if (typeof b?.variable === "string" && b.value !== undefined) run = e.onVariable(b.variable, b.value, deps.variable?.(b.variable));
+  else if (typeof b?.gauge === "string" && typeof b.level === "number") run = e.onSource("water", b.gauge, { level: b.level });
+  else if (Array.isArray(b?.warnings))
+    run = e.onWarnings(b.warnings.map((w: any, i: number) => ({ id: `sim-${i}`, source: "nws", severity: "severe", event: "Simulated warning", headline: "Simulated warning", ...w })));
+  else if (Array.isArray(b?.earthquakes))
+    run = e.onQuakes(b.earthquakes.map((q: any, i: number) => ({ id: `sim-${Date.now()}-${i}`, magnitude: 5, distance: 100, time: new Date().toISOString(), ...q })));
+  else if (Array.isArray(b?.aircraft) && deps.aircraft)
+    run = e.onAircraft(deps.aircraft.parse({ aircraft: b.aircraft })); // readsb fields: hex, flight, lat, lon, alt_geom (ft)
+  else {
+    e.dispose();
+    return { error: SIMULATE_HELP };
+  }
+  try {
+    await Promise.race([run, Bun.sleep(deps.waitMs ?? 2000)]); // the trace shows what happened so far
+    return { trace: e.trace.list() };
+  } finally {
+    e.dispose();
+  }
+}
