@@ -462,6 +462,11 @@ rules:
     then:
       - { action: webhook, url: *ntfy, body: "Birch pollen {{value}} grains/m³" }
 
+  - name: Full moon - log it                            # new | first-quarter | full | last-quarter; no config needed
+    when: { type: moon, phase: full }                   # if.moon: { illumination: { above: 80 }, waxing: true }
+    then:
+      - { action: log, message: "full moon, {{illumination}} % lit" }
+
   # --- Aircraft / drones via ADS-B (top-level "aircraft") ---
 
   - name: Drone within 100 m - landing pad lights on

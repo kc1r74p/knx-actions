@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
-import { checkTimeSpec, type Location } from "./sun";
+import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "./sun";
 import { isMac } from "./wol";
 import { FAMILIES, parsePoint, pointNames } from "./sunspec";
 import { regionNames, type GridLimits, type Region } from "./gridlimits";
@@ -285,7 +285,14 @@ export interface BusLoadTrigger {
   event?: "start" | "end"; // default start
 }
 
+/** The moon reaches a phase (computed, no location needed): fires in that minute. */
+export interface MoonTrigger {
+  type: "moon";
+  phase: MoonPhase;
+}
+
 export type Trigger =
+  | MoonTrigger
   | BusLoadTrigger
   | SequenceTrigger
   | SilentTrigger
@@ -335,6 +342,7 @@ export interface Conditions {
   warning?: { severity?: Severity; match?: string; source?: string }; // any such official warning active now
   reachable?: string[]; // monitors (top-level `monitors`) that must all be up
   unreachable?: string[]; // monitors that must all be down
+  moon?: { illumination?: { above?: number; below?: number }; waxing?: boolean }; // lit part of the moon in %
 }
 
 /** A weather value that must match (unknown never matches). */
@@ -1175,6 +1183,17 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "moon" && !MOON_PHASES.includes(r.when.phase)) errs.push(`${where}: moon phase must be one of: ${MOON_PHASES.join(", ")}`);
+    if (r.if?.moon !== undefined) {
+      const m = r.if.moon;
+      if (!m || typeof m !== "object" || (m.illumination === undefined && m.waxing === undefined)) errs.push(`${where}: if.moon needs illumination and/or waxing, like { illumination: { above: 90 } }`);
+      else {
+        if (m.waxing !== undefined && typeof m.waxing !== "boolean") errs.push(`${where}: if.moon waxing must be true or false`);
+        const il = m.illumination;
+        if (il !== undefined && (!il || typeof il !== "object" || (il.above === undefined && il.below === undefined))) errs.push(`${where}: if.moon illumination needs above and/or below (%)`);
+        else if (il) for (const k of ["above", "below"] as const) if (il[k] !== undefined && !(typeof il[k] === "number" && il[k]! >= 0 && il[k]! <= 100)) errs.push(`${where}: if.moon illumination.${k} must be 0-100 (%)`);
+      }
     }
     if (r.when?.type === "busload") {
       const w = r.when;

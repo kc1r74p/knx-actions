@@ -185,7 +185,7 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
   [Renewable share](#renewable-share-green-hours) (greenest hours of the grid)
 - *Weather and nature:* [Weather and forecast](#weather-and-forecast) (storm, rain, PV forecast, air quality, pollen),
   [Official warnings](#official-warnings) (DWD, NINA, Meteoalarm, NWS), [Lightning](#lightning),
-  [Earthquakes](#earthquakes) (USGS), [Aurora and the ISS](#aurora-and-the-iss) (Kp index, visible passes)
+  [Earthquakes](#earthquakes) (USGS), [Aurora and the ISS](#aurora-and-the-iss) (Kp index, visible passes, moon phases)
 - *Network and sky:* [Reachability](#reachability-internet-servers) (internet or a server down / back),
   [Aircraft and drones](#aircraft-and-drones-ads-b) (ADS-B receiver, adsb.lol, OpenSky)
 
@@ -308,11 +308,12 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
+| `when` moon | `phase`: `new` | `first-quarter` | `full` | `last-quarter`. See [the moon](#aurora-and-the-iss). |
 | `when` busload | `above` (telegrams per second), `interface`, `window` (`10s`, 1s-60s), `event`: `start` (default) | `end`. See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -1157,6 +1158,28 @@ rules:
 - The ISS passes in a few minutes, so `iss.visible` is only as good as `every`. A pass is visible at dawn or
   dusk, when it's still in sunlight and your sky is dark. Data: [wheretheiss.at](https://wheretheiss.at)
   (free; keep `every` at 10 s or more).
+
+**The moon** is computed (suncalc), no feed and no config needed:
+
+```yaml
+- name: Full moon -> garden lights stay off tonight
+  when: { type: moon, phase: full }                        # new | first-quarter | full | last-quarter
+  then:
+    - { action: log, message: "full moon, {{illumination}} % lit" }
+
+- name: Path lights at dusk, dimmer when the moon is bright
+  when: { type: schedule, at: dusk }
+  if: { moon: { illumination: { above: 80 } } }
+  then:
+    - { action: write, ga: 1/4/1, value: 20 }
+```
+
+- `moon` trigger: fires in the minute the phase is reached (the same moment worldwide; it may be daytime
+  where you are). `{{phase}}`, `{{illumination}}` (lit part in %).
+- `if.moon`: `illumination: { above?, below? }` (%), `waxing: true | false`. It doesn't check whether the
+  moon is up.
+- A solar eclipse isn't offered: the moon's position from suncalc isn't precise enough to say whether and how much
+  of the sun it covers at your place.
 
 ### Reachability (internet, servers)
 

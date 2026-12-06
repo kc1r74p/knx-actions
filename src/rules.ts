@@ -6,7 +6,7 @@ import type { MonitorEvent } from "./monitor";
 import { parseDistance, type Aircraft } from "./aircraft";
 import type { Quake } from "./quakes";
 import { severityRank, type Warning } from "./warnings";
-import { sunMatches, sunPosition } from "./sun";
+import { moonNow, moonPassed, sunMatches, sunPosition } from "./sun";
 import {
   increaseRange,
   isPollTrigger,
@@ -133,6 +133,13 @@ export interface BusLoadEvent {
   rate: number; // telegrams per second over the window
 }
 
+/** A moon trigger fired. */
+export interface MoonEvent {
+  kind: "moon";
+  phase: string;
+  illumination: number; // %
+}
+
 /** A weather trigger fired. */
 export interface WeatherEvent {
   field: string;
@@ -142,7 +149,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -277,6 +284,11 @@ export function conditionFailure(
     if (v === undefined) return `weather ${w.field} unknown`;
     if (!matchesValue(w, v)) return `weather ${w.field} is ${v} (want ${want(w)})`;
   }
+  if (c.moon) {
+    const m = moonNow(now);
+    if (c.moon.illumination && !matchesValue(c.moon.illumination, m.illumination)) return `moon ${m.illumination} % lit (want ${want(c.moon.illumination)})`;
+    if (c.moon.waxing !== undefined && m.waxing !== c.moon.waxing) return `moon is ${m.waxing ? "waxing" : "waning"}`;
+  }
   if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return `today is ${DAYS[now.getDay()]} (want ${c.days.join(", ")})`;
   if (c.between) {
     const from = resolveTime(c.between[0], now, loc);
@@ -385,6 +397,7 @@ export class RuleEngine {
   /** received telegram times per interface (last minute), and busload rules currently above their limit */
   private busTimes = new Map<string, number[]>();
   private busHigh = new Map<string, boolean>();
+  private moonPhase?: number; // at the last tick
   private silentNow = new Set<string>();
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
@@ -427,6 +440,7 @@ export class RuleEngine {
   carryOver(old: RuleEngine) {
     this.trace = old.trace;
     this.quakesSeen = old.quakesSeen;
+    this.moonPhase = old.moonPhase;
     const before = new Map(old.rules.map((r) => [r.name, j(r)]));
     for (const r of this.rules) {
       const runs = old.running.get(r.name);
@@ -689,7 +703,19 @@ export class RuleEngine {
     for (const { r, ev } of this.sunHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.silentHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.busHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.moonHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     await Promise.all(runs);
+  }
+
+  /** Moon rules whose phase was passed since the last tick (the first tick is the baseline). */
+  private moonHits(now: Date): { r: Rule; ev: MoonEvent }[] {
+    const m = moonNow(now);
+    const before = this.moonPhase;
+    this.moonPhase = m.phase;
+    if (before === undefined) return [];
+    return this.active().flatMap((r) =>
+      r.when.type === "moon" && moonPassed(r.when.phase, before, m.phase) ? [{ r, ev: { kind: "moon" as const, phase: r.when.phase, illumination: m.illumination } }] : [],
+    );
   }
 
   /**
