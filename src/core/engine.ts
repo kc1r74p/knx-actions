@@ -121,6 +121,8 @@ export class RuleEngine {
   private scheduledOn = new Map<string, string>();
   private lastTick?: { day: string; minute: number }; // local day and minute of the previous tick
   private silentNow = new Set<string>();
+  /** a dry-run copy (simulate): leaves the metrics alone */
+  private shadow = false;
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
 
@@ -213,6 +215,32 @@ export class RuleEngine {
       const wr = old.warningRuns.get(r.name);
       if (wr) this.warningRuns.set(r.name, { ids: new Set(wr.ids), last: wr.last });
     }
+  }
+
+  /**
+   * A dry-run copy for "what would happen if": the same state (cooldowns, starting points, last fired, last seen),
+   * its own trace, no shared runs, and nothing sent (changing actions are only described, reads do nothing).
+   * `rules` replaces the rule list (a draft); rules that differ start fresh, like after a reload.
+   */
+  dryRunCopy(rules: Rule[] = this.rules): RuleEngine {
+    const e = new RuleEngine(rules, { ...this.ctx, dryRun: true, read: async () => {} }, this.location);
+    e.carryOver(this);
+    e.trace = new Trace();
+    e.running = new Map();
+    e.shadow = true;
+    return e;
+  }
+
+  /** End a dry-run copy: pending `for` timers and runs still waiting in a delay stop. */
+  dispose() {
+    this.stop();
+    for (const runs of this.running.values()) for (const ac of runs) ac.abort();
+    this.running.clear();
+  }
+
+  /** When each rule last fired (epoch ms). */
+  lastFired(): Record<string, number> {
+    return Object.fromEntries(this.firedAt);
   }
 
   /** Runs in progress per rule, for /status. */
@@ -939,7 +967,7 @@ export class RuleEngine {
 
   private async fire(rule: Rule, trigger?: TriggerEvent) {
     log.info(`rule fired: "${rule.name}"`);
-    metrics.ruleFired.inc({ rule: rule.name });
+    if (!this.shadow) metrics.ruleFired.inc({ rule: rule.name });
     this.note(rule, "fired", trigger ?? "schedule");
     let runs = this.running.get(rule.name);
     if (!runs) this.running.set(rule.name, (runs = new Set()));
@@ -952,10 +980,10 @@ export class RuleEngine {
         try {
           const dry = await runAction(a, this.ctx, trigger, ac.signal);
           if (dry) this.note(rule, dry);
-          metrics.actions.inc({ action: a.action, result: "ok" });
+          if (!this.shadow) metrics.actions.inc({ action: a.action, result: "ok" });
         } catch (e) {
           if (ac.signal.aborted) return; // canceled while waiting: not an error
-          metrics.actions.inc({ action: a.action, result: "error" });
+          if (!this.shadow) metrics.actions.inc({ action: a.action, result: "error" });
           log.error(`rule "${rule.name}" action ${a.action} failed: ${(e as Error).message}`);
           this.note(rule, `action ${a.action} failed: ${(e as Error).message}`);
         }

@@ -121,12 +121,17 @@ export class AircraftFeed {
   }
 
   /** Positions older than lostAfter don't count: the aircraft is gone (landed, out of range). */
-  ingest(json: unknown, notify = true): Aircraft[] {
-    const now = this.io.now();
+  /** The list in a receiver's JSON, nearest first, without keeping it (simulate). */
+  parse(json: unknown): Aircraft[] {
     const lost = parseDuration(this.cfg.lostAfter ?? "30s")! / 1000;
-    this.aircraft = parseAircraft(json, this.center, now / 1000)
+    return parseAircraft(json, this.center, this.io.now() / 1000)
       .filter((a) => a.seenPos <= lost)
       .sort((a, b) => a.distance - b.distance);
+  }
+
+  ingest(json: unknown, notify = true): Aircraft[] {
+    const now = this.io.now();
+    this.aircraft = this.parse(json);
     this.at = now;
     this.error = undefined;
     this.emptied = false;

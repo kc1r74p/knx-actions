@@ -2800,8 +2800,9 @@ feeds, but actions that would change something are only logged and traced:
 - A dry-run instance sends no writes, so it can run next to the live one for a while (it uses one more
   tunnel slot). `/status` shows `dryRun: true`, and so does the `knx_actions_dry_run` gauge.
 
-**Simulate** (dry run only) feeds a made-up event to the rules, and the response shows what happened in the
-first 2 seconds:
+**Simulate** feeds a made-up event to the rules and shows what happened in the first 2 seconds. It runs on
+a dry-run copy of the rules, also when `dryRun` is off: the copy knows the live state (bus values, cooldowns,
+`increase` starting points, who is home) but sends nothing and changes nothing in the running rules.
 
 ```sh
 curl -s localhost:8080/simulate -d '{"ga": "1/1/1", "value": true}'          # + interface, event, src
@@ -2856,7 +2857,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
   remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
-- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings or earthquakes to the rules; dry run only ([simulate](#dry-run-and-trace))
+- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings or earthquakes to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
 - `GET /metrics` – Prometheus metrics:
 
 | Metric | Labels | |

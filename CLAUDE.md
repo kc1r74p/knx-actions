@@ -73,7 +73,8 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `src/operators/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
 - `src/core/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behavior that can fail should get a counter.
 - `src/core/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
-- `src/index.ts` – wiring (hub, mqtt, current runtime), config reload (folder watch + `SIGHUP`, serialized, invalid file keeps the running config) + HTTP (`/healthz`, `/status`, `/trace`, `POST /simulate` (dry run only), `/metrics`).
+- `src/index.ts` – wiring (hub, mqtt, current runtime), config reload (folder watch + `SIGHUP`, serialized, invalid file keeps the running config) + HTTP (`/healthz`, `/status`, `/trace`, `POST /simulate`, `/metrics`).
+- `src/core/simulate.ts` – `simulate()`: a made-up event on `RuleEngine.dryRunCopy()` (live state copied, own trace, `dryRun` ctx, reads no-op, metrics untouched; `dispose()` aborts leftover delays), so it works outside dry run too. Used by `/simulate` and MCP.
 - `cli/` – standalone `.knxproj` → YAML importer (own package.json, not in the Docker image; `cd cli && bun test`).
   Own ZIP reader (ZipCrypto + WinZip AES) and XML reader, DPT hints from knxultimate's `dptlib`. Its test checks the
   output with the server's `parseConfig()`/`validate()`: keep both in step when the config format changes.

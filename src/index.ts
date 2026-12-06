@@ -3,12 +3,13 @@ import { basename, dirname, resolve } from "node:path";
 import { loadConfig, type Config } from "./core/config";
 import { KnxHub } from "./integrations/knx";
 import { startScheduler } from "./core/engine";
-import { MqttBridge, parsePayload } from "./integrations/mqtt";
+import { MqttBridge } from "./integrations/mqtt";
 import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./core/runtime";
 import { sunPosition, sunToday } from "./operators/sun";
 import { gauge, metrics, renderMetrics } from "./core/metrics";
 import { log } from "./core/log";
 import { Variables } from "./core/variables";
+import { simulate } from "./core/simulate";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -146,6 +147,45 @@ if (!/^(0|false|no)$/i.test(process.env.CONFIG_WATCH ?? "")) {
   }
 }
 
+const statusBody = () => ({
+  version,
+  ...(rt.config.dryRun && { dryRun: true }),
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  ...(rt.config.location && { sun: sunToday(rt.config.location) }),
+  interfaces: hub.status(),
+  state: hub.states(),
+  ...(rt.presence && { presence: rt.presence.status() }),
+  ...(rt.grid && { grid: rt.grid.status() }),
+  ...(rt.prices && { prices: rt.prices.status() }),
+  ...(rt.weather && { weather: rt.weather.status() }),
+  ...(rt.monitors && { monitors: rt.monitors.status() }),
+  ...(rt.aircraft && { aircraft: rt.aircraft.status() }),
+  ...(rt.renewables && { renewables: rt.renewables.status() }),
+  ...(rt.space && { space: rt.space.status() }),
+  ...(rt.earthquakes && { earthquakes: rt.earthquakes.status() }),
+  ...(rt.warnings && { warnings: rt.warnings.status() }),
+  ...(rt.calendars && { calendars: rt.calendars.status() }),
+  ...(rt.holidays && { holidays: rt.holidays.status() }),
+  ...(rt.ups && { ups: rt.ups.status() }),
+  ...(rt.water && { water: rt.water.status() }),
+  ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
+  ...(rt.config.variables && { variables: variables.status() }),
+  ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
+  ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
+  rules: rt.config.rules.map((r) => ({
+    name: r.name,
+    enabled: r.enabled !== false,
+    trigger: r.when.type,
+    cooldown: r.cooldown,
+    lockedForSeconds: Math.ceil((rt.engine.locks()[r.name] ?? 0) / 1000) || undefined,
+    running: rt.engine.runs()[r.name],
+    tracking: rt.engine.tracking()[r.name],
+    poll: rt.pollers.status.get(r.name),
+  })),
+});
+
+const simulateDeps = () => ({ defaultInterface: hub.defaultInterface, variable: (n: string) => variables.get(n), aircraft: rt.aircraft });
+
 const server = Bun.serve({
   port: Number(process.env.PORT ?? config.http?.port ?? 8080),
   routes: {
@@ -153,86 +193,19 @@ const server = Bun.serve({
     "/metrics": () => new Response(renderMetrics(), { headers: { "content-type": "text/plain; version=0.0.4" } }),
     "/trace": (req) => Response.json(rt.engine.trace.list(new URL(req.url).searchParams.get("rule") ?? undefined)),
     "/simulate": {
-      // feed a made-up event to the rules; only in dry run, so it can't switch anything
+      // feed a made-up event to a dry-run copy of the rules: nothing is sent, also outside dry run
       POST: async (req) => {
-        if (!rt.config.dryRun) return Response.json({ error: "simulate only works with dryRun: true (it would switch real devices)" }, { status: 403 });
-        let b: any;
+        let b: unknown;
         try {
           b = await req.json();
         } catch {
           return Response.json({ error: "body must be JSON" }, { status: 400 });
         }
-        const since = Date.now();
-        let run: Promise<void>;
-        if (typeof b?.ga === "string")
-          run = rt.engine.onTelegram({ interface: b.interface ?? hub.defaultInterface, ga: b.ga, src: b.src ?? "0.0.0", event: b.event ?? "write", value: b.value });
-        else if (typeof b?.topic === "string") {
-          const payload = typeof b.payload === "string" ? b.payload : JSON.stringify(b.payload ?? "");
-          run = rt.engine.onMqtt({ topic: b.topic, payload, value: parsePayload(payload) });
-        } else if (b?.weather && typeof b.weather === "object") run = rt.engine.onWeather(b.weather);
-        else if (typeof b?.monitor === "string" && (b.event === "down" || b.event === "up"))
-          run = rt.engine.onMonitor({ monitor: b.monitor, event: b.event, reason: "simulated", downFor: b.event === "up" ? "0s" : undefined, since: new Date().toISOString() });
-        else if (b?.space && typeof b.space === "object") run = rt.engine.onSpace(b.space);
-        else if (typeof b?.ups === "string" && b.values && typeof b.values === "object") run = rt.engine.onSource("ups", b.ups, b.values);
-        else if (typeof b?.limit === "boolean")
-          run = rt.engine.onLimit({ kind: "limit", event: b.limit ? "start" : "end", ...(b.limit && { limit: typeof b.watts === "number" ? b.watts : 4200 }), failsafe: false });
-        else if (typeof b?.variable === "string" && b.value !== undefined) run = rt.engine.onVariable(b.variable, b.value, variables.get(b.variable));
-        else if (typeof b?.gauge === "string" && typeof b.level === "number") run = rt.engine.onSource("water", b.gauge, { level: b.level });
-        else if (Array.isArray(b?.warnings))
-          run = rt.engine.onWarnings(b.warnings.map((w: any, i: number) => ({ id: `sim-${i}`, source: "nws", severity: "severe", event: "Simulated warning", headline: "Simulated warning", ...w })));
-        else if (Array.isArray(b?.earthquakes))
-          run = rt.engine.onQuakes(b.earthquakes.map((q: any, i: number) => ({ id: `sim-${Date.now()}-${i}`, magnitude: 5, distance: 100, time: new Date().toISOString(), ...q })));
-        else if (Array.isArray(b?.aircraft) && rt.aircraft) {
-          run = rt.engine.onAircraft(rt.aircraft.ingest({ aircraft: b.aircraft }, false)); // readsb fields: hex, flight, lat, lon, alt_geom (ft)
-        } else
-          return Response.json(
-            {
-              error:
-                'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)',
-            },
-            { status: 400 },
-          );
-        await Promise.race([run, Bun.sleep(2000)]); // delays keep running; the trace shows what happened so far
-        return Response.json({ trace: rt.engine.trace.list(undefined, since) });
+        const res = await simulate(b, { ...simulateDeps(), engine: rt.engine });
+        return Response.json(res, { status: "error" in res ? 400 : 200 });
       },
     },
-    "/status": () =>
-      Response.json({
-        version,
-        ...(rt.config.dryRun && { dryRun: true }),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        ...(rt.config.location && { sun: sunToday(rt.config.location) }),
-        interfaces: hub.status(),
-        state: hub.states(),
-        ...(rt.presence && { presence: rt.presence.status() }),
-        ...(rt.grid && { grid: rt.grid.status() }),
-        ...(rt.prices && { prices: rt.prices.status() }),
-        ...(rt.weather && { weather: rt.weather.status() }),
-        ...(rt.monitors && { monitors: rt.monitors.status() }),
-        ...(rt.aircraft && { aircraft: rt.aircraft.status() }),
-        ...(rt.renewables && { renewables: rt.renewables.status() }),
-        ...(rt.space && { space: rt.space.status() }),
-        ...(rt.earthquakes && { earthquakes: rt.earthquakes.status() }),
-        ...(rt.warnings && { warnings: rt.warnings.status() }),
-        ...(rt.calendars && { calendars: rt.calendars.status() }),
-        ...(rt.holidays && { holidays: rt.holidays.status() }),
-        ...(rt.ups && { ups: rt.ups.status() }),
-        ...(rt.water && { water: rt.water.status() }),
-        ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
-        ...(rt.config.variables && { variables: variables.status() }),
-        ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
-        ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
-        rules: rt.config.rules.map((r) => ({
-          name: r.name,
-          enabled: r.enabled !== false,
-          trigger: r.when.type,
-          cooldown: r.cooldown,
-          lockedForSeconds: Math.ceil((rt.engine.locks()[r.name] ?? 0) / 1000) || undefined,
-          running: rt.engine.runs()[r.name],
-          tracking: rt.engine.tracking()[r.name],
-          poll: rt.pollers.status.get(r.name),
-        })),
-      }),
+    "/status": () => Response.json(statusBody()),
   },
   fetch: () => new Response("not found", { status: 404 }),
 });
