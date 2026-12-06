@@ -1,14 +1,14 @@
 import { watch } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { loadConfig, type Config } from "./config";
-import { KnxHub } from "./knx";
-import { startScheduler } from "./engine";
-import { MqttBridge, parsePayload } from "./mqtt";
-import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./runtime";
-import { sunPosition, sunToday } from "./sun";
-import { gauge, metrics, renderMetrics } from "./metrics";
-import { log } from "./log";
-import { Variables } from "./variables";
+import { loadConfig, type Config } from "./core/config";
+import { KnxHub } from "./integrations/knx";
+import { startScheduler } from "./core/engine";
+import { MqttBridge, parsePayload } from "./integrations/mqtt";
+import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./core/runtime";
+import { sunPosition, sunToday } from "./operators/sun";
+import { gauge, metrics, renderMetrics } from "./core/metrics";
+import { log } from "./core/log";
+import { Variables } from "./core/variables";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
