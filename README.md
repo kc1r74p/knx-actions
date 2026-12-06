@@ -238,8 +238,9 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 **Running it**
 
 - [Dry run and trace](#dry-run-and-trace): try a config without switching anything, simulate events, see why a rule did or didn't fire
+- [AI assistants (MCP)](#ai-assistants-mcp): ask Claude & co. why a rule didn't fire, let them draft and test rules
 - [Config reload](#config-reload): changes apply on save, no restart
-- [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, Prometheus `/metrics`
+- [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, `/mcp`, Prometheus `/metrics`
 - [Env](#env): environment variables
 - [Deploy](#deploy): Docker Compose, Helm, released images
 - [Lines, couplers and more than one interface](#lines-couplers-and-more-than-one-interface): indoor/outdoor lines, where the interface goes
@@ -317,6 +318,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `interfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
+| `mcp` | `{ token }`: serves read-only tools for AI assistants at `POST /mcp`; off without it. See [AI assistants (MCP)](#ai-assistants-mcp). |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` / `rise` / `drop` + `within` ([energy counters and durations](#energy-counters-and-durations)) |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |
@@ -2832,6 +2834,64 @@ fire?". It holds the last 20 decisions per rule:
 
 The trace lives in memory and survives a [config reload](#config-reload).
 
+## AI assistants (MCP)
+
+More and more people talk to their house through an AI assistant that connects to every system over the
+[Model Context Protocol](https://modelcontextprotocol.io). knx-actions can be one of those systems. Its MCP
+server lets the assistant look into the house and help with the rules, **but it can't switch anything**:
+
+- *"Why didn't the garden light come on last night?"* The assistant reads the rule and its trace and answers
+  "the `between` condition failed, it was 17:52".
+- *"Which rooms are colder than 19 °C?"* It reads the bus values with their names from `groupAddresses`.
+- *"Close the roof windows when a thunderstorm warning comes in."* It drafts the rule, checks it with the
+  server's own validation, tries it on a made-up warning, and gives you the YAML to paste.
+
+Turn it on with a token (at least 16 characters, from the environment):
+
+```yaml
+mcp:
+  token: "${MCP_TOKEN}"    # e.g. openssl rand -hex 32
+```
+
+The endpoint is `POST /mcp` on the HTTP port (Streamable HTTP transport, JSON replies, no session). Add it
+to your assistant as a remote MCP server with the header `Authorization: Bearer <token>`. For Claude Code:
+
+```sh
+claude mcp add --transport http knx http://knx-actions.local:8080/mcp --header "Authorization: Bearer $MCP_TOKEN"
+```
+
+| Tool | What it gives the assistant |
+| --- | --- |
+| `status` | What `GET /status` shows: interfaces, presence, grid, prices, weather, monitors, warnings, variables, rules |
+| `state` | Last known value of each configured group address with name, DPT and age; `query` filters by name or address |
+| `list_rules` | Every rule's name, trigger, when it last fired, cooldown left, runs in progress |
+| `get_rule` | One rule as written in the config, plus its [trace](#dry-run-and-trace): why it fired or didn't |
+| `recent` | The trace of all rules in time order (default: the last 60 minutes) |
+| `validate_rule` | Checks draft rule YAML against the running config. A draft with an existing name replaces that rule. Nothing is saved |
+| `simulate` | [Simulate](#dry-run-and-trace) an event on a dry-run copy, optionally with draft rules (`rules_yaml`) |
+
+**Safety**
+
+- **Read-only.** No tool writes to the bus, publishes, calls a webhook or changes the config or a variable.
+  `simulate` runs on a dry-run copy of the engine, and `read` actions do nothing there. The assistant hands
+  you YAML; you decide what goes into `config.yaml`. This keeps a mistaken or tricked assistant away from
+  your devices.
+- **Secrets stay out.** Rules are shown as written in the file, so `${VAR}` stays `${VAR}`. Inline values
+  under keys like `password`, `token`, `key` or `headers` show as `***`. Wherever the value of an environment
+  variable that the config uses turns up in a reply (a token in a webhook URL in a dry-run line, for example),
+  it is replaced with `${NAME}`. Keep secrets in `${VAR}`, as everywhere in the config.
+- **Token required.** Without `mcp.token` the path answers 404. A wrong or missing token gets 401 and is
+  counted in `knx_actions_mcp_calls_total{result="unauthorized"}`. A request with an `Origin` header from
+  another host gets 403, which stops web pages from reaching the server through your browser (DNS rebinding).
+  Plain HTTP sends the token unencrypted: on anything but your own LAN, put a TLS proxy or a VPN in front.
+- **Data is not instructions.** Tool results carry text from outside: calendar titles, warning headlines, MQTT
+  payloads, names in your config. A crafted calendar entry could try to talk the assistant into something.
+  The server tells the assistant to treat these values as data. None of these tools changes anything, so
+  through knx-actions the worst case is a wrong answer. Other servers connected to the same assistant need
+  their own safeguards: let the assistant ask you before it acts.
+- Every call is logged (`mcp: <tool> <arguments>`) and counted per tool.
+- `mcp` can be changed with a [reload](#config-reload); the token in use is always the one in the current config.
+
 ## Config reload
 
 The config file is watched: save it and the change is live in about a second. `kill -HUP <pid>` reloads too.
@@ -2858,6 +2918,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings or earthquakes to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
+- `POST /mcp` – tools for AI assistants, with a bearer token; 404 without `mcp` in the config ([MCP](#ai-assistants-mcp))
 - `GET /metrics` – Prometheus metrics:
 
 | Metric | Labels | |
@@ -2894,6 +2955,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_warnings_active` | `severity` | gauge, active official warnings (only with `warnings`) |
 | `knx_actions_renewable_fetches_total`, `knx_actions_space_fetches_total`, `knx_actions_earthquake_fetches_total` | `result` | feed fetches, `result="ok"\|"error"` |
 | `knx_actions_warning_fetches_total` | `source`, `result` | warning fetches per source |
+| `knx_actions_mcp_calls_total` | `tool`, `result` | [MCP](#ai-assistants-mcp) tool calls, `result="ok"\|"error"\|"unauthorized"` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_start_time_seconds` | | gauge |

@@ -21,6 +21,7 @@ knxLogLevel: error
 
 # Secrets referenced as ${VAR} in config, e.g.:
 #   kubectl create secret generic knx-actions-secrets --from-literal=MQTT_PASSWORD=...
+#   (also MCP_TOKEN for `mcp: { token: "${MCP_TOKEN}" }`, the AI assistant endpoint POST /mcp)
 # envFrom:
 #   - secretRef: { name: knx-actions-secrets }
 envFrom: []

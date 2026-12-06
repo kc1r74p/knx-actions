@@ -10,6 +10,7 @@ import { gauge, metrics, renderMetrics } from "./core/metrics";
 import { log } from "./core/log";
 import { Variables } from "./core/variables";
 import { simulate } from "./core/simulate";
+import { handleMcp, type McpDeps } from "./core/mcp";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -185,6 +186,17 @@ const statusBody = () => ({
 });
 
 const simulateDeps = () => ({ defaultInterface: hub.defaultInterface, variable: (n: string) => variables.get(n), aircraft: rt.aircraft });
+const mcpDeps: McpDeps = {
+  version,
+  config: () => rt.config,
+  rawConfig: () => lastText,
+  engine: () => rt.engine,
+  status: statusBody,
+  interfaces: () => config.interfaces.map((i) => i.name),
+  stateAt: (iface, ga) => hub.stateAt(iface, ga),
+  simulateDeps,
+};
+if (config.mcp) log.info("mcp: tools served at POST /mcp (read-only, bearer token)");
 
 const server = Bun.serve({
   port: Number(process.env.PORT ?? config.http?.port ?? 8080),
@@ -205,6 +217,7 @@ const server = Bun.serve({
         return Response.json(res, { status: "error" in res ? 400 : 200 });
       },
     },
+    "/mcp": (req) => handleMcp(req, mcpDeps),
     "/status": () => Response.json(statusBody()),
   },
   fetch: () => new Response("not found", { status: 404 }),
