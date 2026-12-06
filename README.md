@@ -185,6 +185,7 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
   [Calendars and holidays](#calendars-and-holidays) (ICS calendars, waste pickup, vacation, public and school holidays)
 - *Energy:* [Grid monitor](#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
   [UPS](#ups-nut) (on battery, battery low, from a NUT server),
+  [Power limit (§14a)](#power-limit-14a) (grid operator's control box, EEBus via a bridge),
   [Electricity prices](#electricity-prices) (cheapest hours: energy-charts, aWATTar, Tibber),
   [Renewable share](#renewable-share-green-hours) (greenest hours of the grid)
 - *Weather and nature:* [Weather and forecast](#weather-and-forecast) (storm, rain, PV forecast, air quality, pollen),
@@ -312,6 +313,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
+| `when` limit | `event`: `start` (default) | `end` | `change`. See [Power limit](#power-limit-14a). |
 | `when` variable | `name`, `value` (optional). See [House mode](#house-mode-variables). |
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
 | `when` ups | `ups`, `field` (`onBattery`, `battery.charge`, ...), `value` / `above` / `below`, `for`. See [UPS](#ups-nut). |
@@ -321,11 +323,12 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
+| `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
 | `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
@@ -1053,6 +1056,60 @@ rules:
   without a login; knx-actions only reads.
 - Next to the [grid monitor](#grid-monitor-power-outages): the UPS knows about an outage the moment it switches
   over, and its battery state tells how long you have.
+
+### Power limit (§14a)
+
+In Germany, heat pumps, wallboxes and home batteries installed since 2024 are "controllable consumers" (§14a
+EnWG): in exchange for lower grid fees, the grid operator may limit their power for a while through a control box
+(FNN Steuerbox). A minimum stays guaranteed (4.2 kW per device, more for large heat pumps). knx-actions can
+follow that signal and decide *what* to turn down: wallbox first, heating rod off, heat pump to its lowest stage.
+
+```yaml
+groupAddresses:
+  0/7/5: { name: Control box relay, dpt: "1.001" }         # its contact on a KNX binary input
+
+powerLimit:
+  ga: 0/7/5                                                # or mqtt: { topic, path, limitPath } from an EEBus bridge
+  limit: 4200                                              # W while limited (when the source doesn't send a number)
+  timeout: 10m                                             # optional: no telegram for 10 min = failsafe (send cyclically)
+
+rules:
+  - name: Power limit -> wallbox to minimum, heating rod off
+    when: { type: limit }
+    then:
+      - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: minpv }
+      - { action: write, ga: 7/3/1, value: false }
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Grid operator limit: {{limit}} W" }
+
+  - name: Limit over -> back to normal
+    when: { type: limit, event: end }
+    then:
+      - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: pv }
+
+  - name: Cheap hour -> heating rod, but not while limited
+    when: { type: price, cheapest: 1h }
+    if: { limited: false }
+    then:
+      - { action: write, ga: 7/3/1, value: true }
+```
+
+| Part | Meaning |
+| --- | --- |
+| `powerLimit.ga` | the control box's relay contact on a binary input (true = limited; `invert: true` for the other way round); read after each connect |
+| `powerLimit.mqtt` | `topic`, `path` (the on/off field of a JSON payload), `limitPath` (the limit in W, if the bridge sends one) |
+| `limit` / `failsafe` | W while limited (default 4200) / in failsafe (default: `limit`) |
+| `timeout` | no signal for this long = failsafe, limited until the next signal (EEBus works the same way with its heartbeat) |
+| `when` limit | `event`: `start` (default) | `end` | `change` (a new limit while limited). `{{limit}}` (W), `{{failsafe}}`. `start` and `end` cancel each other's running actions. |
+| `if.limited` | `true` / `false`; unknown (no signal yet, no failsafe) doesn't hold either way |
+
+- Signal values: true/false, 1/0 and on/off/active/inactive text.
+- **EEBus:** newer control boxes and energy managers talk EEBus (SHIP + SPINE, use case "limitation of power
+  consumption"). SHIP needs TLS client certificates that knx-actions can't create without extra libraries, so it
+  doesn't speak EEBus itself. Use the relay contact (every box has one), or a bridge that speaks EEBus and
+  publishes the limit over MQTT, and point `powerLimit.mqtt` at it.
+- Wire and register the control box as your installer and grid operator require. knx-actions decides what turns down
+  first; it doesn't replace the wiring the grid operator expects, and the safety notes for
+  [heavy loads](#safety-with-heavy-loads) apply.
 
 ### Electricity prices
 

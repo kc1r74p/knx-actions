@@ -344,7 +344,14 @@ export interface VariableTrigger {
   value?: string | number | boolean;
 }
 
+/** The grid operator's power limit (top-level `powerLimit`, §14a EnWG) starts, ends or changes. */
+export interface LimitTrigger {
+  type: "limit";
+  event?: "start" | "end" | "change"; // default start
+}
+
 export type Trigger =
+  | LimitTrigger
   | VariableTrigger
   | WaterTrigger
   | UpsTrigger
@@ -405,6 +412,7 @@ export interface Conditions {
   water?: WaterCondition[]; // gauge levels (top-level `water`)
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
+  limited?: boolean; // the grid operator's power limit is active (top-level `powerLimit`)
   variable?: Record<string, string | number | boolean | { above?: number; below?: number }>; // { mode: away, guests: false }
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
   not?: Conditions; // this block does not hold (as a whole)
@@ -688,6 +696,20 @@ export interface VariableConfig {
   default?: string | number | boolean; // until the first set (and when the saved value isn't allowed anymore)
 }
 
+/**
+ * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
+ * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
+ */
+export interface PowerLimitConfig {
+  ga?: string; // binary input of the relay contact (must be in groupAddresses)
+  interface?: string;
+  mqtt?: { topic: string; path?: string; limitPath?: string }; // path: the on/off field, limitPath: the limit in W
+  invert?: boolean; // signal false = limited (e.g. a normally closed contact)
+  limit?: number; // W while limited, when the source doesn't say; default 4200
+  timeout?: string; // e.g. "2m"; the source must send at least this often (cyclic sending / heartbeat)
+  failsafe?: number; // W in failsafe, default: limit
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -717,6 +739,7 @@ export interface Config {
   ups?: Record<string, UpsConfig>;
   water?: WaterConfig;
   variables?: Record<string, VariableConfig>;
+  powerLimit?: PowerLimitConfig;
   rules: Rule[];
 }
 
@@ -1159,6 +1182,25 @@ export function validate(cfg: Config): Config {
     if (allowed && !allowed.includes(v as string)) errs.push(`${where}: ${JSON.stringify(v)} is not one of variables.${name}.values (${allowed.join(", ")})`);
   };
 
+  if (cfg.powerLimit !== undefined) {
+    const p = cfg.powerLimit;
+    if (!p || (p.ga === undefined) === (p.mqtt === undefined)) errs.push("powerLimit needs ga (the control box's relay contact on a binary input) or mqtt (a bridge's topic), one of them");
+    else if (p.ga !== undefined) {
+      if (!knx) errs.push(`powerLimit: ${needsKnx("a ga")}`);
+      if (typeof p.ga !== "string" || !GROUP_ADDR.test(p.ga)) errs.push("powerLimit.ga must be a group address like 0/7/5");
+      else if (!cfg.groupAddresses?.[p.ga]) errs.push(`powerLimit.ga ${p.ga} must be listed in groupAddresses (its DPT decodes the value)`);
+      if (p.interface && !names.has(p.interface)) errs.push(`powerLimit: unknown interface "${p.interface}"`);
+    } else {
+      if (!cfg.mqtt) errs.push('powerLimit.mqtt needs the top-level "mqtt" config');
+      if (!p.mqtt || typeof p.mqtt.topic !== "string" || !p.mqtt.topic || /[+#]/.test(p.mqtt.topic)) errs.push("powerLimit.mqtt.topic must be a topic without wildcards");
+      for (const k of ["path", "limitPath"] as const)
+        if (p.mqtt?.[k] !== undefined && !(typeof p.mqtt[k] === "string" && /^[\w-]+(\.[\w-]+)*$/.test(p.mqtt[k]!))) errs.push(`powerLimit.mqtt.${k} must be a field or dotted path like "active"`);
+    }
+    if (p?.invert !== undefined && typeof p.invert !== "boolean") errs.push("powerLimit.invert must be true or false");
+    for (const k of ["limit", "failsafe"] as const) if (p?.[k] !== undefined && !(typeof p[k] === "number" && p[k]! >= 0)) errs.push(`powerLimit.${k} must be a number of watts, like 4200`);
+    if (p?.timeout !== undefined && !((parseDuration(p.timeout) ?? 0) >= 10_000)) errs.push('powerLimit.timeout must be a duration of at least 10s, like "2m"');
+  }
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -1261,6 +1303,10 @@ export function validate(cfg: Config): Config {
       else cond.any.forEach((x, i) => checkIf(x, `${where} if.any[${i}]`));
     }
     if (cond.not !== undefined) checkIf(cond.not, `${where} if.not`);
+    if (cond.limited !== undefined) {
+      if (typeof cond.limited !== "boolean") errs.push(`${where}: if.limited must be true or false`);
+      if (!cfg.powerLimit) errs.push(`${where}: if.limited needs the top-level "powerLimit" config`);
+    }
     if (cond.variable !== undefined) {
       if (!cfg.variables) errs.push(`${where}: if.variable needs the top-level "variables" config`);
       else if (!cond.variable || typeof cond.variable !== "object" || Array.isArray(cond.variable)) errs.push(`${where}: if.variable must be a mapping like { mode: away }`);
@@ -1490,6 +1536,10 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "limit") {
+      if (!cfg.powerLimit) errs.push(`${where}: limit trigger needs the top-level "powerLimit" config`);
+      if (r.when.event !== undefined && !["start", "end", "change"].includes(r.when.event)) errs.push(`${where}: limit event must be start, end or change`);
     }
     if (r.when?.type === "variable") {
       if (!cfg.variables) errs.push(`${where}: variable trigger needs the top-level "variables" config`);

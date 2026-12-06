@@ -49,6 +49,8 @@ export interface ActionContext {
   schoolHoliday?(day: string): string | undefined;
   /** Reachability monitor state (for if.reachable / if.unreachable); undefined without such a monitor. */
   reachable?(monitor: string): boolean | undefined;
+  /** The grid operator's power limit is active (if.limited); undefined while unknown or not configured. */
+  limited?(): boolean | undefined;
   /** Current value of a variable (if.variable); undefined when unset. */
   variable?(name: string): unknown;
   /** Set a variable (set action); throws when the value isn't allowed. */

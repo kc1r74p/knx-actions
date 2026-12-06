@@ -110,6 +110,11 @@ earthquakes: {}
 ups:
   rack: { host: 192.168.1.5, ups: ups }         # every: 5s; fields: onBattery, lowBattery, battery.charge, ...
 
+# Optional: the grid operator's power limit (§14a EnWG control box) for "limit" triggers / if.limited.
+# powerLimit:
+#   ga: 0/7/5                 # relay contact on a binary input (add it to groupAddresses); or mqtt: { topic, path, limitPath }
+#   limit: 4200               # W while limited; timeout: 10m = failsafe when the signal stops
+
 # Optional: variables (house mode, ...) for the "set" action, if.variable and "variable" triggers.
 # Saved to STATE_PATH (image: /data/state.json, mount /data to keep them across updates).
 variables:

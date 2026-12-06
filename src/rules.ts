@@ -38,6 +38,7 @@ import { bestBlock, slotAt, windowAt, type PriceBlock, type PriceSlot } from "./
 import { Trace } from "./trace";
 import { matching, type Occurrence } from "./calendar";
 import { localDay } from "./holidays";
+import type { LimitEvent } from "./powerlimit";
 import { log } from "./log";
 
 export interface KnxTelegram {
@@ -180,7 +181,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -241,6 +242,7 @@ export interface FeedLookups {
   warnings?: () => Warning[] | undefined;
   calendar?: (name: string) => Occurrence[] | undefined;
   variable?: (name: string) => unknown;
+  limited?: () => boolean | undefined;
   /** A value of a named source (a UPS); undefined when unknown. */
   source?: (kind: "ups" | "water", name: string, field: string) => unknown;
   /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
@@ -343,6 +345,11 @@ export function conditionFailure(
     const m = moonNow(now);
     if (c.moon.illumination && !matchesValue(c.moon.illumination, m.illumination)) return `moon ${m.illumination} % lit (want ${want(c.moon.illumination)})`;
     if (c.moon.waxing !== undefined && m.waxing !== c.moon.waxing) return `moon is ${m.waxing ? "waxing" : "waning"}`;
+  }
+  if (c.limited !== undefined) {
+    const l = feeds?.limited?.();
+    if (l === undefined) return "power limit unknown";
+    if (l !== c.limited) return l ? "power limit active" : "no power limit";
   }
   for (const [name, want_] of Object.entries(c.variable ?? {})) {
     const v = feeds?.variable?.(name);
@@ -510,6 +517,7 @@ export class RuleEngine {
         warnings: () => this.ctx.warnings?.(),
         calendar: (n) => this.ctx.calendar?.(n),
         variable: (n) => this.ctx.variable?.(n),
+        limited: () => this.ctx.limited?.(),
         source: (k, n, f) => this.ctx.source?.(k, n, f),
         publicHoliday: (d) => this.ctx.publicHoliday?.(d),
         schoolHoliday: (d) => this.ctx.schoolHoliday?.(d),
@@ -1037,6 +1045,24 @@ export class RuleEngine {
       } else if (st.ids.size && !hits.length && st.last) {
         if (this.hit(r, now, ev(st.last, "end"))) runs.push(this.fire(r, ev(st.last, "end")));
       }
+    }
+    await Promise.all(runs);
+  }
+
+  /**
+   * The power limit started, ended or changed: its rules fire; start and end cancel each other's running actions
+   * (a staged "limit over" sequence stops when the limit comes back).
+   */
+  async onLimit(ev: LimitEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "limit") continue;
+      const want = r.when.event ?? "start";
+      if (want !== ev.event) {
+        if (ev.event !== "change" && want !== "change") this.cancel(r, `power limit ${ev.event}`);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
   }

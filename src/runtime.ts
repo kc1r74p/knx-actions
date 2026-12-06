@@ -21,6 +21,7 @@ import { HolidayFeed } from "./holidays";
 import { UpsMonitor } from "./ups";
 import { WaterFeed } from "./water";
 import type { Variables } from "./variables";
+import { PowerLimit } from "./powerlimit";
 
 export interface Runtime {
   config: Config;
@@ -41,6 +42,7 @@ export interface Runtime {
   holidays?: HolidayFeed;
   ups?: UpsMonitor;
   water?: WaterFeed;
+  powerLimit?: PowerLimit;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
 }
@@ -72,7 +74,7 @@ export function mqttTopics(cfg: Config): string[] {
     if (r.when.type === "sequence") return (r.when.steps ?? []).flatMap((s) => (s.topic ? [s.topic] : []));
     return [];
   };
-  return [...new Set(cfg.rules.flatMap(topics))];
+  return [...new Set([...cfg.rules.flatMap(topics), ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : [])])];
 }
 
 /** GAs to read after each connect, per interface: if.state, `since` meters and grid checks need their value early. */
@@ -95,6 +97,7 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
     if (r.when.type === "telegram" && r.when.since && r.when.ga) add(r.when.interface, r.when.ga);
   }
   for (const c of cfg.grid?.checks ?? []) if (c.ga) add(c.interface, c.ga);
+  if (cfg.powerLimit?.ga) add(cfg.powerLimit.interface, cfg.powerLimit.ga);
   return out;
 }
 
@@ -152,6 +155,8 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const water = keepOrMake(prev?.water, !!cfg.water, same("water"), () => new WaterFeed(cfg.water!, (gauge, values) => void shared.current().onSource("water", gauge, values)));
 
+  const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
+
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
     write: (...a) => hub.write(...a),
@@ -172,6 +177,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     warnings: () => warnings?.warnings,
     calendar: (name) => calendars?.occurrences.get(name),
     variable: (name) => shared.variables?.get(name),
+    limited: () => powerLimit?.limited,
     setVariable: (name, value) => {
       if (!shared.variables) throw new Error("variables not configured");
       shared.variables.set(name, value);
@@ -194,5 +200,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, powerLimit, fresh };
 }
