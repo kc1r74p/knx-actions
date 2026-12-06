@@ -87,7 +87,27 @@ prices:
 # gustsMax, radiation, pv).
 weather:
   pv: { kwp: 9.8 }        # rough PV yield for today.pv / tomorrow.pv (irradiation x kwp x 0.8)
+  air: true               # air quality + pollen: air.pm25, air.aqi, pollen.birch, ...
   # every: 15m
+
+# Optional: renewable share of the grid per 15 min (energy-charts) for "renewable" triggers / if.renewable.
+renewables:
+  country: de
+
+# Optional: official warnings for "warning" triggers / if.warning.
+warnings:
+  sources:
+    - { source: dwd }                              # German weather service, for location
+    # - { source: nina, region: "110000000000" }   # German civil protection, district ARS (here Berlin)
+    # - { source: meteoalarm, country: austria, area: "Wien" }
+    # - { source: nws }                            # US
+  # every: 5m
+
+# Optional: USGS earthquakes (worldwide, last hour) for "earthquake" triggers.
+earthquakes: {}
+
+# Optional: Kp index (aurora) and the ISS for "space" triggers / if.space.
+space: {}
 
 # Optional: reachability monitors for "reachable" triggers and if.reachable / if.unreachable.
 # Targets: host:port (TCP connect) or http(s):// URLs (2xx/3xx). Down when NO target answered for downAfter.
@@ -118,6 +138,7 @@ groupAddresses:
   1/1/12: { name: Garden light status,        dpt: "1.001" }
   1/2/1:  { name: Staircase button,           dpt: "1.001" }
   1/2/2:  { name: Staircase light,            dpt: "1.001" }
+  1/3/1:  { name: Doorbell,                   dpt: "1.001" }
   2/3/1:  { name: Roof window contact,        dpt: "1.019" }
   2/1/1:  { name: Living room temperature,    dpt: "9.001" }
   3/1/1:  { name: Blinds living room,         dpt: "1.008" }
@@ -368,6 +389,52 @@ rules:
     if: { weather: [{ field: today.pv, below: 30 }], grid: up }
     then:
       - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }
+
+  # --- Sun position, blink, warnings, earthquakes, aurora ---
+
+  - name: Living room blinds down while the sun is on the south facade and it's warm
+    when: { type: sun, azimuth: [135, 250], elevation: { above: 15 } }   # compass degrees; event: enter
+    if: { state: [{ ga: 2/1/1, above: 23 }] }
+    then:
+      - { action: write, ga: 3/1/1, value: true }
+
+  - name: Doorbell - staircase light flashes 3 times
+    when: { type: telegram, ga: 1/3/1, value: true }
+    then:
+      - action: repeat
+        times: 3
+        every: 400ms
+        then:
+          - { action: write, ga: 1/2/2, value: true }
+          - { action: delay, for: 400ms }
+          - { action: write, ga: 1/2/2, value: false }
+
+  - name: Severe thunderstorm warning - roof window closed, awning up
+    when: { type: warning, severity: severe, match: thunderstorm }   # each new warning; event: end = all over
+    then:
+      - { action: write, ga: 3/2/1, value: false }
+      - { action: webhook, url: *ntfy, body: "{{headline}}" }
+
+  - name: Washing machine in the greenest 2 hours of the day
+    when: { type: renewable, greenest: 2h, within: ["08:00", "20:00"] }
+    then:
+      - { action: log, message: "greenest block now: {{share}} % renewable" }
+
+  - name: Strong earthquake nearby - push
+    when: { type: earthquake, magnitude: 4.5, within: 300km }
+    then:
+      - { action: webhook, url: *ntfy, body: "M{{magnitude}} {{place}}, {{distance}} km away" }
+
+  - name: Aurora possible tonight - push
+    when: { type: space, field: kp, above: 6 }
+    if: { between: [dusk, dawn] }
+    then:
+      - { action: webhook, url: *ntfy, body: "Kp {{value}}: look north!" }
+
+  - name: High birch pollen - push
+    when: { type: weather, field: pollen.birch, above: 100 }
+    then:
+      - { action: webhook, url: *ntfy, body: "Birch pollen {{value}} grains/m³" }
 
   # --- Aircraft / drones via ADS-B (top-level "aircraft") ---
 

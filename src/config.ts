@@ -4,7 +4,9 @@ import { checkTimeSpec, type Location } from "./sun";
 import { isMac } from "./wol";
 import { FAMILIES, parsePoint, pointNames } from "./sunspec";
 import { regionNames, type GridLimits, type Region } from "./gridlimits";
-import { WEATHER_FIELDS } from "./weather";
+import { AIR_FIELDS, WEATHER_FIELDS } from "./weather";
+import { SPACE_FIELDS } from "./space";
+import { SEVERITIES, type Severity } from "./warnings";
 import { parseTarget } from "./monitor";
 import { parseDistance } from "./aircraft";
 
@@ -161,10 +163,13 @@ export interface PriceTrigger {
   event?: "start" | "end"; // default start
 }
 
-/** A value from the weather feed (top-level `weather`), like a poll trigger: fires on entering the range / on change. */
+/**
+ * A value from the weather feed (top-level `weather`) or the space feed (top-level `space`: Kp index, ISS), like a
+ * poll trigger: fires on entering the range / on change.
+ */
 export interface WeatherTrigger extends Tracking {
-  type: "weather";
-  field: string; // "gusts", "rain", "nextHour.rainChance", "today.pv", ...
+  type: "weather" | "space";
+  field: string; // weather: "gusts", "nextHour.rainChance", "today.pv", "air.pm25", ...; space: "kp", "iss.visible", ...
   value?: unknown;
   above?: number;
   below?: number;
@@ -190,7 +195,45 @@ export interface AircraftTrigger {
   event?: "enter" | "leave"; // default enter
 }
 
+/** The sun's position (needs location), checked every minute: enter when it starts matching, leave when it stops. */
+export interface SunTrigger {
+  type: "sun";
+  azimuth?: [number, number]; // compass degrees, [from, to] clockwise, may wrap north: [300, 30]
+  elevation?: { above?: number; below?: number }; // degrees above the horizon
+  event?: "enter" | "leave"; // default enter
+}
+
+/** Renewable share of the grid (top-level `renewables`), like the price trigger: a greenest block, or above/below a share. */
+export interface RenewableTrigger {
+  type: "renewable";
+  greenest?: string; // "3h": the stretch with the highest renewable share
+  within?: [string, string];
+  above?: number; // % renewable
+  below?: number;
+  event?: "start" | "end";
+}
+
+/** A new earthquake (top-level `earthquakes`, USGS) of at least `magnitude`, optionally within a distance. */
+export interface EarthquakeTrigger {
+  type: "earthquake";
+  magnitude?: number; // default 0 (all)
+  within?: string; // "300km"; default anywhere
+}
+
+/** Official warnings (top-level `warnings`): start for each new matching warning, end when the last one is over. */
+export interface WarningTrigger {
+  type: "warning";
+  severity?: Severity; // minimum, default moderate
+  match?: string; // text in the event or headline, case-insensitive, e.g. "thunderstorm"
+  source?: string; // only from this source (nws, dwd, nina, meteoalarm)
+  event?: "start" | "end"; // default start
+}
+
 export type Trigger =
+  | SunTrigger
+  | RenewableTrigger
+  | EarthquakeTrigger
+  | WarningTrigger
   | AircraftTrigger
   | TelegramTrigger
   | ScheduleTrigger
@@ -204,7 +247,7 @@ export type Trigger =
 /** Triggers that look at a value (all but schedule, grid, price and reachable): value/above/below, increase, for. */
 export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | WeatherTrigger;
 export const isValueTrigger = (t: Trigger): t is ValueTrigger =>
-  t.type !== "schedule" && t.type !== "grid" && t.type !== "price" && t.type !== "reachable" && t.type !== "aircraft";
+  ["telegram", "mqtt", "http", "modbus", "weather", "space"].includes(t.type);
 export type PollTrigger = HttpTrigger | ModbusTrigger;
 export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus";
 
@@ -227,6 +270,10 @@ export interface Conditions {
   grid?: "up" | "unstable" | "down"; // state of the grid monitor
   price?: { below?: number; above?: number }; // current electricity price (top-level `prices`)
   weather?: WeatherCondition[]; // values from the weather feed (top-level `weather`)
+  sun?: { azimuth?: [number, number]; elevation?: { above?: number; below?: number } }; // sun position (needs location)
+  renewable?: { below?: number; above?: number }; // current renewable share in % (top-level `renewables`)
+  space?: WeatherCondition[]; // values from the space feed (top-level `space`)
+  warning?: { severity?: Severity; match?: string; source?: string }; // any such official warning active now
   reachable?: string[]; // monitors (top-level `monitors`) that must all be up
   unreachable?: string[]; // monitors that must all be down
 }
@@ -307,6 +354,7 @@ export type Action =
     }
   | { action: "mqtt"; topic: string; payload?: unknown; retain?: boolean; qos?: 0 | 1 | 2 }
   | { action: "delay"; for: string }
+  | { action: "repeat"; times: number; every?: string; then: Action[] } // run `then` times times, `every` apart (blink)
   | { action: "wol"; mac: string; address?: string; port?: number } // address: broadcast IP, default 255.255.255.255
   | ({ action: "modbus"; value: unknown } & ModbusTarget)
   | WledAction
@@ -407,6 +455,38 @@ export interface WeatherConfig {
   url?: string; // default https://api.open-meteo.com/v1/forecast (or a self-hosted Open-Meteo)
   /** Rough PV yield for today.pv / tomorrow.pv: daily irradiation (kWh/m²) x kwp x factor. */
   pv?: { kwp: number; factor?: number };
+  /** Also fetch air quality and pollen (air.* / pollen.* fields) from Open-Meteo's air-quality API. */
+  air?: boolean;
+}
+
+/** Renewable share of the public grid from energy-charts (/signal), per 15 minutes. */
+export interface RenewablesConfig {
+  country: string; // "de", "at", "ch", "fr", ...
+  every?: string; // default "15m"
+}
+
+/** Space weather and the ISS: NOAA planetary Kp index, ISS position (wheretheiss.at). Needs location. */
+export interface SpaceConfig {
+  every?: string; // default "1m"
+}
+
+/** USGS earthquake feed (last hour, worldwide), polled every `every`. Needs location for `within`. */
+export interface EarthquakesConfig {
+  every?: string; // default "1m"
+}
+
+/** One warning source: nws (US, needs location), dwd (Germany via Bright Sky, needs location), nina (Germany,
+ * region = 12-digit ARS of the district), meteoalarm (Europe, country + area name). */
+export interface WarningSource {
+  source: "nws" | "dwd" | "nina" | "meteoalarm";
+  region?: string; // nina: ARS like "091620000000"
+  country?: string; // meteoalarm: feed name like "germany", "austria", "united-kingdom"
+  area?: string; // meteoalarm: part of the area name (or its geocode), e.g. "Stadt Jena"
+}
+
+export interface WarningsConfig {
+  sources: WarningSource[];
+  every?: string; // default "5m"
 }
 
 /**
@@ -449,6 +529,10 @@ export interface Config {
   weather?: WeatherConfig;
   monitors?: Record<string, MonitorConfig>;
   aircraft?: AircraftConfig;
+  renewables?: RenewablesConfig;
+  space?: SpaceConfig;
+  earthquakes?: EarthquakesConfig;
+  warnings?: WarningsConfig;
   rules: Rule[];
 }
 
@@ -589,7 +673,7 @@ function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => 
     if (!t.since || typeof t.since.ga !== "string" || !GROUP_ADDR.test(t.since.ga)) err('since needs a group address, e.g. { ga: 7/4/1, value: true }');
     else if (t.since.interface && !names.has(t.since.interface)) err(`since: unknown interface "${t.since.interface}"`);
   }
-  if (t.type === "weather" && (t.increase !== undefined || t.since !== undefined)) err("weather triggers don't support increase/since");
+  if ((t.type === "weather" || t.type === "space") && (t.increase !== undefined || t.since !== undefined)) err(`${t.type} triggers don't support increase/since`);
   if (t.for !== undefined) {
     if (!parseDuration(t.for)) err('for must be a duration like "3m"');
     if (!hasCond) err("for needs value, above or below (what has to hold that long)");
@@ -597,9 +681,46 @@ function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => 
 }
 
 /** A weather field name; today.pv / tomorrow.pv need weather.pv. */
-function checkWeatherField(f: unknown, cfg: Config, err: (m: string) => void) {
+function checkWeatherField(f: unknown, cfg: Config, err: (m: string) => void, kind: "weather" | "space" = "weather") {
+  if (kind === "space") {
+    if (typeof f !== "string" || !SPACE_FIELDS.includes(f)) err(`unknown space field "${f}"; fields: ${SPACE_FIELDS.join(", ")}`);
+    return;
+  }
   if (typeof f !== "string" || !WEATHER_FIELDS.includes(f)) return err(`unknown weather field "${f}"; fields: ${WEATHER_FIELDS.join(", ")}`);
   if (f.endsWith(".pv") && !cfg.weather?.pv) err(`weather field ${f} needs weather.pv: { kwp: <your peak power> }`);
+  if (AIR_FIELDS.includes(f) && !cfg.weather?.air) err(`weather field ${f} needs weather.air: true`);
+}
+
+/** if.weather / if.space lists. */
+function checkValueList(list: unknown, kind: "weather" | "space", cfg: Config, where: string, errs: string[]) {
+  if (!cfg[kind]) errs.push(`${where}: if.${kind} needs the top-level "${kind}" config`);
+  if (!Array.isArray(list)) return errs.push(`${where}: if.${kind} must be a list like [{ field: ${kind === "space" ? "kp" : "gusts"}, ${kind === "space" ? "above: 5" : "below: 40"} }]`);
+  for (const c of list as WeatherCondition[]) {
+    checkWeatherField(c?.field, cfg, (m) => errs.push(`${where}: if.${kind}: ${m}`), kind);
+    if (c && c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.${kind} ${c.field} needs value, above or below`);
+    if (c) checkMatch(c, `if.${kind} ${c.field}`, (m) => errs.push(`${where}: ${m}`));
+  }
+}
+
+/** Sun position spec (trigger and if.sun). */
+function checkSun(s: { azimuth?: unknown; elevation?: { above?: unknown; below?: unknown } } | undefined, err: (m: string) => void) {
+  if (!s || (s.azimuth === undefined && s.elevation === undefined)) return err("sun needs azimuth and/or elevation, like { azimuth: [90, 200], elevation: { above: 10 } }");
+  if (s.azimuth !== undefined && !(Array.isArray(s.azimuth) && s.azimuth.length === 2 && s.azimuth.every((x) => typeof x === "number" && x >= 0 && x <= 360)))
+    err("sun azimuth must be [from, to] in compass degrees 0-360 (clockwise, may wrap north like [300, 30])");
+  if (s.elevation !== undefined) {
+    const e = s.elevation;
+    if (!e || typeof e !== "object" || (e.above === undefined && e.below === undefined)) err("sun elevation needs above and/or below (degrees), like { above: 10 }");
+    else for (const k of ["above", "below"] as const) if (e[k] !== undefined && !(typeof e[k] === "number" && (e[k] as number) >= -90 && (e[k] as number) <= 90)) err(`sun elevation.${k} must be degrees -90..90`);
+  }
+}
+
+const WARNING_SOURCES = ["nws", "dwd", "nina", "meteoalarm"];
+
+/** Warning filter (trigger and if.warning). */
+function checkWarningFilter(w: { severity?: unknown; match?: unknown; source?: unknown }, cfg: Config, err: (m: string) => void) {
+  if (w.severity !== undefined && !(SEVERITIES as readonly string[]).includes(w.severity as string)) err(`warning severity must be one of: ${SEVERITIES.join(", ")}`);
+  if (w.match !== undefined && !(typeof w.match === "string" && w.match.trim())) err('warning match must be text, like "thunderstorm"');
+  if (w.source !== undefined && !cfg.warnings?.sources?.some((s) => s.source === w.source)) err(`warning source "${w.source}" is not in warnings.sources`);
 }
 
 const PRICE_SOURCES = ["energy-charts", "awattar", "tibber"];
@@ -726,7 +847,38 @@ export function validate(cfg: Config): Config {
         if (w.pv?.factor !== undefined && !(typeof w.pv.factor === "number" && w.pv.factor > 0 && w.pv.factor <= 1.5))
           errs.push("weather.pv.factor must be a number between 0 and 1.5 (default 0.8)");
       }
+      if (w.air !== undefined && typeof w.air !== "boolean") errs.push("weather.air must be true or false");
     }
+  }
+  if (cfg.renewables !== undefined) {
+    const r = cfg.renewables;
+    if (!(typeof r?.country === "string" && /^[a-z]{2}$/i.test(r.country))) errs.push('renewables.country must be a two-letter country code, like "de"');
+    if (!((parseDuration(r?.every ?? "15m") ?? 0) >= 5 * 60_000)) errs.push('renewables.every must be a duration of at least 5m, like "15m"');
+  }
+  if (cfg.space !== undefined) {
+    if (!cfg.location) errs.push("space needs location: { latitude, longitude }");
+    if (!((parseDuration(cfg.space?.every ?? "1m") ?? 0) >= 10_000)) errs.push('space.every must be a duration of at least 10s, like "1m"');
+  }
+  if (cfg.earthquakes !== undefined) {
+    if (!cfg.location) errs.push("earthquakes needs location: { latitude, longitude }");
+    if (!((parseDuration(cfg.earthquakes?.every ?? "1m") ?? 0) >= 30_000)) errs.push('earthquakes.every must be a duration of at least 30s, like "1m"');
+  }
+  if (cfg.warnings !== undefined) {
+    const w = cfg.warnings;
+    if (!Array.isArray(w?.sources) || !w.sources.length) errs.push("warnings.sources needs at least one source, like [{ source: dwd }]");
+    else
+      w.sources.forEach((s, i) => {
+        const where = `warnings.sources[${i}]`;
+        if (!s || !WARNING_SOURCES.includes(s.source)) return errs.push(`${where}: source must be one of: ${WARNING_SOURCES.join(", ")}`);
+        if ((s.source === "nws" || s.source === "dwd") && !cfg.location) errs.push(`${where}: ${s.source} needs location: { latitude, longitude }`);
+        if (s.source === "nina" && !(typeof s.region === "string" && /^\d{12}$/.test(s.region)))
+          errs.push(`${where}: nina needs region, the 12-digit ARS of your district (last 7 digits 0), like "091620000000"`);
+        if (s.source === "meteoalarm") {
+          if (!(typeof s.country === "string" && /^[a-z-]+$/.test(s.country))) errs.push(`${where}: meteoalarm needs country, the feed name like "germany", "austria", "united-kingdom"`);
+          if (!(typeof s.area === "string" && s.area.trim())) errs.push(`${where}: meteoalarm needs area, part of the area name as in the feed, like "Stadt Jena"`);
+        }
+      });
+    if (!((parseDuration(w?.every ?? "5m") ?? 0) >= 60_000)) errs.push('warnings.every must be a duration of at least 1m, like "5m"');
   }
 
   const monitorNames = new Set<string>();
@@ -797,6 +949,12 @@ export function validate(cfg: Config): Config {
       if (a.address !== undefined && isIP(a.address) !== 4)
         errs.push(`${where}: wol address must be an IPv4 broadcast address, e.g. "192.168.1.255" (hostnames don't broadcast)`);
       if (a.port !== undefined && !(Number.isInteger(a.port) && a.port > 0 && a.port < 65536)) errs.push(`${where}: wol port must be 1-65535`);
+    }
+    if (a.action === "repeat") {
+      if (!(Number.isInteger(a.times) && a.times >= 1 && a.times <= 100)) errs.push(`${where}: repeat times must be an integer 1-100`);
+      if (a.every !== undefined && parseDuration(a.every) === null) errs.push(`${where}: repeat every must be a duration like "500ms"`);
+      if (!Array.isArray(a.then) || !a.then.length) errs.push(`${where}: repeat needs "then", a list of actions`);
+      else for (const x of a.then) checkAction(x, `${where} repeat`);
     }
     if (a.action === "delay" && !parseDuration(a.for)) errs.push(`${where}: delay needs "for", a duration like "5m" or "500ms"`);
     if (a.action === "modbus") {
@@ -874,11 +1032,61 @@ export function validate(cfg: Config): Config {
       }
       if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: price event must be start or end`);
     }
-    if (r.when?.type === "weather") {
-      if (!cfg.weather) errs.push(`${where}: weather trigger needs the top-level "weather" config`);
-      checkWeatherField(r.when.field, cfg, (m) => errs.push(`${where}: ${m}`));
-      checkMatch(r.when, "weather", (m) => errs.push(`${where}: ${m}`));
+    if (r.when?.type === "weather" || r.when?.type === "space") {
+      const kind = r.when.type;
+      if (!cfg[kind]) errs.push(`${where}: ${kind} trigger needs the top-level "${kind}" config`);
+      checkWeatherField(r.when.field, cfg, (m) => errs.push(`${where}: ${m}`), kind);
+      checkMatch(r.when, kind, (m) => errs.push(`${where}: ${m}`));
     }
+    if (r.when?.type === "sun") {
+      if (!cfg.location) errs.push(`${where}: sun trigger needs location: { latitude, longitude }`);
+      checkSun(r.when, (m) => errs.push(`${where}: ${m}`));
+      if (r.when.event !== undefined && r.when.event !== "enter" && r.when.event !== "leave") errs.push(`${where}: sun event must be enter or leave`);
+    }
+    if (r.if?.sun !== undefined) {
+      if (!cfg.location) errs.push(`${where}: if.sun needs location: { latitude, longitude }`);
+      checkSun(r.if.sun, (m) => errs.push(`${where}: if.${m}`));
+    }
+    if (r.when?.type === "renewable") {
+      const w = r.when;
+      if (!cfg.renewables) errs.push(`${where}: renewable trigger needs the top-level "renewables" config`);
+      const range = w.below !== undefined || w.above !== undefined;
+      if ((w.greenest !== undefined ? 1 : 0) + (range ? 1 : 0) !== 1) errs.push(`${where}: renewable trigger needs greenest (a duration) or below/above (% renewable)`);
+      if (w.greenest !== undefined) {
+        const d = parseDuration(w.greenest);
+        if (!(d !== null && d >= 15 * 60_000 && d <= 24 * 3_600_000)) errs.push(`${where}: renewable greenest must be a duration from 15m to 24h, like "3h"`);
+      }
+      checkMatch(w, "renewable", (m) => errs.push(`${where}: ${m}`));
+      if (w.within !== undefined) {
+        if (w.greenest === undefined) errs.push(`${where}: renewable within only works with greenest`);
+        if (!(Array.isArray(w.within) && w.within.length === 2)) errs.push(`${where}: renewable within needs exactly two times, like ["10:00", "16:00"]`);
+        else for (const t of w.within) { const e = timeErr(t); if (e) errs.push(`${where}: renewable within ${e}`); }
+      }
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: renewable event must be start or end`);
+    }
+    if (r.if?.renewable !== undefined) {
+      const c = r.if.renewable;
+      if (!cfg.renewables) errs.push(`${where}: if.renewable needs the top-level "renewables" config`);
+      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.renewable needs below or above, like { above: 60 }`);
+      else checkMatch(c, "if.renewable", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "earthquake") {
+      const w = r.when;
+      if (!cfg.earthquakes) errs.push(`${where}: earthquake trigger needs the top-level "earthquakes" config`);
+      if (w.magnitude !== undefined && !(typeof w.magnitude === "number" && w.magnitude >= 0 && w.magnitude <= 10)) errs.push(`${where}: earthquake magnitude must be a number 0-10`);
+      if (w.within !== undefined && !((parseDistance(w.within) ?? 0) > 0)) errs.push(`${where}: earthquake within must be a distance like "300km"`);
+    }
+    if (r.when?.type === "warning") {
+      if (!cfg.warnings) errs.push(`${where}: warning trigger needs the top-level "warnings" config`);
+      checkWarningFilter(r.when, cfg, (m) => errs.push(`${where}: ${m}`));
+      if (r.when.event !== undefined && r.when.event !== "start" && r.when.event !== "end") errs.push(`${where}: warning event must be start or end`);
+    }
+    if (r.if?.warning !== undefined) {
+      if (!cfg.warnings) errs.push(`${where}: if.warning needs the top-level "warnings" config`);
+      if (!r.if.warning || typeof r.if.warning !== "object") errs.push(`${where}: if.warning must be a mapping like { severity: severe }`);
+      else checkWarningFilter(r.if.warning, cfg, (m) => errs.push(`${where}: if.${m}`));
+    }
+    if (r.if?.space !== undefined) checkValueList(r.if.space, "space", cfg, where, errs);
     if (r.when?.type === "aircraft") {
       const w = r.when;
       if (!cfg.aircraft) errs.push(`${where}: aircraft trigger needs the top-level "aircraft" config`);
@@ -907,16 +1115,7 @@ export function validate(cfg: Config): Config {
       if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.price needs below or above, like { below: 0.15 }`);
       else checkMatch(c, "if.price", (m) => errs.push(`${where}: ${m}`));
     }
-    if (r.if?.weather !== undefined) {
-      if (!cfg.weather) errs.push(`${where}: if.weather needs the top-level "weather" config`);
-      if (!Array.isArray(r.if.weather)) errs.push(`${where}: if.weather must be a list like [{ field: gusts, below: 40 }]`);
-      else
-        for (const c of r.if.weather) {
-          checkWeatherField(c?.field, cfg, (m) => errs.push(`${where}: if.weather: ${m}`));
-          if (c && c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.weather ${c.field} needs value, above or below`);
-          if (c) checkMatch(c, `if.weather ${c.field}`, (m) => errs.push(`${where}: ${m}`));
-        }
-    }
+    if (r.if?.weather !== undefined) checkValueList(r.if.weather, "weather", cfg, where, errs);
     if (r.if?.grid !== undefined) {
       if (!cfg.grid) errs.push(`${where}: if.grid needs the top-level "grid" config`);
       if (!["up", "unstable", "down"].includes(r.if.grid)) errs.push(`${where}: if.grid must be up, unstable or down`);

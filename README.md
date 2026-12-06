@@ -134,13 +134,20 @@ Details and options: [cli/README.md](cli/README.md).
 - [YAML tips](#yaml-tips): quoting, anchors for reused values
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
+- [Sun position](#sun-position-shading): `sun` trigger and `if.sun`, shade a facade while the sun is on it
 - [Presence](#presence-who-is-home): `if.home` / `if.away`, who is home, from the LAN's ARP table
 - [Grid monitor](#grid-monitor-power-outages): `grid` trigger and `if.grid`, power outages, out-of-spec voltage/frequency per region, a stable return
 - [Electricity prices](#electricity-prices): `price` trigger and `if.price`, the cheapest hours from energy-charts, aWATTar or Tibber
-- [Weather and forecast](#weather-and-forecast): `weather` trigger and `if.weather`, storm, rain, PV forecast from Open-Meteo
+- [Renewable share](#renewable-share-green-hours): `renewable` trigger and `if.renewable`, the greenest hours of the grid
+- [Weather and forecast](#weather-and-forecast): `weather` trigger and `if.weather`, storm, rain, thunderstorms, PV forecast, air quality and pollen from Open-Meteo
+- [Official warnings](#official-warnings): `warning` trigger and `if.warning`, DWD, NINA, Meteoalarm, NWS
+- [Earthquakes](#earthquakes): `earthquake` trigger, USGS feed
+- [Aurora and the ISS](#aurora-and-the-iss): `space` trigger and `if.space`, Kp index, visible ISS passes
+- [Lightning](#lightning): thunderstorm forecasts, warnings, a local lightning sensor
 - [Reachability](#reachability-internet-servers): `reachable` trigger and `if.reachable`, internet or a server down / back
 - [Aircraft and drones](#aircraft-and-drones-ads-b): `aircraft` trigger, an aircraft within a distance (ADS-B receiver, adsb.lol, OpenSky)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
+- [Repeat](#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
 - [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
 - [Secrets](#secrets-from-environment-variables): `${VAR}` from the environment
@@ -255,20 +262,29 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` price | `cheapest` / `expensive` (a duration, `15m`-`24h`) + `within` (`[time, time]`, default the whole day), or `below` / `above` (per kWh); `event`: `start` (default) \| `end`. See [Electricity prices](#electricity-prices). |
 | `when` weather | `field` (e.g. `gusts`, `nextHour.rainChance`, `today.pv`), `value` / `above` / `below`, `for`. See [Weather and forecast](#weather-and-forecast). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
+| `when` sun | `azimuth: [from, to]`, `elevation: {above?, below?}`, `event`: `enter` (default) \| `leave`. See [Sun position](#sun-position-shading). |
+| `when` renewable | `greenest` (a duration) + `within`, or `above` / `below` (%); `event`: `start` \| `end`. See [Renewable share](#renewable-share-green-hours). |
+| `when` warning | `severity` (minimum, `moderate`), `match` (text), `source`, `event`: `start` (default) \| `end`. See [Official warnings](#official-warnings). |
+| `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
+| `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
 | `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)). All must hold. |
 | `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
 | `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
-| `weather` | `every` (`15m`), `pv` (`kwp`, `factor` `0.8`), `url`. Needs `location`. See [Weather and forecast](#weather-and-forecast). |
+| `weather` | `every` (`15m`), `pv` (`kwp`, `factor` `0.8`), `air` (`true`: air quality + pollen), `url`. Needs `location`. See [Weather and forecast](#weather-and-forecast). |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
+| `renewables` | `country` (`de`), `every` (`15m`). See [Renewable share](#renewable-share-green-hours). |
+| `warnings` | `sources` (`dwd`, `nina` + `region`, `meteoalarm` + `country` + `area`, `nws`), `every` (`5m`). See [Official warnings](#official-warnings). |
+| `earthquakes` | `every` (`1m`). Needs `location`. See [Earthquakes](#earthquakes). |
+| `space` | `every` (`1m`). Needs `location`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `aircraft` | `url` (readsb/tar1090 `aircraft.json`, adsb.lol, OpenSky), `every` (`2s`), `lostAfter` (`30s`), `center` (default `location`). See [Aircraft](#aircraft-and-drones-ads-b). |
 | `monitors` | name → `targets` (`host:port` or `http(s)://` URLs), `every` (`30s`), `timeout` (`5s`), `downAfter` (`1m`), `upAfter` (`30s`). See [Reachability](#reachability-internet-servers). |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `vars` | Anything; ignored by the server. A home for YAML anchors (see above). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
 
@@ -287,6 +303,38 @@ Sun times need `location` and follow the seasons; they're computed for each day 
 (via [suncalc](https://github.com/mourner/suncalc)) and fire in the minute the event falls in.
 `/status` shows today's values. Near the poles a sun event may not happen on some days: a schedule then
 doesn't fire, and a `between` using it counts as not met.
+
+### Sun position (shading)
+
+Lower the blinds only while the sun really shines on a facade: `if.sun` checks the sun's **azimuth** (compass
+direction: 0 = north, 90 = east, 180 = south, 270 = west) and **elevation** (degrees above the horizon), computed
+for your `location`. A `sun` trigger fires when the sun enters (or leaves) that range. It's checked every minute.
+
+```yaml
+- name: South facade - shade when the sun is on it and it's warm inside
+  when: { type: sun, azimuth: [135, 250], elevation: { above: 15 } }   # event: enter (default)
+  if: { state: [{ ga: 2/1/1, above: 23 }] }
+  then:
+    - { action: write, ga: 3/1/1, value: true }        # blinds down
+
+- name: South facade - sun gone, blinds up
+  when: { type: sun, azimuth: [135, 250], elevation: { above: 15 }, event: leave }
+  then:
+    - { action: write, ga: 3/1/1, value: false }
+
+- name: Storm or rain alarm, but not when the sun is low (glare from the west in the evening)
+  when: { type: telegram, ga: 8/0/1, value: true }
+  if: { sun: { elevation: { above: 5 } } }
+  then:
+    - { action: log, message: "sun is up" }
+```
+
+- `azimuth: [from, to]` runs clockwise and may wrap north (`[300, 30]`). `elevation: { above, below }`.
+- The first minute after start is the baseline: if the sun is already on the facade, `enter` fires only after
+  it left and came back. Combine with `if.sun` in a schedule (e.g. every morning) to catch that case.
+- Placeholders: `{{azimuth}}`, `{{elevation}}`, `{{event}}`. `/status` shows the current `sunPosition`.
+- To find a facade's range, look up the sun path for your address (e.g. on suncalc.org) or watch
+  `sunPosition` in `/status` when the sun starts and stops hitting the window.
 
 ### Conditions on bus state
 
@@ -601,6 +649,33 @@ Heavy loads still follow [Safety with heavy loads](#safety-with-heavy-loads): a 
   `/status` shows the current price and how far ahead prices are known (`prices`), and the picked block per
   rule (`tracking.priceBlock`).
 
+### Renewable share (green hours)
+
+Run flexible loads when the grid is greenest, not only when it's cheap. The renewable share of the public grid
+per 15 minutes (with a forecast for today) comes from [energy-charts](https://energy-charts.info) (Fraunhofer ISE,
+free, no key):
+
+```yaml
+renewables:
+  country: de          # two-letter code: de, at, ch, fr, nl, ...
+
+rules:
+  - name: Dishwasher in the greenest 2 hours of the day
+    when: { type: renewable, greenest: 2h, within: ["08:00", "20:00"] }
+    then:
+      - { action: write, ga: 6/1/1, value: true }
+
+  - name: Mostly renewable right now -> wallbox may charge
+    when: { type: renewable, above: 70 }
+    then:
+      - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: "now" }
+```
+
+It works like the [price trigger](#electricity-prices): `greenest` (a duration) picks the stretch with the
+highest average share inside `within`, firing at its `start` or `end`. `above`/`below` (in %) fire when a slot
+enters or leaves the range. `if.renewable: { above: 60 }` works in any rule. Placeholders: `{{share}}`, `{{start}}`,
+`{{end}}`, `{{event}}`. Metric: `knx_actions_renewable_share`.
+
 ### Weather and forecast
 
 Current weather and a two-day forecast from [Open-Meteo](https://open-meteo.com) (free, no key) for your
@@ -610,6 +685,7 @@ Current weather and a two-day forecast from [Open-Meteo](https://open-meteo.com)
 location: { latitude: 52.52, longitude: 13.405 }
 weather:
   pv: { kwp: 9.8 }   # optional: rough PV yield for today.pv / tomorrow.pv
+  air: true          # optional: air quality and pollen (air.* / pollen.*)
 ```
 
 | Field | Unit | |
@@ -619,8 +695,12 @@ weather:
 | `rain` | mm | precipitation in the last hour (rain, showers, snow as water) |
 | `cloud` | % | cloud cover now |
 | `code`, `isDay` | | [WMO weather code](https://open-meteo.com/en/docs#weather_variable_documentation), 1 by day / 0 at night |
-| `nextHour.rain`, `nextHour.rainChance` | mm, % | expected in the next hour |
-| `today.*`, `tomorrow.*` | | `tempMax`, `tempMin` (°C), `rain` (mm), `rainChance` (%), `sunHours` (h), `gustsMax` (km/h), `radiation` (kWh/m²), `pv` (kWh, needs `weather.pv`) |
+| `thunderstorm` | 1 / 0 | a thunderstorm now (weather code 95-99); see [Lightning](#lightning) |
+| `nextHour.rain`, `nextHour.rainChance`, `nextHour.thunderstorm` | mm, %, 1 / 0 | expected in the next hour |
+| `today.*`, `tomorrow.*` | | `tempMax`, `tempMin` (°C), `rain` (mm), `rainChance` (%), `sunHours` (h), `gustsMax` (km/h), `radiation` (kWh/m²), `pv` (kWh, needs `weather.pv`), `thunderstorm` (1 / 0) |
+| `air.pm25`, `air.pm10`, `air.ozone`, `air.no2` | µg/m³ | air quality now (needs `weather.air: true`) |
+| `air.aqi`, `air.usAqi` | | European AQI (0-20 good, 20-40 fair, ..., > 100 extremely poor), US AQI |
+| `pollen.alder`, `.birch`, `.grass`, `.mugwort`, `.olive`, `.ragweed` | grains/m³ | Europe only, in season (needs `weather.air: true`) |
 
 ```yaml
 - name: Storm -> awnings up
@@ -633,6 +713,11 @@ weather:
   if: { state: [{ ga: 2/1/1, value: true }] }
   then:
     - { action: webhook, url: "https://ntfy.sh/my-house", body: "Rain coming ({{value}} %), roof window open" }
+
+- name: Bad outside air -> ventilation to minimum
+  when: { type: weather, field: air.aqi, above: 80 }
+  then:
+    - { action: write, ga: 5/3/1, value: 10 }
 
 - name: Cloudy day ahead -> heat pump boost from the grid tonight
   when: { type: schedule, at: "21:00" }
@@ -651,6 +736,141 @@ weather:
   for planning to the kWh. Tune `factor` against what your inverter reports.
 - Open-Meteo's free API is for non-commercial use (see their terms); `url` points to a self-hosted instance
   or a paid plan. `/status` shows the latest values (`weather`).
+
+### Official warnings
+
+Severe weather, floods and civil protection warnings from official sources, all normalized to one shape:
+
+| Source | Covers | Config |
+| --- | --- | --- |
+| `dwd` | German weather service warnings for `location` (via [Bright Sky](https://brightsky.dev)) | `{ source: dwd }` |
+| `nina` | German federal warning app (BBK: civil protection/MoWaS, KATWARN, BIWAPP, police, floods) for a district | `{ source: nina, region: "091620000000" }`: the district's 12-digit ARS (Regionalschlüssel), last 7 digits `0` |
+| `meteoalarm` | European weather warnings ([Meteoalarm](https://meteoalarm.org)), one country feed | `{ source: meteoalarm, country: austria, area: "Wien" }`: `area` is part of the area name as in the feed (or its geocode) |
+| `nws` | US National Weather Service alerts for `location` | `{ source: nws }` |
+
+```yaml
+warnings:
+  sources:
+    - { source: dwd }
+    - { source: nina, region: "110000000000" }   # Berlin
+  # every: 5m
+
+rules:
+  - name: Severe thunderstorm warning -> roof windows closed, awnings up, push
+    when: { type: warning, severity: severe, match: thunderstorm }
+    then:
+      - { action: write, ga: 2/3/2, value: false }
+      - { action: write, ga: 3/2/1, value: false }
+      - { action: webhook, url: "https://ntfy.sh/my-house", body: "{{headline}}" }
+
+  - name: Any civil protection warning -> push
+    when: { type: warning, source: nina, severity: minor }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-house", body: "NINA: {{headline}}" }
+
+  - name: Leaving home during a severe warning -> reminder
+    when: { type: telegram, ga: 8/1/9, value: false }   # "house occupied" off
+    if: { warning: { severity: severe } }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-house", body: "Severe weather warning active: windows closed?" }
+```
+
+- **Filter:** `severity` = at least this level (`minor` < `moderate` < `severe` < `extreme`; default
+  `moderate`), `match` = text in the warning's event or headline (case-insensitive, e.g. `thunderstorm`,
+  `Gewitter`, `flood`), `source` = only from one source.
+- **`start`** (default) fires once for **each new** matching warning. **`end`** fires when the last matching
+  warning is over (expired or withdrawn).
+- **`if.warning: { severity?, match?, source? }`** holds while such a warning is active. There's no negation
+  yet; to act only *without* a warning, use the matching `end` event or a separate rule.
+- The first fetch after start is the baseline: warnings already active don't fire `start`.
+- Placeholders: `{{headline}}`, `{{warning}}` (the event name), `{{severity}}`, `{{source}}`, `{{onset}}`,
+  `{{expires}}`, `{{count}}`, `{{event}}` (start / end).
+- A source that fails keeps its last list, so a network hiccup never "ends" a warning. `/status` shows
+  `warnings.active`; metric `knx_actions_warnings_active{severity}`.
+- Sources write in their own language: DWD and Meteoalarm offer English (used when there), NINA mostly German.
+
+### Earthquakes
+
+New earthquakes from the [USGS real-time feed](https://earthquake.usgs.gov/earthquakes/feed/) (worldwide, free):
+
+```yaml
+earthquakes: {}        # every: 1m
+
+rules:
+  - name: Strong earthquake nearby -> lights on, push
+    when: { type: earthquake, magnitude: 4.5, within: 300km }
+    then:
+      - { action: write, ga: 1/9/1, value: true }
+      - { action: webhook, url: "https://ntfy.sh/my-house", body: "M{{magnitude}} {{place}}, {{distance}} km away" }
+```
+
+Fires once per new quake of at least `magnitude` (default all) within `within` (default anywhere) of `location`.
+Placeholders: `{{magnitude}}`, `{{place}}`, `{{distance}}` (km), `{{depth}}` (km), `{{time}}`, `{{url}}`.
+The feed lists quakes **minutes up to about 20 minutes after** they happened (worldwide from about M4.5,
+smaller ones mostly for the US). This is a notification, **not an early warning**.
+
+### Aurora and the ISS
+
+The `space` feed adds the NOAA **planetary K index** (geomagnetic activity, 0-9) and the **ISS** position,
+fetched every `every` (`1m`, at least `10s`):
+
+```yaml
+space: {}
+
+rules:
+  - name: Aurora possible -> push and a green light
+    when: { type: space, field: kp, above: 6 }
+    if: { between: [dusk, dawn] }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-house", body: "Kp {{value}}: look north!" }
+      - { action: wled, host: 192.168.1.50, on: true, color: "#00ff66", effect: 2 }
+
+  - name: ISS visible -> porch light blinks
+    when: { type: space, field: iss.visible, value: 1 }
+    then:
+      - action: repeat
+        times: 5
+        every: 1s
+        then:
+          - { action: write, ga: 1/1/2, value: true }
+          - { action: delay, for: 1s }
+          - { action: write, ga: 1/1/2, value: false }
+```
+
+| Field | |
+| --- | --- |
+| `kp` | planetary K index (NOAA SWPC, estimated, updated every minute) |
+| `iss.elevation` | degrees above your horizon (negative: below it) |
+| `iss.distance` | km over ground to the point below the ISS |
+| `iss.sunlit` | 1 when the ISS is in sunlight |
+| `iss.visible` | 1 when you can see it: higher than 10°, in sunlight, and your sky dark (sun below -6°) |
+
+- It works like the weather trigger (first value = baseline, fires on entering the range), plus
+  `if.space: [{ field, value? | above? | below? }]`.
+- **Which Kp shows auroras where, roughly:** Kp 5 about 56° geomagnetic latitude (Scotland, southern Scandinavia),
+  Kp 7 about 52° (northern Germany, Poland), Kp 9 down to about 48°. Geomagnetic latitude is a few degrees lower
+  than geographic latitude in Europe and higher in North America. Clouds and light pollution matter as much.
+- The ISS passes in a few minutes, so `iss.visible` is only as good as `every`. A pass is visible at dawn or
+  dusk, when it's still in sunlight and your sky is dark. Data: [wheretheiss.at](https://wheretheiss.at)
+  (free; keep `every` at 10 s or more).
+
+### Lightning
+
+There's no free official API for live lightning strikes. ([Blitzortung](https://www.blitzortung.org) is a
+community network with restrictive terms and no public interface, so knx-actions doesn't use it.) What works:
+
+- **Thunderstorm forecasts** from the weather feed: `thunderstorm` (now), `nextHour.thunderstorm`,
+  `today.thunderstorm`, `tomorrow.thunderstorm` (1 / 0, from the weather codes).
+- **Official thunderstorm warnings**: `{ type: warning, match: thunderstorm }` (DWD, NWS, Meteoalarm).
+- **A local lightning sensor** (AS3935 on an ESP32 with ESPHome or Tasmota) that publishes the estimated storm
+  distance in km over MQTT:
+
+  ```yaml
+  - name: Lightning within 10 km -> roof windows closed
+    when: { type: mqtt, topic: sensors/lightning/distance, below: 10 }
+    then:
+      - { action: write, ga: 2/3/2, value: false }
+  ```
 
 ### Reachability (internet, servers)
 
@@ -794,6 +1014,28 @@ What if the button is pressed again during those 3 minutes? That's the rule's `m
 A canceled run stops before its next action (an action already in progress, such as a webhook or a verified
 write, finishes first). `cooldown` still applies: a locked rule doesn't fire, so it doesn't restart either.
 `/status` shows `running` per rule. Delays live in memory: a restart drops runs that are waiting.
+
+### Repeat (blink)
+
+`repeat` runs a list of actions several times, `every` apart. Use it to flash a light for the doorbell
+(e.g. for people who can't hear it), an alarm or a status, using any KNX lamp, no LED controller needed:
+
+```yaml
+- name: Doorbell -> hallway light flashes 3 times
+  when: { type: telegram, ga: 7/1/1, value: true }
+  then:
+    - action: repeat
+      times: 3              # 1-100
+      every: 400ms          # pause between rounds (optional)
+      then:
+        - { action: write, ga: 1/1/2, value: true }
+        - { action: delay, for: 400ms }
+        - { action: write, ga: 1/1/2, value: false }
+```
+
+`mode: restart` cancels a running repeat when the rule fires again. Mind the bus load: KNX TP carries about
+50 telegrams per second in total, so a few hundred milliseconds per step is plenty. Not every actuator or lamp
+type (LED drivers, relays) likes fast switching for long.
 
 ### Energy counters and durations
 
@@ -1952,6 +2194,9 @@ curl -s localhost:8080/simulate -d '{"topic": "zigbee/button", "payload": {"acti
 curl -s localhost:8080/simulate -d '{"weather": {"gusts": 70}}'
 curl -s localhost:8080/simulate -d '{"monitor": "internet", "event": "down"}'
 curl -s localhost:8080/simulate -d '{"aircraft": [{"hex": "a1b2c3", "lat": 52.5205, "lon": 13.4049}]}'
+curl -s localhost:8080/simulate -d '{"space": {"kp": 7}}'
+curl -s localhost:8080/simulate -d '{"warnings": [{"event": "Thunderstorm", "severity": "severe", "headline": "Severe thunderstorm"}]}'
+curl -s localhost:8080/simulate -d '{"earthquakes": [{"magnitude": 6, "distance": 80, "place": "test"}]}'
 ```
 
 ```json
@@ -1992,11 +2237,11 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `sunPosition`, `dryRun`, loaded rules (incl.
   remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
-- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event or aircraft list to the rules; dry run only ([simulate](#dry-run-and-trace))
+- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings or earthquakes to the rules; dry run only ([simulate](#dry-run-and-trace))
 - `GET /metrics` – Prometheus metrics:
 
 | Metric | Labels | |
@@ -2028,6 +2273,11 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_monitor_events_total` | `monitor`, `event` | monitor state changes, `down` / `up` |
 | `knx_actions_aircraft_seen` | | gauge, aircraft with a current position (only with `aircraft`) |
 | `knx_actions_aircraft_fetches_total` | `result` | aircraft list fetches, `result="ok"\|"error"` |
+| `knx_actions_renewable_share` | `country` | gauge, current renewable share in % (only with `renewables`) |
+| `knx_actions_kp_index` | | gauge, planetary K index (only with `space`) |
+| `knx_actions_warnings_active` | `severity` | gauge, active official warnings (only with `warnings`) |
+| `knx_actions_renewable_fetches_total`, `knx_actions_space_fetches_total`, `knx_actions_earthquake_fetches_total` | `result` | feed fetches, `result="ok"\|"error"` |
+| `knx_actions_warning_fetches_total` | `source`, `result` | warning fetches per source |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_start_time_seconds` | | gauge |

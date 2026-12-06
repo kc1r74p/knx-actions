@@ -5,7 +5,7 @@ import { KnxHub } from "./knx";
 import { startScheduler } from "./rules";
 import { MqttBridge, parsePayload } from "./mqtt";
 import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./runtime";
-import { sunToday } from "./sun";
+import { sunPosition, sunToday } from "./sun";
 import { gauge, metrics, renderMetrics } from "./metrics";
 import { log } from "./log";
 
@@ -66,6 +66,14 @@ gauge("monitor_up", "1 if the reachability monitor is up (a target answers), 0 w
   Object.entries(rt.monitors?.status() ?? {}).map(([monitor, m]) => [{ monitor }, m.state === "up" ? 1 : 0]),
 );
 gauge("aircraft_seen", "Aircraft with a current position in the ADS-B feed.", () => (rt.aircraft ? [[{}, rt.aircraft.aircraft.length]] : []));
+gauge("renewable_share", "Current renewable share of the grid in % (top-level renewables).", () => {
+  const s = rt.renewables?.current();
+  return s === undefined ? [] : [[{ country: rt.renewables!.cfg.country }, s]];
+});
+gauge("kp_index", "Planetary K index (top-level space).", () => (rt.space?.values.kp === undefined ? [] : [[{}, rt.space.values.kp]]));
+gauge("warnings_active", "Active official warnings by severity (top-level warnings).", () =>
+  rt.warnings ? ["minor", "moderate", "severe", "extreme", "unknown"].map((severity) => [{ severity }, rt.warnings!.warnings.filter((w) => w.severity === severity).length]) : [],
+);
 gauge("dry_run", "1 while dryRun is on (actions are logged, not sent).", () => [[{}, rt.config.dryRun ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(rt.engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
@@ -147,13 +155,18 @@ const server = Bun.serve({
         } else if (b?.weather && typeof b.weather === "object") run = rt.engine.onWeather(b.weather);
         else if (typeof b?.monitor === "string" && (b.event === "down" || b.event === "up"))
           run = rt.engine.onMonitor({ monitor: b.monitor, event: b.event, reason: "simulated", downFor: b.event === "up" ? "0s" : undefined, since: new Date().toISOString() });
+        else if (b?.space && typeof b.space === "object") run = rt.engine.onSpace(b.space);
+        else if (Array.isArray(b?.warnings))
+          run = rt.engine.onWarnings(b.warnings.map((w: any, i: number) => ({ id: `sim-${i}`, source: "nws", severity: "severe", event: "Simulated warning", headline: "Simulated warning", ...w })));
+        else if (Array.isArray(b?.earthquakes))
+          run = rt.engine.onQuakes(b.earthquakes.map((q: any, i: number) => ({ id: `sim-${Date.now()}-${i}`, magnitude: 5, distance: 100, time: new Date().toISOString(), ...q })));
         else if (Array.isArray(b?.aircraft) && rt.aircraft) {
           run = rt.engine.onAircraft(rt.aircraft.ingest({ aircraft: b.aircraft }, false)); // readsb fields: hex, flight, lat, lon, alt_geom (ft)
         } else
           return Response.json(
             {
               error:
-                'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)',
+                'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)',
             },
             { status: 400 },
           );
@@ -175,6 +188,11 @@ const server = Bun.serve({
         ...(rt.weather && { weather: rt.weather.status() }),
         ...(rt.monitors && { monitors: rt.monitors.status() }),
         ...(rt.aircraft && { aircraft: rt.aircraft.status() }),
+        ...(rt.renewables && { renewables: rt.renewables.status() }),
+        ...(rt.space && { space: rt.space.status() }),
+        ...(rt.earthquakes && { earthquakes: rt.earthquakes.status() }),
+        ...(rt.warnings && { warnings: rt.warnings.status() }),
+        ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
         ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: rt.config.rules.map((r) => ({
           name: r.name,
@@ -203,6 +221,10 @@ const shutdown = async () => {
   rt.weather?.stop();
   rt.monitors?.stop();
   rt.aircraft?.stop();
+  rt.renewables?.stop();
+  rt.space?.stop();
+  rt.earthquakes?.stop();
+  rt.warnings?.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

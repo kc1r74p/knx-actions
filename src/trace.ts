@@ -19,9 +19,13 @@ export function describeEvent(ev?: object): string {
   if ("topic" in e) return `mqtt ${e.topic} ${short(e.payload)}`;
   if ("url" in e) return `http ${e.url} ${short(e.value)}`;
   if ("host" in e) return `modbus ${e.host} ${e.sunspec ?? e.register} = ${short(e.value)}`;
+  if ("share" in e) return `renewable ${e.share} % (${e.start} - ${e.end})`;
+  if ("azimuth" in e) return `sun ${e.event} at azimuth ${e.azimuth}°, elevation ${e.elevation}°`;
+  if ("headline" in e) return `warning ${e.event}: ${e.severity} ${short(e.headline)} (${e.source})`;
+  if ("magnitude" in e) return `earthquake M${e.magnitude} ${e.distance} km away (${e.place ?? "?"})`;
   if ("hex" in e) return `aircraft ${e.flight ?? e.hex} ${e.event} ${e.distance} m${e.altitude !== undefined ? `, ${e.altitude} m high` : ""}`;
   if ("monitor" in e) return `monitor ${e.monitor} ${e.event}${e.reason ? ` (${short(e.reason)})` : ""}`;
-  if ("field" in e) return `weather ${e.field} = ${short(e.value)}`;
+  if ("field" in e) return `${e.feed ?? "weather"} ${e.field} = ${short(e.value)}`;
   if ("price" in e) return `price ${e.price} (${e.start} - ${e.end})`;
   if ("event" in e) return `grid ${e.event}${e.reason ? ` (${e.reason})` : ""}`;
   return short(ev);

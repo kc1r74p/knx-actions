@@ -4,6 +4,9 @@
 import type { GridEvent } from "./grid";
 import type { MonitorEvent } from "./monitor";
 import { parseDistance, type Aircraft } from "./aircraft";
+import type { Quake } from "./quakes";
+import { severityRank, type Warning } from "./warnings";
+import { sunMatches, sunPosition } from "./sun";
 import {
   isPollTrigger,
   isValueTrigger,
@@ -24,7 +27,7 @@ import { lookup } from "./template";
 import { resolveTime, type Location } from "./sun";
 import { metrics } from "./metrics";
 import { runAction, type ActionContext } from "./actions";
-import { bestBlock, slotAt, windowAt, type PriceBlock } from "./prices";
+import { bestBlock, slotAt, windowAt, type PriceBlock, type PriceSlot } from "./prices";
 import { Trace } from "./trace";
 import { log } from "./log";
 
@@ -79,15 +82,44 @@ export interface AircraftEvent {
   count: number; // matching aircraft inside now
 }
 
+/** A renewable trigger fired: the slot's share (above/below) or the block's average (greenest), in %. */
+export interface RenewableEvent {
+  share: number;
+  start: string;
+  end: string;
+  event: "start" | "end";
+}
+
+/** A sun trigger fired. */
+export interface SunEvent {
+  event: "enter" | "leave";
+  azimuth: number;
+  elevation: number;
+}
+
+/** A warning trigger fired: the new warning (start) or the last one that ended (end). */
+export interface WarningEvent {
+  event: "start" | "end";
+  id: string;
+  warning: string; // the warning's event name, e.g. "Thunderstorm Warning"
+  severity: string;
+  headline: string;
+  source: string;
+  onset?: string;
+  expires?: string;
+  count: number; // matching warnings active now
+}
+
 /** A weather trigger fired. */
 export interface WeatherEvent {
   field: string;
   value: number;
+  feed?: "space"; // set for space values ({{feed}})
 }
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent) & { increase?: number; baseline?: number };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake) & { increase?: number; baseline?: number };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -143,6 +175,18 @@ export interface FeedLookups {
   weather?: (field: string) => number | undefined;
   /** Reachability monitor: true up, false down, undefined unknown. */
   reachable?: (monitor: string) => boolean | undefined;
+  renewable?: () => number | undefined; // current renewable share %
+  space?: (field: string) => number | undefined;
+  warnings?: () => Warning[] | undefined;
+}
+
+/** Warnings matching a trigger / if.warning filter (default severity: moderate). */
+export function matchingWarnings(list: Warning[], f: { severity?: string; match?: string; source?: string }): Warning[] {
+  const min = severityRank(f.severity ?? "moderate");
+  const text = f.match?.toLowerCase();
+  return list.filter(
+    (w) => severityRank(w.severity) >= min && (!f.source || w.source === f.source) && (!text || `${w.event} ${w.headline}`.toLowerCase().includes(text)),
+  );
 }
 
 /** "= true, > 20" for messages. */
@@ -185,6 +229,26 @@ export function conditionFailure(
   if (down.length) return `not reachable: ${down.join(", ")}`;
   const up = (c.unreachable ?? []).filter((m) => feeds?.reachable?.(m) !== false);
   if (up.length) return `reachable: ${up.join(", ")}`;
+  if (c.renewable) {
+    const p = feeds?.renewable?.();
+    if (p === undefined) return "renewable share unknown";
+    if (!matchesValue(c.renewable, p)) return `renewable share is ${p} % (want ${want(c.renewable)})`;
+  }
+  for (const w of c.space ?? []) {
+    const v = feeds?.space?.(w.field);
+    if (v === undefined) return `space ${w.field} unknown`;
+    if (!matchesValue(w, v)) return `space ${w.field} is ${v} (want ${want(w)})`;
+  }
+  if (c.warning) {
+    const list = feeds?.warnings?.();
+    if (list === undefined) return "warnings unknown";
+    if (!matchingWarnings(list, c.warning).length) return `no ${c.warning.severity ?? "moderate"}+ warning${c.warning.match ? ` matching "${c.warning.match}"` : ""} active`;
+  }
+  if (c.sun) {
+    if (!loc) return "sun position unknown (no location)";
+    const pos = sunPosition(now, loc);
+    if (!sunMatches(c.sun, pos)) return `sun at azimuth ${pos.azimuth}°, elevation ${pos.elevation}° (want ${c.sun.azimuth ? `azimuth ${c.sun.azimuth.join("-")}` : ""}${c.sun.azimuth && c.sun.elevation ? ", " : ""}${c.sun.elevation ? `elevation ${want(c.sun.elevation)}` : ""})`;
+  }
   for (const w of c.weather ?? []) {
     const v = feeds?.weather?.(w.field);
     if (v === undefined) return `weather ${w.field} unknown`;
@@ -279,6 +343,9 @@ export class RuleEngine {
   private weatherStates = new Map<string, PollState>();
   /** aircraft rules: whether a matching aircraft is inside, and the last one seen inside (for leave) */
   private aircraftRuns = new Map<string, { inside: boolean; last?: AircraftEvent }>();
+  private sunInside = new Map<string, boolean>();
+  private warningRuns = new Map<string, { ids: Set<string>; last?: Warning }>();
+  private quakesSeen?: Set<string>; // ids of the last list; undefined until the first list (the baseline)
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
 
@@ -301,6 +368,9 @@ export class RuleEngine {
         price: () => slotAt(this.ctx.prices?.() ?? [], now.getTime())?.price,
         weather: (f) => this.ctx.weather?.(f),
         reachable: (m) => this.ctx.reachable?.(m),
+        renewable: () => slotAt(this.ctx.renewables?.() ?? [], now.getTime())?.price,
+        space: (f) => this.ctx.space?.(f),
+        warnings: () => this.ctx.warnings?.(),
       },
     );
   }
@@ -316,6 +386,7 @@ export class RuleEngine {
    */
   carryOver(old: RuleEngine) {
     this.trace = old.trace;
+    this.quakesSeen = old.quakesSeen;
     const before = new Map(old.rules.map((r) => [r.name, j(r)]));
     for (const r of this.rules) {
       const runs = old.running.get(r.name);
@@ -331,6 +402,10 @@ export class RuleEngine {
       if (w) this.weatherStates.set(r.name, { ...w });
       const a = old.aircraftRuns.get(r.name);
       if (a) this.aircraftRuns.set(r.name, { ...a });
+      const s = old.sunInside.get(r.name);
+      if (s !== undefined) this.sunInside.set(r.name, s);
+      const wr = old.warningRuns.get(r.name);
+      if (wr) this.warningRuns.set(r.name, { ids: new Set(wr.ids), last: wr.last });
     }
   }
 
@@ -508,6 +583,7 @@ export class RuleEngine {
     for (const r of this.active())
       if (r.when.type === "schedule" && resolveTime(r.when.at, now, this.location) === cur && this.hit(r, now, "schedule")) runs.push(this.fire(r));
     for (const { r, ev } of this.priceHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.sunHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     await Promise.all(runs);
   }
 
@@ -517,17 +593,24 @@ export class RuleEngine {
    * the block (also right after a restart), end on the first tick after it. below/above: on a slot's first minute,
    * when the range is entered (start) or left (end).
    */
-  private priceHits(now: Date): { r: Rule; ev: PriceEvent }[] {
-    const slots = this.ctx.prices?.();
-    if (!slots?.length) return [];
+  private priceHits(now: Date): { r: Rule; ev: PriceEvent | RenewableEvent }[] {
     const t = now.getTime();
-    const out: { r: Rule; ev: PriceEvent }[] = [];
-    const blockEv = (b: PriceBlock, event: "start" | "end"): PriceEvent => ({ price: b.average, start: iso(b.start), end: iso(b.end), event });
+    const out: { r: Rule; ev: PriceEvent | RenewableEvent }[] = [];
+    const sources: Record<"price" | "renewable", PriceSlot[] | undefined> = { price: this.ctx.prices?.(), renewable: this.ctx.renewables?.() };
     for (const r of this.active()) {
-      if (r.when.type !== "price") continue;
+      if (r.when.type !== "price" && r.when.type !== "renewable") continue;
+      const slots = sources[r.when.type];
+      if (!slots?.length) continue;
+      const key = r.when.type === "price" ? "price" : "share";
+      const mk = (value: number, start: number, end: number, event: "start" | "end") => ({ [key]: value, start: iso(start), end: iso(end), event }) as unknown as PriceEvent | RenewableEvent;
+      const blockEv = (b: PriceBlock, event: "start" | "end") => mk(b.average, b.start, b.end, event);
       const w = r.when;
       const event = w.event ?? "start";
-      const mode = w.cheapest !== undefined ? "cheapest" : w.expensive !== undefined ? "expensive" : undefined;
+      // greenest = the block with the highest share
+      const [mode, dur] =
+        w.type === "price"
+          ? w.cheapest !== undefined ? (["cheapest", w.cheapest] as const) : w.expensive !== undefined ? (["expensive", w.expensive] as const) : [undefined, undefined]
+          : w.greenest !== undefined ? (["expensive", w.greenest] as const) : [undefined, undefined];
       if (!mode) {
         const slot = slotAt(slots, t);
         if (!slot || t - slot.start >= 60_000) continue;
@@ -535,7 +618,7 @@ export class RuleEngine {
         const inNow = matchesValue(w, slot.price);
         const inBefore = prev !== undefined && matchesValue(w, prev.price);
         if (event === "start" ? inNow && !inBefore : !inNow && inBefore)
-          out.push({ r, ev: { price: slot.price, start: iso(slot.start), end: iso(slot.end), event } });
+          out.push({ r, ev: mk(slot.price, slot.start, slot.end, event) });
         continue;
       }
       let st = this.priceRuns.get(r.name);
@@ -548,27 +631,108 @@ export class RuleEngine {
       if (!win) continue;
       if (st.window !== win.from) this.priceRuns.set(r.name, (st = { window: win.from }));
       if (st.started) continue;
-      const b = bestBlock(slots, win.from, win.to, parseDuration(w[mode]!)!, mode);
+      const b = bestBlock(slots, win.from, win.to, parseDuration(dur!)!, mode);
       if (!b || t < b.start || t >= b.end) continue;
       Object.assign(st, { block: b, started: true });
-      log.info(`rule "${r.name}": ${mode} ${w[mode]} ${iso(b.start)} - ${iso(b.end)}, average ${b.average}`);
+      const what = w.type === "price" ? mode : "greenest";
+      log.info(`rule "${r.name}": ${what} ${dur} ${iso(b.start)} - ${iso(b.end)}, average ${b.average}`);
       if (event === "start") out.push({ r, ev: blockEv(b, "start") });
-      else this.note(r, `${mode} block started (average ${b.average}): fires at its end ${iso(b.end)}`);
+      else this.note(r, `${what} block started (average ${b.average}): fires at its end ${iso(b.end)}`);
+    }
+    return out;
+  }
+
+  /** Sun triggers: inside while the position matches; enter/leave on a change. The first tick is the baseline. */
+  private sunHits(now: Date): { r: Rule; ev: SunEvent }[] {
+    if (!this.location) return [];
+    const out: { r: Rule; ev: SunEvent }[] = [];
+    let pos: { azimuth: number; elevation: number } | undefined;
+    for (const r of this.active()) {
+      if (r.when.type !== "sun") continue;
+      pos ??= sunPosition(now, this.location);
+      const inside = sunMatches(r.when, pos);
+      const before = this.sunInside.get(r.name);
+      this.sunInside.set(r.name, inside);
+      const ev: SunEvent = { event: inside ? "enter" : "leave", ...pos };
+      if (before === undefined) {
+        if (inside) this.note(r, "baseline: sun already in range (fires after it left and came back)", ev);
+        continue;
+      }
+      if (before !== inside && ev.event === (r.when.event ?? "enter")) out.push({ r, ev });
     }
     return out;
   }
 
   /** Called with every fresh set of weather values: weather triggers fire on edges like poll triggers. */
-  async onWeather(values: Record<string, number>, now = new Date()) {
+  onWeather(values: Record<string, number>, now = new Date()) {
+    return this.onValues("weather", values, now);
+  }
+
+  /** Called with every fresh set of space values (Kp, ISS): same as weather. */
+  onSpace(values: Record<string, number>, now = new Date()) {
+    return this.onValues("space", values, now);
+  }
+
+  /** New earthquakes (USGS list of the last hour). The first list is the baseline; each new quake fires matching rules. */
+  async onQuakes(list: Quake[], now = new Date()) {
+    const seen = this.quakesSeen;
+    this.quakesSeen = new Set(list.map((q) => q.id));
+    if (!seen) return;
+    const runs: Promise<void>[] = [];
+    for (const q of list) {
+      if (seen.has(q.id)) continue;
+      for (const r of this.active()) {
+        if (r.when.type !== "earthquake") continue;
+        const within = r.when.within !== undefined ? parseDistance(r.when.within)! / 1000 : Infinity;
+        if (q.magnitude < (r.when.magnitude ?? 0) || q.distance > within) continue;
+        if (this.hit(r, now, q)) runs.push(this.fire(r, q));
+      }
+    }
+    await Promise.all(runs);
+  }
+
+  /** Active official warnings. start: each new matching warning; end: the last matching one is over. First list = baseline. */
+  async onWarnings(list: Warning[], now = new Date()) {
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
-      if (r.when.type !== "weather") continue;
+      if (r.when.type !== "warning") continue;
+      const hits = matchingWarnings(list, r.when);
+      const st = this.warningRuns.get(r.name);
+      this.warningRuns.set(r.name, { ids: new Set(hits.map((w) => w.id)), last: hits[0] ?? st?.last });
+      const ev = (w: Warning, event: "start" | "end"): WarningEvent => ({
+        event,
+        id: w.id,
+        warning: w.event,
+        severity: w.severity,
+        headline: w.headline,
+        source: w.source,
+        ...(w.onset && { onset: w.onset }),
+        ...(w.expires && { expires: w.expires }),
+        count: hits.length,
+      });
+      if (!st) {
+        if (hits.length) this.note(r, `baseline: ${hits.length} warning(s) already active (${hits.map((w) => w.event).join(", ")})`);
+        continue;
+      }
+      if ((r.when.event ?? "start") === "start") {
+        for (const w of hits) if (!st.ids.has(w.id) && this.hit(r, now, ev(w, "start"))) runs.push(this.fire(r, ev(w, "start")));
+      } else if (st.ids.size && !hits.length && st.last) {
+        if (this.hit(r, now, ev(st.last, "end"))) runs.push(this.fire(r, ev(st.last, "end")));
+      }
+    }
+    await Promise.all(runs);
+  }
+
+  private async onValues(kind: "weather" | "space", values: Record<string, number>, now: Date) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== kind) continue;
       const v = values[r.when.field];
       if (v === undefined) continue;
       const prev = this.weatherStates.get(r.name) ?? { known: false, matched: false };
       const step = pollStep(r.when, prev, v, now.getTime());
       this.weatherStates.set(r.name, step.state);
-      const ev: WeatherEvent = { field: r.when.field, value: v };
+      const ev: WeatherEvent = { field: r.when.field, value: v, ...(kind === "space" && { feed: "space" as const }) };
       if (!step.fire) {
         this.note(r, !prev.known ? `baseline ${v}` : `no fire: ${v}${step.state.matched ? " (in range)" : ""}`, ev);
         continue;

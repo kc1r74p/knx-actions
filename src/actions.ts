@@ -9,6 +9,7 @@ import { isTelegram, type KnxTelegram, type TriggerEvent } from "./rules";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "./mqtt";
 import type { PriceSlot } from "./prices";
+import type { Warning } from "./warnings";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -32,6 +33,12 @@ export interface ActionContext {
   prices?(): PriceSlot[] | undefined;
   /** Latest weather value (for if.weather); undefined when unknown. */
   weather?(field: string): number | undefined;
+  /** Renewable share slots (renewable triggers, if.renewable); undefined without `renewables`. */
+  renewables?(): PriceSlot[] | undefined;
+  /** Latest space value (if.space). */
+  space?(field: string): number | undefined;
+  /** Active official warnings (if.warning); undefined without `warnings`. */
+  warnings?(): Warning[] | undefined;
   /** Reachability monitor state (for if.reachable / if.unreachable); undefined without such a monitor. */
   reachable?(monitor: string): boolean | undefined;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
@@ -119,6 +126,19 @@ export async function runAction(
       return sendWol(renderString(a.mac, trigger), a.address, a.port);
     case "delay":
       return sleep(parseDuration(a.for)!, signal);
+    case "repeat": {
+      // e.g. blink a lamp: then [on, delay, off], every 500ms; a dry run reports the first round
+      const texts: string[] = [];
+      for (let i = 0; i < a.times; i++) {
+        if (i > 0 && a.every) await sleep(parseDuration(a.every)!, signal);
+        for (const x of a.then) {
+          if (signal?.aborted) throw new Error("canceled");
+          const r = await runAction(x, ctx, trigger, signal);
+          if (i === 0 && typeof r === "string") texts.push(r.replace(/^dry run: /, ""));
+        }
+      }
+      return texts.length ? `dry run: repeat ${a.times}x: ${texts.join("; ")}` : undefined;
+    }
     case "modbus":
       return modbusWrite({ ...a, host: renderString(a.host, trigger) }, render(a.value, trigger));
     case "wled": {
