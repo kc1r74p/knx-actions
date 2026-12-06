@@ -110,6 +110,11 @@ earthquakes: {}
 ups:
   rack: { host: 192.168.1.5, ups: ups }         # every: 5s; fields: onBattery, lowBattery, battery.charge, ...
 
+# Optional: river/lake gauges for "water" triggers / if.water (level in cm).
+water:
+  gauges:
+    rhine: { source: pegelonline, station: KÖLN }   # ea: England (station id), usgs: US (site number)
+
 # Optional: calendars (ICS links) for "calendar" triggers / if.calendar, and holidays for if.holiday / if.schoolHoliday.
 calendars:
   bins: { url: "webcal://example-town.de/waste/12345.ics", every: 6h }   # Nextcloud: .../calendars/me/family/?export
@@ -480,6 +485,11 @@ rules:
     when: { type: ups, ups: rack, field: onBattery, value: true, for: 1m }
     then:
       - { action: write, ga: 7/3/1, value: false }
+
+  - name: Rhine above 7 m - push
+    when: { type: water, gauge: rhine, above: 700 }     # field: trend for -1/0/1
+    then:
+      - { action: webhook, url: *ntfy, body: "{{name}} at {{value}} cm" }
 
   # --- Calendars and holidays (top-level "calendars" / "holidays") ---
 

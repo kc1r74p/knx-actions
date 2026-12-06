@@ -157,8 +157,8 @@ export interface CalendarEvent {
 
 /** A ups (or other named source) trigger fired. */
 export interface SourceEvent {
-  kind: "ups";
-  name: string; // the UPS
+  kind: "ups" | "water";
+  name: string; // the UPS or gauge
   field: string;
   value: unknown;
 }
@@ -233,7 +233,7 @@ export interface FeedLookups {
   warnings?: () => Warning[] | undefined;
   calendar?: (name: string) => Occurrence[] | undefined;
   /** A value of a named source (a UPS); undefined when unknown. */
-  source?: (kind: "ups", name: string, field: string) => unknown;
+  source?: (kind: "ups" | "water", name: string, field: string) => unknown;
   /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
   publicHoliday?: (day: string) => string | undefined;
   schoolHoliday?: (day: string) => string | undefined;
@@ -322,6 +322,12 @@ export function conditionFailure(
     const v = feeds?.source?.("ups", u.ups, u.field);
     if (v === undefined) return `ups ${u.ups} ${u.field} unknown`;
     if (!matchesValue(u, v)) return `ups ${u.ups} ${u.field} is ${JSON.stringify(v)} (want ${want(u)})`;
+  }
+  for (const g of c.water ?? []) {
+    const f = g.field ?? "level";
+    const v = feeds?.source?.("water", g.gauge, f);
+    if (v === undefined) return `water ${g.gauge} ${f} unknown`;
+    if (!matchesValue(g, v)) return `water ${g.gauge} ${f} is ${JSON.stringify(v)} (want ${want(g)})`;
   }
   if (c.calendar) {
     const list = feeds?.calendar?.(c.calendar.calendar);
@@ -1003,17 +1009,18 @@ export class RuleEngine {
   }
 
   /** Fresh values of a named source (a UPS): its rules fire on edges like poll triggers (first values = baseline). */
-  async onSource(kind: "ups", name: string, values: Record<string, unknown>, now = new Date()) {
+  async onSource(kind: "ups" | "water", name: string, values: Record<string, unknown>, now = new Date()) {
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
-      if (r.when.type !== kind || r.when.ups !== name) continue;
       const w = r.when;
-      const v = values[w.field];
+      if (w.type !== kind || (w.type === "ups" ? w.ups : w.type === "water" ? w.gauge : undefined) !== name) continue;
+      const field = w.type === "ups" ? w.field : w.type === "water" ? (w.field ?? "level") : "";
+      const v = values[field];
       if (v === undefined) continue;
       const prev = this.weatherStates.get(r.name) ?? { known: false, matched: false };
       const step = pollStep(w as unknown as WeatherTrigger, prev, v, now.getTime());
       this.weatherStates.set(r.name, step.state);
-      const ev: SourceEvent = { kind, name, field: w.field, value: v };
+      const ev: SourceEvent = { kind, name, field, value: v };
       if (!step.fire) {
         if (!prev.known) this.note(r, `baseline ${j(v)}`, ev);
         continue;

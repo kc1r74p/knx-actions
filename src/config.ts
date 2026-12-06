@@ -319,7 +319,26 @@ export interface UpsCondition {
   below?: number;
 }
 
+/** A river/lake level (top-level `water`), cm: fires like a poll trigger. */
+export interface WaterTrigger extends Pick<Tracking, "for"> {
+  type: "water";
+  gauge: string;
+  field?: "level" | "trend"; // default level
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+export interface WaterCondition {
+  gauge: string;
+  field?: "level" | "trend";
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
 export type Trigger =
+  | WaterTrigger
   | UpsTrigger
   | CalendarTrigger
   | MoonTrigger
@@ -375,6 +394,7 @@ export interface Conditions {
   moon?: { illumination?: { above?: number; below?: number }; waxing?: boolean }; // lit part of the moon in %
   calendar?: { calendar: string; match?: string }; // an event of that calendar is on now
   ups?: UpsCondition[]; // UPS values (top-level `ups`)
+  water?: WaterCondition[]; // gauge levels (top-level `water`)
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
 }
@@ -639,6 +659,17 @@ export interface UpsConfig {
   every?: string; // default "5s"
 }
 
+/** One gauge: pegelonline (station name or UUID), ea (England, station id), usgs (site number). */
+export interface WaterGauge {
+  source: "pegelonline" | "ea" | "usgs";
+  station: string;
+}
+
+export interface WaterConfig {
+  gauges: Record<string, WaterGauge>;
+  every?: string; // default "15m"
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -666,6 +697,7 @@ export interface Config {
   calendars?: Record<string, CalendarConfig>;
   holidays?: HolidaysConfig;
   ups?: Record<string, UpsConfig>;
+  water?: WaterConfig;
   rules: Rule[];
 }
 
@@ -1069,6 +1101,20 @@ export function validate(cfg: Config): Config {
       }
   }
 
+  const gaugeNames = new Set<string>();
+  if (cfg.water !== undefined) {
+    const w = cfg.water;
+    if (!w?.gauges || typeof w.gauges !== "object" || Array.isArray(w.gauges) || !Object.keys(w.gauges).length)
+      errs.push('water.gauges needs at least one gauge, like { rhine: { source: pegelonline, station: "KÖLN" } }');
+    else
+      for (const [name, g] of Object.entries(w.gauges)) {
+        gaugeNames.add(name);
+        if (!g || !["pegelonline", "ea", "usgs"].includes(g.source)) errs.push(`water.gauges.${name}.source must be pegelonline, ea or usgs`);
+        if (!g || !(typeof g.station === "string" && g.station.trim())) errs.push(`water.gauges.${name}.station must be the station (PEGELONLINE name or UUID, EA station id, USGS site number)`);
+      }
+    if (!((parseDuration(w?.every ?? "15m") ?? 0) >= 5 * 60_000)) errs.push('water.every must be a duration of at least 5m, like "15m"');
+  }
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -1284,6 +1330,27 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "water") {
+      const w = r.when;
+      if (!cfg.water) errs.push(`${where}: water trigger needs the top-level "water" config`);
+      else if (!gaugeNames.has(w.gauge)) errs.push(`${where}: unknown gauge "${w.gauge}" (not in water.gauges)`);
+      if (w.field !== undefined && w.field !== "level" && w.field !== "trend") errs.push(`${where}: water field must be level or trend`);
+      checkMatch(w, "water", (m) => errs.push(`${where}: ${m}`));
+      if (w.for !== undefined) {
+        if (!parseDuration(w.for)) errs.push(`${where}: for must be a duration like "1h"`);
+        if (w.value === undefined && w.above === undefined && w.below === undefined) errs.push(`${where}: for needs value, above or below`);
+      }
+    }
+    if (r.if?.water !== undefined) {
+      if (!cfg.water) errs.push(`${where}: if.water needs the top-level "water" config`);
+      if (!Array.isArray(r.if.water)) errs.push(`${where}: if.water must be a list like [{ gauge: rhine, above: 700 }]`);
+      else
+        for (const c of r.if.water) {
+          if (!c || !gaugeNames.has(c.gauge)) errs.push(`${where}: if.water: unknown gauge "${c?.gauge}"`);
+          else if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.water ${c.gauge} needs value, above or below`);
+          if (c) checkMatch(c, `if.water ${c.gauge}`, (m) => errs.push(`${where}: ${m}`));
+        }
     }
     if (r.when?.type === "ups") {
       const w = r.when;

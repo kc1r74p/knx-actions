@@ -80,6 +80,7 @@ export const metrics = {
   calendarFetches: reg(new Counter(`${P}_calendar_fetches_total`, "Calendar (ICS) fetches by calendar and result (ok|error).")),
   holidayFetches: reg(new Counter(`${P}_holiday_fetches_total`, "Public/school holiday fetches by result (ok|error).")),
   upsPolls: reg(new Counter(`${P}_ups_polls_total`, "NUT UPS polls by ups and result (ok|error).")),
+  waterFetches: reg(new Counter(`${P}_water_fetches_total`, "Water gauge fetches by gauge and result (ok|error).")),
   configReloads: reg(new Counter(`${P}_config_reloads_total`, "Config reloads by result (ok|error).")),
 };
 

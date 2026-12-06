@@ -43,7 +43,7 @@ export interface ActionContext {
   /** Occurrences of a calendar (calendar triggers, if.calendar); undefined while unknown. */
   calendar?(name: string): Occurrence[] | undefined;
   /** A value of a named source (ups) for if.ups; undefined when unknown. */
-  source?(kind: "ups", name: string, field: string): unknown;
+  source?(kind: "ups" | "water", name: string, field: string): unknown;
   /** Public / school holiday name of a day (YYYY-MM-DD), "" when none, undefined when unknown. */
   publicHoliday?(day: string): string | undefined;
   schoolHoliday?(day: string): string | undefined;
