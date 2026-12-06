@@ -439,6 +439,7 @@ export interface Config {
   /** Needed for sunrise/sunset/dawn/dusk times. */
   location?: Location;
   http?: { port?: number };
+  /** KNX/IP interfaces. Empty or left out: no KNX, the other triggers and actions still work. */
   interfaces: InterfaceConfig[];
   groupAddresses?: Record<string, GroupAddressConfig>;
   mqtt?: MqttConfig;
@@ -618,9 +619,12 @@ export function validate(cfg: Config): Config {
     if (typeof lat !== "number" || lat < -90 || lat > 90) errs.push("location.latitude must be a number between -90 and 90");
     if (typeof lng !== "number" || lng < -180 || lng > 180) errs.push("location.longitude must be a number between -180 and 180");
   }
-  if (!Array.isArray(cfg.interfaces) || cfg.interfaces.length === 0) errs.push("interfaces: at least one required");
+  if (cfg.interfaces !== undefined && !Array.isArray(cfg.interfaces)) errs.push("interfaces must be a list (leave it out to run without KNX)");
+  // without interfaces knx-actions runs as a plain rule engine (MQTT, HTTP, Modbus, schedules, ...)
+  const knx = Array.isArray(cfg.interfaces) && cfg.interfaces.length > 0;
+  const needsKnx = (what: string) => `${what} needs a KNX interface (top-level "interfaces")`;
   const names = new Set<string>();
-  for (const i of cfg.interfaces ?? []) {
+  for (const i of Array.isArray(cfg.interfaces) ? cfg.interfaces : []) {
     if (!i.name || !i.host) errs.push(`interface ${JSON.stringify(i)}: name and host required`);
     if (names.has(i.name)) errs.push(`interface "${i.name}": duplicate name`);
     names.add(i.name);
@@ -681,6 +685,7 @@ export function validate(cfg: Config): Config {
         if (!c || (c.modbus === undefined) === (c.ga === undefined)) return errs.push(`${where}: give exactly one source: modbus or ga`);
         if (c.modbus) checkModbusSource(c.modbus, (m) => errs.push(`${where}: ${m}`));
         if (c.ga !== undefined) {
+          if (!knx) errs.push(`${where}: ${needsKnx("a ga check")}`);
           if (typeof c.ga !== "string" || !GROUP_ADDR.test(c.ga)) errs.push(`${where}: ga must be a group address like 0/7/1`);
           else if (!cfg.groupAddresses?.[c.ga]) errs.push(`${where}: ${c.ga} must be listed in groupAddresses (its DPT decodes the value)`);
           if (c.interface && !names.has(c.interface)) errs.push(`${where}: unknown interface "${c.interface}"`);
@@ -764,6 +769,7 @@ export function validate(cfg: Config): Config {
   }
 
   const checkAction = (a: Action, where: string) => {
+    if (!knx && (a.action === "write" || a.action === "read")) errs.push(`${where}: ${needsKnx(`${a.action} action`)}`);
     if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
       errs.push(`${where}: unknown interface "${a.interface}"`);
     if (a.action === "write" && !a.dpt && !cfg.groupAddresses?.[a.ga])
@@ -811,6 +817,9 @@ export function validate(cfg: Config): Config {
       const e = timeErr(r.when.at);
       if (e) errs.push(`${where}: schedule.at ${e}`);
     }
+    if (r.when?.type === "telegram" && !knx) errs.push(`${where}: ${needsKnx("telegram trigger")}`);
+    if (r.when && isValueTrigger(r.when) && r.when.since !== undefined && !knx) errs.push(`${where}: ${needsKnx("since")}`);
+    if (r.if?.state?.length && !knx) errs.push(`${where}: ${needsKnx("if.state")}`);
     if (r.when?.type === "telegram" && r.when.interface && !names.has(r.when.interface))
       errs.push(`${where}: unknown interface "${r.when.interface}"`);
     if (r.when?.type === "mqtt") {
@@ -1000,6 +1009,7 @@ export async function loadConfig(path: string): Promise<Config> {
   const cfg = substituteEnv(parseConfig(await Bun.file(path).text(), path), process.env, missing);
   if (missing.size) throw new Error(`Invalid config: environment variable(s) not set: ${[...missing].join(", ")}`);
   cfg.rules ??= [];
+  cfg.interfaces ??= []; // no KNX: everything else still runs
   validate(cfg);
   // Bun re-reads TZ at runtime, so all Date local-time getters follow the config from here on.
   if (cfg.timezone) process.env.TZ = cfg.timezone;

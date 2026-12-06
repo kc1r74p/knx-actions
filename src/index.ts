@@ -25,6 +25,7 @@ const first = await load();
 let lastText = first.text;
 const config = first.cfg; // interfaces, mqtt and http stay as loaded here (a change needs a restart)
 log.info(`loaded ${configPath}: ${config.interfaces.length} interface(s), ${config.rules.length} rule(s)`);
+if (!config.interfaces.length) log.info("no KNX interfaces configured: running without KNX (MQTT, HTTP, Modbus, schedules, ... only)");
 log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local time ${new Date().toString()}`);
 
 // hub/mqtt deliver events to the current runtime's engine; the engine acts through them (ctx)

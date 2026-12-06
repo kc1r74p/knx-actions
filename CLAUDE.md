@@ -18,7 +18,7 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/rules.ts` – pure matching (`matchesTelegram`, `conditionsMet`), `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler.
 - `src/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`.
   `ctx.dryRun`: `dryRunText()` describes changing actions (secrets left out) and `runAction` returns that text instead of running them; log/delay/read still run.
-- `src/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, write/read/waitFor (index.ts wraps these into the `ActionContext`).
+- `src/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, write/read/waitFor (index.ts wraps these into the `ActionContext`). `interfaces` is optional (`loadConfig` defaults it to `[]`): the hub then opens nothing, write/read throw, and `validate()` refuses KNX-only features (telegram trigger, write/read, `if.state`, `since`, ga grid checks).
 - `src/waiters.ts` – await "next telegram matching X" with timeout (used by verify).
 - `src/mqtt.ts` – `MqttBridge` (subscribe for triggers, publish for actions, mirror telegrams), `topicMatches()`.
 - `src/wled.ts` – WLED JSON API action (host inline, like a webhook url): `wledState()` maps friendly fields (on/brightness %/preset/color/effect/segment/transition) to `/json/state`, `sendWled()` POSTs it.

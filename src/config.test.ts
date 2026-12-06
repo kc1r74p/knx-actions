@@ -72,3 +72,22 @@ describe("shipped examples", () => {
     expect([...types].sort()).toEqual(["aircraft", "grid", "http", "modbus", "mqtt", "price", "reachable", "schedule", "telegram", "weather"]);
   });
 });
+
+describe("without KNX", () => {
+  const rule = (when: object, then: object[] = [{ action: "log", message: "x" }], iff?: object) => ({ name: "r", when, ...(iff && { if: iff }), then });
+  test("no interfaces: MQTT, schedules, webhooks etc. are fine", async () => {
+    const cfg = await loadConfig(file("noknx.yaml", 'mqtt: { url: "mqtt://broker" }\nrules:\n  - name: r\n    when: { type: mqtt, topic: a/b }\n    then:\n      - { action: webhook, url: "https://example.com" }\n'));
+    expect(cfg.interfaces).toEqual([]);
+    expect(() => validate({ interfaces: [], rules: [rule({ type: "schedule", at: "10:00" })] } as never)).not.toThrow();
+  });
+  test("KNX features say they need an interface", () => {
+    const v = (r: object, extra: object = {}) => () => validate({ rules: [r], groupAddresses: { "1/1/1": { dpt: "1.001" } }, ...extra } as never);
+    expect(v(rule({ type: "telegram", ga: "1/1/1" }))).toThrow(/telegram trigger needs a KNX interface/);
+    expect(v(rule({ type: "schedule", at: "10:00" }, [{ action: "write", ga: "1/1/1", value: true }]))).toThrow(/write action needs a KNX interface/);
+    expect(v(rule({ type: "schedule", at: "10:00" }, [{ action: "read", ga: "1/1/1" }]))).toThrow(/read action needs a KNX interface/);
+    expect(v(rule({ type: "schedule", at: "10:00" }, undefined, { state: [{ ga: "1/1/1", value: true }] }))).toThrow(/if.state needs a KNX interface/);
+    expect(v(rule({ type: "mqtt", topic: "m", increase: 100, since: { ga: "1/1/1" } }), { mqtt: { url: "mqtt://b" } })).toThrow(/since needs a KNX interface/);
+    expect(v(rule({ type: "schedule", at: "10:00" }), { grid: { checks: [{ ga: "1/1/1", value: true }] } })).toThrow(/a ga check needs a KNX interface/);
+    expect(() => validate({ interfaces: {}, rules: [] } as never)).toThrow(/interfaces must be a list/);
+  });
+});
