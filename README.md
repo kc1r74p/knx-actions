@@ -135,17 +135,26 @@ What each piece can be used for:
 | --- | :---: | :---: | :---: | --- |
 | **KNX bus** ([bus state](#conditions-on-bus-state), [verified writes](#verified-writes)) | `telegram` | `state` | `write`, `read` | Button → garden light, only at night |
 | [Times](#times) | `schedule` | `between`, `days` | | Blinds up at sunrise, weekdays only |
+| [Calendars and holidays](#calendars-and-holidays) | `calendar` | `calendar`, `holiday`, `schoolHoliday` | | Bin goes out tomorrow → reminder at 19:00 |
+| [House mode](#house-mode-variables) | `variable` | `variable` | `set` | Mode "sleep" → all lights off, blinds down |
 | [Sun position](#sun-position-shading) | `sun` | `sun` | | Shade the south facade while the sun is on it |
 | [Presence](#presence-who-is-home) | | `home`, `away` | | Push alert on motion while nobody is home |
 | [Grid monitor](#grid-monitor-power-outages) | `grid` | `grid` | | Outage: emergency light on, NAS shut down |
+| [UPS](#ups-nut) | `ups` | `ups` | | On battery for a minute → heating rod off |
+| [Power limit (§14a)](#power-limit-14a) | `limit` | `limited` | | Grid operator limit → wallbox to minimum first |
 | [Electricity prices](#electricity-prices) | `price` | `price` | | Dishwasher in tonight's cheapest 3 hours |
 | [Renewable share](#renewable-share-green-hours) | `renewable` | `renewable` | | Charge the car in the greenest hours |
 | [Weather and forecast](#weather-and-forecast) | `weather` | `weather` | | Storm ahead → awnings up |
 | [Official warnings](#official-warnings) | `warning` | `warning` | | Thunderstorm warning → roof windows closed |
 | [Earthquakes](#earthquakes) | `earthquake` | | | Strong quake nearby → all lights on |
+| [River levels](#river-levels) | `water` | `water` | | Rhine above 7 m → basement pump on |
 | [Aurora and the ISS](#aurora-and-the-iss) | `space` | `space` | | Aurora possible → push and a green light |
+| [Moon](#aurora-and-the-iss) | `moon` | `moon` | | Bright moon → path lights dimmer |
 | [Reachability](#reachability-internet-servers) | `reachable` | `reachable`, `unreachable` | | Internet down → LED strip red |
 | [Aircraft](#aircraft-and-drones-ads-b) | `aircraft` | | | Drone approaching → landing pad lights on |
+| [Watchdog](#watchdogs-and-sequences) (KNX, MQTT) | `silent` | | | Weather station silent for 30 minutes → push |
+| [Sequences](#watchdogs-and-sequences) (KNX, MQTT) | `sequence` | | | Door, then hall motion → someone came in |
+| [Bus load](#watchdogs-and-sequences) | `busload` | | | Telegram storm (rule loop) → push |
 | [MQTT](#mqtt) | `mqtt` | | `mqtt` | Zigbee button → KNX hallway light |
 | [HTTP](#polling-http-apis) ([webhooks](#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
 | [Modbus TCP](#modbus-tcp) | `modbus` (poll) | | `modbus` | PV surplus → heating rod on |
@@ -157,8 +166,10 @@ What each piece can be used for:
 [`verify`](#verified-writes) checks a KNX actuator's status object after a `write` (retry, `onFail` actions). Other actions
 aren't verified: check their result yourself, e.g. with a trigger on the device's MQTT state topic.
 
-Something that's only a trigger (an MQTT topic, a Modbus register, an aircraft) can still gate a rule:
-mirror it to a KNX object and use `if.state`, or let it trigger and check the rest in `if`.
+Conditions combine with [`if.any` and `if.not`](#combining-conditions-any-not) (or, not). Something that's only
+a trigger (an MQTT topic, a Modbus register, an aircraft) can still gate a rule: let it `set` a
+[variable](#house-mode-variables) and check that with `if.variable`. Value triggers also take `for`, `increase`
+and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations)).
 
 **[Config](#config)**: the file, and the full reference table of every option
 

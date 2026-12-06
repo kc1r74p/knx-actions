@@ -40,6 +40,19 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/space.ts` – `SpaceFeed`: NOAA Kp (`kp`) and wheretheiss.at ISS (`iss.elevation/distance/sunlit/visible`, elevation from ground distance + altitude). `space` triggers share the weather path (`RuleEngine.onValues()`).
 - Renewable share: `RenewableFeed` in `prices.ts` (energy-charts `/signal`, share as the slot value, on the shared `SlotFeed`); `renewable` triggers go through `priceHits()` (`greenest` = the max block).
 - Sun position: `sunPosition()`/`sunMatches()` in `sun.ts` (suncalc 2, compass degrees); `sun` triggers via `RuleEngine.sunHits()` in `onTick`, `if.sun` in `conditionFailure()`. `repeat` action in `actions.ts` (nested actions validated recursively).
+- Engine-only triggers (no feed): `silent` (`heardAt`/`silentNow`, checked in `onTick`), `sequence` (`advance()`),
+  `busload` (telegram times per interface, `busHits()` on telegrams and ticks), `moon` (`moonHits()`, `moonNow()`/`moonPassed()`
+  in `sun.ts`), `rise`/`drop` on value triggers (`rate()`, samples in `Track`). New event kinds carry `kind` (generic trace line).
+- `if.any`/`if.not`: recursive in `conditionFailure()` (a block failing only on "unknown" makes `not` fail) and in
+  `checkIf()` inside `validate()`; `readOnConnectFor()` walks nested `state`.
+- `src/calendar.ts` – ICS parser (TZID via `Intl`, all-day, RRULE subset, EXDATE, RECURRENCE-ID) + `expand()`; `CalendarFeed`.
+  `src/holidays.ts` – Nager.Date public + OpenHolidays school holidays (`HolidayFeed`).
+- `src/ups.ts` – NUT client (`LIST VAR`, `node:net`), `UpsMonitor`; `src/water.ts` – PEGELONLINE/EA/USGS gauges (cm),
+  `WaterFeed`. Both deliver to `RuleEngine.onSource()` (edges via `pollStep()`, `if.ups`/`if.water` via `ctx.source`).
+- `src/variables.ts` – `Variables` (house mode etc.): owned by index.ts (outlives reloads, `Shared.variables`), saved
+  atomically to `STATE_PATH`; `set` action, `if.variable`, `RuleEngine.onVariable()`.
+- `src/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT
+  before the engine; `RuleEngine.onLimit()` (start/end cancel each other), `if.limited`. No EEBus (SHIP needs client certs).
 - `src/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `rules.ts` (`conditionsMet` = no failure).
 - `src/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence, grid, feeds). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http` changes need a restart (`restartNeeded()`).
 - `src/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
