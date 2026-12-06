@@ -248,6 +248,13 @@ export function matchingWarnings(list: Warning[], f: { severity?: string; match?
   );
 }
 
+/** Short text of a condition block for trace messages: "home anna, days sat,sun". */
+function describeConditions(c: Conditions): string {
+  return Object.entries(c)
+    .map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : v}`)
+    .join(", ");
+}
+
 /** "= true, > 20" for messages. */
 const want = (m: { value?: unknown; above?: number; below?: number }) =>
   [m.value !== undefined && `= ${JSON.stringify(m.value)}`, m.above !== undefined && `> ${m.above}`, m.below !== undefined && `< ${m.below}`]
@@ -265,6 +272,16 @@ export function conditionFailure(
   feeds?: FeedLookups,
 ): string | null {
   if (!c) return null;
+  if (c.any) {
+    const why = c.any.map((x) => conditionFailure(x, now, loc, state, home, grid, feeds));
+    if (why.every((w) => w !== null)) return `none of any: ${why.join(" | ")}`;
+  }
+  if (c.not) {
+    const why = conditionFailure(c.not, now, loc, state, home, grid, feeds);
+    if (why === null) return `not: ${describeConditions(c.not)} holds`;
+    // unknown isn't "doesn't hold": not { window open } with an unknown window must not fire
+    if (why.includes("unknown")) return `not: ${why}`;
+  }
   if (c.grid) {
     const g = grid?.(); // no monitor / unknown never matches
     if (g !== c.grid) return `grid is ${g ?? "unknown"} (want ${c.grid})`;

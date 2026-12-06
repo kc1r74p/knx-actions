@@ -1,7 +1,7 @@
 // Everything a config reload can swap: rule engine, pollers, presence, grid monitor, price and weather feeds.
 // The KNX hub and the MQTT bridge live longer (tunnel slots, broker session); a reload reconfigures them.
 
-import type { Config } from "./config";
+import type { Conditions, Config } from "./config";
 import type { ActionContext } from "./actions";
 import type { KnxHub } from "./knx";
 import type { MqttBridge } from "./mqtt";
@@ -81,7 +81,13 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
   };
   for (const r of cfg.rules) {
     if (r.enabled === false) continue;
-    for (const c of r.if?.state ?? []) add(c.interface, c.ga);
+    const walk = (c: Conditions | undefined): void => {
+      if (!c) return;
+      for (const s of c.state ?? []) add(s.interface, s.ga);
+      c.any?.forEach(walk);
+      walk(c.not);
+    };
+    walk(r.if);
     // `since` starts counting at the meter's last known value: know it before the first switch-on
     if (r.when.type === "telegram" && r.when.since && r.when.ga) add(r.when.interface, r.when.ga);
   }

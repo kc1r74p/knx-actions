@@ -171,6 +171,7 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
 
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`)
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
+- [Combining conditions](#combining-conditions-any-not): `if.any` (or) and `if.not`
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
 - [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
@@ -318,7 +319,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -410,6 +411,40 @@ when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact
 - **Unknown state never matches:** a rule with an unknown `if.state` GA doesn't fire.
 - `interface` picks the interface the state is tracked on (default: the first one).
 - `/status` lists the values known for these GAs (`state`).
+
+### Combining conditions (any, not)
+
+All conditions of an `if` must hold. For "or" and "not", nest blocks:
+
+```yaml
+- name: Motion at night -> hallway light, unless someone is asleep or it's bright
+  when: { type: telegram, ga: 8/1/1, value: true }
+  if:
+    between: [sunset, sunrise]
+    not:
+      any:                                                 # not (sleep mode OR bright enough)
+        - { state: [{ ga: 0/1/1, value: true }] }          # sleep scene active
+        - { state: [{ ga: 8/2/1, above: 200 }] }           # lux sensor
+  then:
+    - { action: write, ga: 1/5/2, value: true }
+
+- name: Garden pump on weekends, or on workdays after 17:00
+  when: { type: schedule, at: "08:00" }
+  if:
+    any:
+      - { days: [sat, sun] }
+      - { days: [mon, tue, wed, thu, fri], between: ["17:00", "23:00"] }
+  then:
+    - { action: write, ga: 6/2/1, value: true }
+```
+
+- `any: [block, block, ...]`: at least one block holds (at least two blocks). Each block is a normal `if`: all of
+  its conditions must hold.
+- `not: block`: the block as a whole does not hold, e.g. `not: { days: [sat, sun] }`.
+- Blocks nest (`any` inside `not` and the other way round), next to the other conditions of the same `if`.
+- Unknown values stay safe: a block that fails only because a value is unknown (a GA not read yet, a feed not
+  loaded) makes `not` fail too, so `not: { state: [window open] }` doesn't fire while the window is unknown.
+  `/trace` names the block that decided.
 
 ### Energy counters and durations
 
@@ -772,7 +807,7 @@ rules:
 
   - name: Wake-up light on workdays only
     when: { type: schedule, at: "06:30" }
-    if: { days: [mon, tue, wed, thu, fri], holiday: false, schoolHoliday: false }
+    if: { days: [mon, tue, wed, thu, fri], holiday: false, schoolHoliday: false, not: { calendar: { calendar: family, match: vacation } } }
     then:
       - { action: write, ga: 1/6/1, value: 30 }
 ```

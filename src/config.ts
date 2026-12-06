@@ -397,6 +397,8 @@ export interface Conditions {
   water?: WaterCondition[]; // gauge levels (top-level `water`)
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
+  any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
+  not?: Conditions; // this block does not hold (as a whole)
 }
 
 /** A weather value that must match (unknown never matches). */
@@ -1201,6 +1203,121 @@ export function validate(cfg: Config): Config {
     }
   };
 
+  /** One `if` block; any / not nest more of them. */
+  const checkIf = (cond: Conditions | undefined, where: string): void => {
+    if (cond === undefined) return;
+    if (!cond || typeof cond !== "object" || Array.isArray(cond)) return void errs.push(`${where}: if must be a mapping of conditions`);
+    const timeErr = (t: string) => checkTimeSpec(t, !!cfg.location);
+    if (cond.any !== undefined) {
+      if (!Array.isArray(cond.any) || cond.any.length < 2) errs.push(`${where}: if.any needs a list of at least two condition blocks, like [{ home: [anna] }, { days: [sat, sun] }]`);
+      else cond.any.forEach((x, i) => checkIf(x, `${where} if.any[${i}]`));
+    }
+    if (cond.not !== undefined) checkIf(cond.not, `${where} if.not`);
+    if (cond.state?.length && !knx) errs.push(`${where}: ${needsKnx("if.state")}`);
+    if (cond.sun !== undefined) {
+      if (!cfg.location) errs.push(`${where}: if.sun needs location: { latitude, longitude }`);
+      checkSun(cond.sun, (m) => errs.push(`${where}: if.${m}`));
+    }
+    if (cond.renewable !== undefined) {
+      const c = cond.renewable;
+      if (!cfg.renewables) errs.push(`${where}: if.renewable needs the top-level "renewables" config`);
+      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.renewable needs below or above, like { above: 60 }`);
+      else checkMatch(c, "if.renewable", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (cond.warning !== undefined) {
+      if (!cfg.warnings) errs.push(`${where}: if.warning needs the top-level "warnings" config`);
+      if (!cond.warning || typeof cond.warning !== "object") errs.push(`${where}: if.warning must be a mapping like { severity: severe }`);
+      else checkWarningFilter(cond.warning, cfg, (m) => errs.push(`${where}: if.${m}`));
+    }
+    if (cond.space !== undefined) checkValueList(cond.space, "space", cfg, where, errs);
+    if (cond.water !== undefined) {
+      if (!cfg.water) errs.push(`${where}: if.water needs the top-level "water" config`);
+      if (!Array.isArray(cond.water)) errs.push(`${where}: if.water must be a list like [{ gauge: rhine, above: 700 }]`);
+      else
+        for (const c of cond.water) {
+          if (!c || !gaugeNames.has(c.gauge)) errs.push(`${where}: if.water: unknown gauge "${c?.gauge}"`);
+          else if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.water ${c.gauge} needs value, above or below`);
+          if (c) checkMatch(c, `if.water ${c.gauge}`, (m) => errs.push(`${where}: ${m}`));
+        }
+    }
+    if (cond.ups !== undefined) {
+      if (!cfg.ups) errs.push(`${where}: if.ups needs the top-level "ups" config`);
+      if (!Array.isArray(cond.ups)) errs.push(`${where}: if.ups must be a list like [{ ups: main, field: onBattery, value: true }]`);
+      else
+        for (const c of cond.ups) {
+          if (!c || !upsNames.has(c.ups)) errs.push(`${where}: if.ups: unknown ups "${c?.ups}" (not in ups)`);
+          if (!c || !(typeof c.field === "string" && c.field)) errs.push(`${where}: if.ups needs "field"`);
+          else if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.ups ${c.field} needs value, above or below`);
+          if (c) checkMatch(c, `if.ups ${c.field}`, (m) => errs.push(`${where}: ${m}`));
+        }
+    }
+    if (cond.calendar !== undefined) {
+      const c = cond.calendar;
+      if (!cfg.calendars) errs.push(`${where}: if.calendar needs the top-level "calendars" config`);
+      else if (!c || !calendarNames.has(c.calendar)) errs.push(`${where}: if.calendar needs a calendar from calendars, like { calendar: family, match: vacation }`);
+    }
+    for (const k of ["holiday", "schoolHoliday"] as const) {
+      if (cond[k] === undefined) continue;
+      if (typeof cond[k] !== "boolean") errs.push(`${where}: if.${k} must be true or false`);
+      if (!cfg.holidays) errs.push(`${where}: if.${k} needs the top-level "holidays" config`);
+      else if (k === "schoolHoliday" && !cfg.holidays.school) errs.push(`${where}: if.schoolHoliday needs holidays.school: true`);
+    }
+    if (cond.moon !== undefined) {
+      const m = cond.moon;
+      if (!m || typeof m !== "object" || (m.illumination === undefined && m.waxing === undefined)) errs.push(`${where}: if.moon needs illumination and/or waxing, like { illumination: { above: 90 } }`);
+      else {
+        if (m.waxing !== undefined && typeof m.waxing !== "boolean") errs.push(`${where}: if.moon waxing must be true or false`);
+        const il = m.illumination;
+        if (il !== undefined && (!il || typeof il !== "object" || (il.above === undefined && il.below === undefined))) errs.push(`${where}: if.moon illumination needs above and/or below (%)`);
+        else if (il) for (const k of ["above", "below"] as const) if (il[k] !== undefined && !(typeof il[k] === "number" && il[k]! >= 0 && il[k]! <= 100)) errs.push(`${where}: if.moon illumination.${k} must be 0-100 (%)`);
+      }
+    }
+    for (const k of ["reachable", "unreachable"] as const) {
+      const list = cond[k];
+      if (list === undefined) continue;
+      if (!cfg.monitors) errs.push(`${where}: if.${k} needs the top-level "monitors" config`);
+      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of monitors, like [internet]`);
+      else for (const n of list) if (!monitorNames.has(n)) errs.push(`${where}: if.${k}: unknown monitor "${n}" (not in monitors)`);
+    }
+    if (cond.price !== undefined) {
+      const c = cond.price;
+      if (!cfg.prices) errs.push(`${where}: if.price needs the top-level "prices" config`);
+      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.price needs below or above, like { below: 0.15 }`);
+      else checkMatch(c, "if.price", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (cond.weather !== undefined) checkValueList(cond.weather, "weather", cfg, where, errs);
+    if (cond.grid !== undefined) {
+      if (!cfg.grid) errs.push(`${where}: if.grid needs the top-level "grid" config`);
+      if (!["up", "unstable", "down"].includes(cond.grid)) errs.push(`${where}: if.grid must be up, unstable or down`);
+    }
+    if (cond.state !== undefined && !Array.isArray(cond.state)) errs.push(`${where}: if.state must be a list like [{ ga: 2/1/1, value: true }]`);
+    else
+      for (const c of cond.state ?? []) {
+        if (!c || typeof c.ga !== "string" || !GROUP_ADDR.test(c.ga)) {
+          errs.push(`${where}: if.state needs a group address in "ga"`);
+          continue;
+        }
+        if (!cfg.groupAddresses?.[c.ga]) errs.push(`${where}: if.state ${c.ga} must be listed in groupAddresses (its DPT decodes the value)`);
+        if (c.interface && !names.has(c.interface)) errs.push(`${where}: if.state ${c.ga}: unknown interface "${c.interface}"`);
+        if (c.value === undefined && c.above === undefined && c.below === undefined)
+          errs.push(`${where}: if.state ${c.ga} needs value, above or below`);
+        checkMatch(c, `if.state ${c.ga}`, (m) => errs.push(`${where}: ${m}`));
+      }
+    for (const k of ["home", "away"] as const) {
+      const list = cond[k];
+      if (list === undefined) continue;
+      if (!cfg.presence) errs.push(`${where}: if.${k} needs the top-level "presence" config`);
+      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of people, like [anna, ben]`);
+      else for (const n of list) if (!people.has(n)) errs.push(`${where}: if.${k}: unknown person "${n}" (not in presence.people)`);
+    }
+    if (cond.between && !(Array.isArray(cond.between) && cond.between.length === 2))
+      errs.push(`${where}: between needs exactly two times`);
+    for (const t of cond.between ?? []) {
+      const e = timeErr(t);
+      if (e) errs.push(`${where}: between ${e}`);
+    }
+  };
+
   for (const r of cfg.rules ?? []) {
     const where = `rule "${r.name}"`;
     if (!r.when || !Array.isArray(r.then)) errs.push(`${where}: needs "when" and "then"`);
@@ -1211,7 +1328,6 @@ export function validate(cfg: Config): Config {
     }
     if (r.when?.type === "telegram" && !knx) errs.push(`${where}: ${needsKnx("telegram trigger")}`);
     if (r.when && isValueTrigger(r.when) && r.when.since !== undefined && !knx) errs.push(`${where}: ${needsKnx("since")}`);
-    if (r.if?.state?.length && !knx) errs.push(`${where}: ${needsKnx("if.state")}`);
     if (r.when?.type === "telegram" && r.when.interface && !names.has(r.when.interface))
       errs.push(`${where}: unknown interface "${r.when.interface}"`);
     if (r.when?.type === "mqtt") {
@@ -1277,10 +1393,6 @@ export function validate(cfg: Config): Config {
       checkSun(r.when, (m) => errs.push(`${where}: ${m}`));
       if (r.when.event !== undefined && r.when.event !== "enter" && r.when.event !== "leave") errs.push(`${where}: sun event must be enter or leave`);
     }
-    if (r.if?.sun !== undefined) {
-      if (!cfg.location) errs.push(`${where}: if.sun needs location: { latitude, longitude }`);
-      checkSun(r.if.sun, (m) => errs.push(`${where}: if.${m}`));
-    }
     if (r.when?.type === "renewable") {
       const w = r.when;
       if (!cfg.renewables) errs.push(`${where}: renewable trigger needs the top-level "renewables" config`);
@@ -1298,12 +1410,6 @@ export function validate(cfg: Config): Config {
       }
       if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: renewable event must be start or end`);
     }
-    if (r.if?.renewable !== undefined) {
-      const c = r.if.renewable;
-      if (!cfg.renewables) errs.push(`${where}: if.renewable needs the top-level "renewables" config`);
-      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.renewable needs below or above, like { above: 60 }`);
-      else checkMatch(c, "if.renewable", (m) => errs.push(`${where}: ${m}`));
-    }
     if (r.when?.type === "earthquake") {
       const w = r.when;
       if (!cfg.earthquakes) errs.push(`${where}: earthquake trigger needs the top-level "earthquakes" config`);
@@ -1315,12 +1421,6 @@ export function validate(cfg: Config): Config {
       checkWarningFilter(r.when, cfg, (m) => errs.push(`${where}: ${m}`));
       if (r.when.event !== undefined && r.when.event !== "start" && r.when.event !== "end") errs.push(`${where}: warning event must be start or end`);
     }
-    if (r.if?.warning !== undefined) {
-      if (!cfg.warnings) errs.push(`${where}: if.warning needs the top-level "warnings" config`);
-      if (!r.if.warning || typeof r.if.warning !== "object") errs.push(`${where}: if.warning must be a mapping like { severity: severe }`);
-      else checkWarningFilter(r.if.warning, cfg, (m) => errs.push(`${where}: if.${m}`));
-    }
-    if (r.if?.space !== undefined) checkValueList(r.if.space, "space", cfg, where, errs);
     if (r.when?.type === "aircraft") {
       const w = r.when;
       if (!cfg.aircraft) errs.push(`${where}: aircraft trigger needs the top-level "aircraft" config`);
@@ -1342,16 +1442,6 @@ export function validate(cfg: Config): Config {
         if (w.value === undefined && w.above === undefined && w.below === undefined) errs.push(`${where}: for needs value, above or below`);
       }
     }
-    if (r.if?.water !== undefined) {
-      if (!cfg.water) errs.push(`${where}: if.water needs the top-level "water" config`);
-      if (!Array.isArray(r.if.water)) errs.push(`${where}: if.water must be a list like [{ gauge: rhine, above: 700 }]`);
-      else
-        for (const c of r.if.water) {
-          if (!c || !gaugeNames.has(c.gauge)) errs.push(`${where}: if.water: unknown gauge "${c?.gauge}"`);
-          else if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.water ${c.gauge} needs value, above or below`);
-          if (c) checkMatch(c, `if.water ${c.gauge}`, (m) => errs.push(`${where}: ${m}`));
-        }
-    }
     if (r.when?.type === "ups") {
       const w = r.when;
       if (!cfg.ups) errs.push(`${where}: ups trigger needs the top-level "ups" config`);
@@ -1363,17 +1453,6 @@ export function validate(cfg: Config): Config {
         if (w.value === undefined && w.above === undefined && w.below === undefined) errs.push(`${where}: for needs value, above or below`);
       }
     }
-    if (r.if?.ups !== undefined) {
-      if (!cfg.ups) errs.push(`${where}: if.ups needs the top-level "ups" config`);
-      if (!Array.isArray(r.if.ups)) errs.push(`${where}: if.ups must be a list like [{ ups: main, field: onBattery, value: true }]`);
-      else
-        for (const c of r.if.ups) {
-          if (!c || !upsNames.has(c.ups)) errs.push(`${where}: if.ups: unknown ups "${c?.ups}" (not in ups)`);
-          if (!c || !(typeof c.field === "string" && c.field)) errs.push(`${where}: if.ups needs "field"`);
-          else if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.ups ${c.field} needs value, above or below`);
-          if (c) checkMatch(c, `if.ups ${c.field}`, (m) => errs.push(`${where}: ${m}`));
-        }
-    }
     if (r.when?.type === "calendar") {
       const w = r.when;
       if (!cfg.calendars) errs.push(`${where}: calendar trigger needs the top-level "calendars" config`);
@@ -1382,28 +1461,7 @@ export function validate(cfg: Config): Config {
       if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: calendar event must be start or end`);
       if (w.offset !== undefined && parseOffset(w.offset) === null) errs.push(`${where}: calendar offset must look like "-12h" (before) or "+15m" (after)`);
     }
-    if (r.if?.calendar !== undefined) {
-      const c = r.if.calendar;
-      if (!cfg.calendars) errs.push(`${where}: if.calendar needs the top-level "calendars" config`);
-      else if (!c || !calendarNames.has(c.calendar)) errs.push(`${where}: if.calendar needs a calendar from calendars, like { calendar: family, match: vacation }`);
-    }
-    for (const k of ["holiday", "schoolHoliday"] as const) {
-      if (r.if?.[k] === undefined) continue;
-      if (typeof r.if[k] !== "boolean") errs.push(`${where}: if.${k} must be true or false`);
-      if (!cfg.holidays) errs.push(`${where}: if.${k} needs the top-level "holidays" config`);
-      else if (k === "schoolHoliday" && !cfg.holidays.school) errs.push(`${where}: if.schoolHoliday needs holidays.school: true`);
-    }
     if (r.when?.type === "moon" && !MOON_PHASES.includes(r.when.phase)) errs.push(`${where}: moon phase must be one of: ${MOON_PHASES.join(", ")}`);
-    if (r.if?.moon !== undefined) {
-      const m = r.if.moon;
-      if (!m || typeof m !== "object" || (m.illumination === undefined && m.waxing === undefined)) errs.push(`${where}: if.moon needs illumination and/or waxing, like { illumination: { above: 90 } }`);
-      else {
-        if (m.waxing !== undefined && typeof m.waxing !== "boolean") errs.push(`${where}: if.moon waxing must be true or false`);
-        const il = m.illumination;
-        if (il !== undefined && (!il || typeof il !== "object" || (il.above === undefined && il.below === undefined))) errs.push(`${where}: if.moon illumination needs above and/or below (%)`);
-        else if (il) for (const k of ["above", "below"] as const) if (il[k] !== undefined && !(typeof il[k] === "number" && il[k]! >= 0 && il[k]! <= 100)) errs.push(`${where}: if.moon illumination.${k} must be 0-100 (%)`);
-      }
-    }
     if (r.when?.type === "busload") {
       const w = r.when;
       if (!knx) errs.push(`${where}: ${needsKnx("busload trigger")}`);
@@ -1454,53 +1512,11 @@ export function validate(cfg: Config): Config {
       else if (!monitorNames.has(r.when.monitor)) errs.push(`${where}: unknown monitor "${r.when.monitor}" (not in monitors)`);
       if (r.when.event !== "down" && r.when.event !== "up") errs.push(`${where}: reachable trigger needs event: down or up`);
     }
-    for (const k of ["reachable", "unreachable"] as const) {
-      const list = r.if?.[k];
-      if (list === undefined) continue;
-      if (!cfg.monitors) errs.push(`${where}: if.${k} needs the top-level "monitors" config`);
-      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of monitors, like [internet]`);
-      else for (const n of list) if (!monitorNames.has(n)) errs.push(`${where}: if.${k}: unknown monitor "${n}" (not in monitors)`);
-    }
-    if (r.if?.price !== undefined) {
-      const c = r.if.price;
-      if (!cfg.prices) errs.push(`${where}: if.price needs the top-level "prices" config`);
-      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.price needs below or above, like { below: 0.15 }`);
-      else checkMatch(c, "if.price", (m) => errs.push(`${where}: ${m}`));
-    }
-    if (r.if?.weather !== undefined) checkValueList(r.if.weather, "weather", cfg, where, errs);
-    if (r.if?.grid !== undefined) {
-      if (!cfg.grid) errs.push(`${where}: if.grid needs the top-level "grid" config`);
-      if (!["up", "unstable", "down"].includes(r.if.grid)) errs.push(`${where}: if.grid must be up, unstable or down`);
-    }
     if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
-    if (r.if?.state !== undefined && !Array.isArray(r.if.state)) errs.push(`${where}: if.state must be a list like [{ ga: 2/1/1, value: true }]`);
-    else
-      for (const c of r.if?.state ?? []) {
-        if (!c || typeof c.ga !== "string" || !GROUP_ADDR.test(c.ga)) {
-          errs.push(`${where}: if.state needs a group address in "ga"`);
-          continue;
-        }
-        if (!cfg.groupAddresses?.[c.ga]) errs.push(`${where}: if.state ${c.ga} must be listed in groupAddresses (its DPT decodes the value)`);
-        if (c.interface && !names.has(c.interface)) errs.push(`${where}: if.state ${c.ga}: unknown interface "${c.interface}"`);
-        if (c.value === undefined && c.above === undefined && c.below === undefined)
-          errs.push(`${where}: if.state ${c.ga} needs value, above or below`);
-        checkMatch(c, `if.state ${c.ga}`, (m) => errs.push(`${where}: ${m}`));
-      }
-    for (const k of ["home", "away"] as const) {
-      const list = r.if?.[k];
-      if (list === undefined) continue;
-      if (!cfg.presence) errs.push(`${where}: if.${k} needs the top-level "presence" config`);
-      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of people, like [anna, ben]`);
-      else for (const n of list) if (!people.has(n)) errs.push(`${where}: if.${k}: unknown person "${n}" (not in presence.people)`);
-    }
     if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
       errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);
-    if (r.if?.between && !(Array.isArray(r.if.between) && r.if.between.length === 2))
-      errs.push(`${where}: between needs exactly two times`);
-    for (const t of r.if?.between ?? []) {
-      const e = timeErr(t);
-      if (e) errs.push(`${where}: between ${e}`);
-    }
+    checkIf(r.if, where);
+    if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
     for (const a of r.then ?? []) checkAction(a, where);
   }
   if (errs.length) throw new Error("Invalid config:\n  - " + errs.join("\n  - "));

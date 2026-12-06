@@ -500,7 +500,10 @@ rules:
 
   - name: Wake-up light on workdays only
     when: { type: schedule, at: "06:30" }
-    if: { days: [mon, tue, wed, thu, fri], holiday: false }   # schoolHoliday needs holidays.school: true
+    if:                                                 # schoolHoliday needs holidays.school: true
+      days: [mon, tue, wed, thu, fri]
+      holiday: false
+      not: { calendar: { calendar: bins, match: "day off" } }  # not: the block must not hold; any: [block, block] = or
     then:
       - { action: write, ga: 4/1/1, value: 30 }
 
