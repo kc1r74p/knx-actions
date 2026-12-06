@@ -216,6 +216,20 @@ rules:
     then:
       - { action: write, ga: 1/1/2, value: "{{value}}" }   # payload true/false goes straight to KNX
 
+  # Toggle: KNX actuators have no toggle command, so write the opposite of the status object.
+  # Two rules on the same trigger, one per direction; exactly one of them fires per press.
+  - name: Zigbee button toggles garden light - on
+    when: &garden-press { type: mqtt, topic: zigbee2mqtt/garden_button, path: action, value: single }
+    if: { state: [{ ga: 1/1/12, value: false }] }       # garden light status: off -> switch on
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Zigbee button toggles garden light - off
+    when: *garden-press                                 # same trigger (YAML anchor)
+    if: { state: [{ ga: 1/1/12, value: true }] }        # on -> switch off
+    then:
+      - { action: write, ga: 1/1/2, value: false }
+
   - name: Garden light off at 23:30 on weekdays
     when: { type: schedule, at: "23:30" }
     if: { days: [mon, tue, wed, thu, fri] }

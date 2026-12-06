@@ -95,3 +95,66 @@ describe("cooldown", () => {
     expect(() => validate(cfg)).toThrow(/cooldown/);
   });
 });
+
+describe("toggle a KNX light with two rules", () => {
+  // the README pattern: one rule per direction, decided by the actuator's status object
+  const press = { type: "telegram" as const, ga: "1/1/1", value: true };
+  const rules: Rule[] = [
+    { name: "on", when: press, if: { state: [{ ga: "1/1/12", value: false }] }, then: [{ action: "write", ga: "1/1/2", value: true }] },
+    { name: "off", when: press, if: { state: [{ ga: "1/1/12", value: true }] }, then: [{ action: "write", ga: "1/1/2", value: false }] },
+  ];
+  const setup = (status: Record<string, unknown>) => {
+    const writes: unknown[] = [];
+    const engine = new RuleEngine(rules, {
+      defaultInterface: "house",
+      // like KnxHub: the written value is remembered only after the send went out
+      write: async (_i, ga, value) => {
+        await Bun.sleep(1);
+        writes.push(value);
+        status[ga] = value;
+      },
+      read: async () => {},
+      waitFor: async () => null,
+      publish: async () => {},
+      state: (_i, ga) => status[ga],
+    });
+    return { engine, writes };
+  };
+
+  test("each press writes the opposite of the status, exactly once", async () => {
+    const status: Record<string, unknown> = { "1/1/12": false };
+    const { engine, writes } = setup(status);
+    await engine.onTelegram(tg());
+    status["1/1/12"] = true; // the actuator reports its new state
+    await engine.onTelegram(tg());
+    expect(writes).toEqual([true, false]);
+  });
+
+  test("also safe when the switching GA itself is the state (no status object)", async () => {
+    const status: Record<string, unknown> = { "1/1/2": false };
+    const own: Rule[] = rules.map((r) => ({ ...r, if: { state: [{ ga: "1/1/2", value: r.name === "off" }] } }));
+    const writes: unknown[] = [];
+    const engine = new RuleEngine(own, {
+      defaultInterface: "house",
+      write: async (_i, ga, value) => {
+        await Bun.sleep(1);
+        writes.push(value);
+        status[ga] = value;
+      },
+      read: async () => {},
+      waitFor: async () => null,
+      publish: async () => {},
+      state: (_i, ga) => status[ga],
+    });
+    await engine.onTelegram(tg());
+    await engine.onTelegram(tg());
+    await engine.onTelegram(tg());
+    expect(writes).toEqual([true, false, true]);
+  });
+
+  test("unknown status: nothing happens", async () => {
+    const { engine, writes } = setup({});
+    await engine.onTelegram(tg());
+    expect(writes).toEqual([]);
+  });
+});
