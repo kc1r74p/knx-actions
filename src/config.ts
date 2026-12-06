@@ -257,7 +257,27 @@ export interface SilentTrigger {
   event?: "silent" | "back"; // default silent; back: the first telegram/message after it was silent
 }
 
+/** One step of a sequence: a telegram (ga) or an MQTT message (topic) that matches. */
+export interface SequenceStep {
+  ga?: string;
+  interface?: string;
+  event?: TelegramEvent | TelegramEvent[]; // default write
+  topic?: string;
+  path?: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** The steps happen in this order, all within `within` of the first one: "door, then hall motion", double-tap. */
+export interface SequenceTrigger {
+  type: "sequence";
+  steps: SequenceStep[];
+  within: string;
+}
+
 export type Trigger =
+  | SequenceTrigger
   | SilentTrigger
   | SunTrigger
   | RenewableTrigger
@@ -1145,6 +1165,27 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "sequence") {
+      const w = r.when;
+      if (!Array.isArray(w.steps) || w.steps.length < 2) errs.push(`${where}: sequence needs "steps", a list of at least two, like [{ ga: 1/1/1, value: true }, { ga: 8/1/1, value: true }]`);
+      else
+        w.steps.forEach((s, i) => {
+          const at = `${where}: sequence step ${i + 1}`;
+          if (!s || (s.ga === undefined) === (s.topic === undefined)) return errs.push(`${at}: give ga or topic (one of them)`);
+          if (s.ga !== undefined) {
+            if (!knx) errs.push(`${at}: ${needsKnx("a ga step")}`);
+            if (typeof s.ga !== "string" || !GROUP_ADDR.test(s.ga)) errs.push(`${at}: ga must be a group address like 1/2/3`);
+            if (s.interface && !names.has(s.interface)) errs.push(`${at}: unknown interface "${s.interface}"`);
+            if (s.path !== undefined) errs.push(`${at}: path is for topic steps`);
+          } else {
+            if (!cfg.mqtt) errs.push(`${at}: topic steps need the top-level "mqtt" config`);
+            if (s.event !== undefined) errs.push(`${at}: event is for ga steps`);
+          }
+          checkMatch(s, at, (m) => errs.push(m));
+        });
+      const d = parseDuration(w.within ?? "");
+      if (!(d !== null && d >= 100 && d <= 3_600_000)) errs.push(`${where}: sequence needs "within", a duration up to 1h like "10s" or "800ms"`);
     }
     if (r.when?.type === "silent") {
       const w = r.when;

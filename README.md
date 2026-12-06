@@ -172,7 +172,7 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`)
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
-- [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending)
+- [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Repeat](#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
 
@@ -308,6 +308,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
+| `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)). All must hold. |
@@ -520,6 +521,40 @@ goes quiet, the device, its bus line or its power supply is gone. KNX itself nev
 - Watching starts with knx-actions: a device that is already dead at start fires `after` later.
 - The device must send on its own (cyclic sending in ETS, e.g. every 10 minutes); `after` should be a few
   cycles long.
+
+**`sequence`: A, then B.** The steps must happen in this order, all within `within` of the first one. That
+tells "coming in" from "going out", and the same step twice is a double tap.
+
+```yaml
+- name: Door, then hall motion -> someone came in: hall light on
+  when:
+    type: sequence
+    within: 20s
+    steps:
+      - { ga: 1/5/1, value: true }                         # front door contact opens
+      - { ga: 8/1/1, value: true }                         # hall presence
+  then:
+    - { action: write, ga: 1/5/2, value: true }
+
+- name: Hall motion, then door -> someone left: push if nobody is home now
+  when: { type: sequence, within: 20s, steps: [{ ga: 8/1/1, value: true }, { ga: 1/5/1, value: true }] }
+  if: { away: [anna, ben] }
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Last one out: check the windows" }
+
+- name: Double tap on the hallway button -> all lights off
+  when: { type: sequence, within: 800ms, steps: [{ ga: 1/1/1, value: true }, { ga: 1/1/1, value: true }] }
+  then:
+    - { action: write, ga: 1/0/0, value: false }
+```
+
+- A step is a telegram (`ga`, `interface`, `event`, `value` / `above` / `below`) or an MQTT message (`topic`,
+  `path`, `value` / `above` / `below`); steps can mix both.
+- Events that match no step are ignored. One that matches the first step while waiting starts over.
+  `within` counts from the first step (`100ms` to `1h`); later, the sequence starts over.
+- The actions see the last step's event (`{{value}}`, `{{ga}}`, ...) and `{{took}}` (`5.0s`).
+- Double tap: a button set to toggle sends true, then false; leave `value` out of its steps. A normal rule on
+  the same button still fires on every single tap.
 
 ### Delays and run mode
 

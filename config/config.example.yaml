@@ -298,6 +298,11 @@ rules:
     then:
       - { action: webhook, url: *ntfy, body: "No data from {{source}} for {{silentFor}}" }
 
+  - name: Double tap on the hallway button - garden light off  # steps in order, all within 800ms
+    when: { type: sequence, within: 800ms, steps: [{ ga: 1/1/1, value: true }, { ga: 1/1/1, value: true }] }
+    then:
+      - { action: write, ga: 1/1/2, value: false }
+
   # --- WLED LED stripe ------------------------------------------------------------------------
 
   - name: WLED stripe on/off                  # mirrors the KNX switch object

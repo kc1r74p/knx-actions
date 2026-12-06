@@ -58,6 +58,7 @@ export function mqttTopics(cfg: Config): string[] {
     if (r.enabled === false) return [];
     if (r.when.type === "mqtt") return [r.when.topic];
     if (r.when.type === "silent" && r.when.topic) return [r.when.topic];
+    if (r.when.type === "sequence") return (r.when.steps ?? []).flatMap((s) => (s.topic ? [s.topic] : []));
     return [];
   };
   return [...new Set(cfg.rules.flatMap(topics))];

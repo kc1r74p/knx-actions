@@ -19,6 +19,8 @@ import {
   type MqttTrigger,
   type PollTrigger,
   type Rule,
+  type SequenceStep,
+  type SequenceTrigger,
   type SilentTrigger,
   type StateCondition,
   type TelegramEvent,
@@ -132,7 +134,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -370,6 +372,8 @@ export class RuleEngine {
   private quakesSeen?: Set<string>; // ids of the last list; undefined until the first list (the baseline)
   /** silent rules: last telegram/message (or when watching started), and the ones silent right now */
   private heardAt = new Map<string, number>();
+  /** sequence rules: next step to match and when the first one matched */
+  private seqs = new Map<string, { next: number; start: number }>();
   private silentNow = new Set<string>();
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
@@ -618,6 +622,10 @@ export class RuleEngine {
     this.resetBaselines(msg);
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
+      if (r.when.type === "sequence") {
+        const ev = this.advance(r, r.when, (s) => s.ga !== undefined && telegramSource(s, msg) && matchesValue(s, msg.value), now, msg);
+        if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+      }
       if (r.when.type === "silent" && r.when.ga && telegramSource({ event: ["write", "response"], interface: r.when.interface, ga: r.when.ga }, msg)) {
         const run = this.heard(r, now);
         if (run) runs.push(run);
@@ -633,6 +641,15 @@ export class RuleEngine {
   async onMqtt(msg: MqttMessage, now = new Date()) {
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
+      if (r.when.type === "sequence") {
+        const step = (s: SequenceStep) => {
+          if (s.topic === undefined || !topicMatches(s.topic, msg.topic)) return false;
+          const v = s.path === undefined ? msg.value : lookup(msg.value, s.path);
+          return v !== undefined && matchesValue(s, v);
+        };
+        const ev = this.advance(r, r.when, step, now, msg);
+        if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+      }
       if (r.when.type === "silent" && r.when.topic && topicMatches(r.when.topic, msg.topic)) {
         const run = this.heard(r, now);
         if (run) runs.push(run);
@@ -656,6 +673,30 @@ export class RuleEngine {
     for (const { r, ev } of this.sunHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.silentHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     await Promise.all(runs);
+  }
+
+  /**
+   * Sequence: an event that matches the next step moves on (the first step starts the clock); one that matches the
+   * first step starts over. Other events are ignored. All steps within `within` of the first: fire with the last
+   * event (+ {{took}}), then start over.
+   */
+  private advance(r: Rule, w: SequenceTrigger, matches: (s: SequenceStep) => boolean, now: Date, ev: KnxTelegram | MqttMessage): TriggerEvent | null {
+    const t = now.getTime();
+    let st = this.seqs.get(r.name) ?? { next: 0, start: t };
+    if (st.next > 0 && t - st.start > parseDuration(w.within)!) {
+      this.note(r, `sequence timed out after step ${st.next} of ${w.steps.length}`, ev);
+      st = { next: 0, start: t };
+    }
+    if (matches(w.steps[st.next]!)) st = { next: st.next + 1, start: st.next === 0 ? t : st.start };
+    else if (st.next > 0 && matches(w.steps[0]!)) st = { next: 1, start: t };
+    else return null;
+    if (st.next < w.steps.length) {
+      this.seqs.set(r.name, st);
+      this.note(r, `sequence step ${st.next} of ${w.steps.length}`, ev);
+      return null;
+    }
+    this.seqs.delete(r.name);
+    return { ...ev, took: `${((t - st.start) / 1000).toFixed(1)}s` } as TriggerEvent;
   }
 
   /** A silent rule's source sent something: remember when; a source that was silent is back. */

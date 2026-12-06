@@ -64,3 +64,46 @@ describe("silent", () => {
     expect(mqttTopics(cfg)).toEqual(["a/b"]);
   });
 });
+
+describe("sequence", () => {
+  const inOut: Rule[] = [
+    { name: "in", when: { type: "sequence", within: "20s", steps: [{ ga: "1/5/1", value: true }, { ga: "8/1/1", value: true }] }, then: say("in {{took}}") },
+    { name: "out", when: { type: "sequence", within: "20s", steps: [{ ga: "8/1/1", value: true }, { ga: "1/5/1", value: true }] }, then: say("out") },
+  ];
+  test("door then hall motion = coming in, the other way round = going out", async () => {
+    const { engine, out } = setup(inOut);
+    await engine.onTelegram(tg("1/5/1", true), at(0, 0)); // door opens
+    await engine.onTelegram(tg("1/5/1", false), at(0, 2)); // other value: ignored
+    await engine.onTelegram(tg("8/1/1", true), at(0, 5)); // motion in the hall
+    expect(out).toEqual(["in 5.0s"]);
+    await engine.onTelegram(tg("1/5/1", true), at(5, 0)); // door
+    await engine.onTelegram(tg("8/1/1", true), at(5, 30)); // too late for "in" (30 s)
+    expect(out).toEqual(["in 5.0s"]);
+    await engine.onTelegram(tg("1/5/1", true), at(5, 40)); // motion at 5:30, then door at 5:40 = out
+    expect(out).toEqual(["in 5.0s", "out"]);
+  });
+
+  test("double tap: the same step twice; a third tap starts a new sequence", async () => {
+    const { engine, out } = setup([{ name: "dbl", when: { type: "sequence", within: "800ms", steps: [{ ga: "1/1/1", value: true }, { ga: "1/1/1", value: true }] }, then: say("double") }]);
+    const ms = (n: number) => new Date(Date.UTC(2026, 0, 1, 12, 0, 0, n));
+    await engine.onTelegram(tg("1/1/1", true), ms(0));
+    await engine.onTelegram(tg("1/1/1", true), ms(900)); // too slow: this one is a new first tap
+    await engine.onTelegram(tg("1/1/1", true), ms(1300));
+    await engine.onTelegram(tg("1/1/1", true), ms(1500)); // first tap of the next sequence
+    expect(out).toEqual(["double"]);
+  });
+
+  test("mqtt steps with path; validation; subscriptions", async () => {
+    const r: Rule = { name: "z", when: { type: "sequence", within: "10s", steps: [{ topic: "z2m/btn", path: "action", value: "single" }, { ga: "8/1/1", value: true }] }, then: say("ok") };
+    const { engine, out } = setup([r]);
+    await engine.onMqtt({ topic: "z2m/btn", payload: "{}", value: { action: "single" } }, at(0, 0));
+    await engine.onTelegram(tg("8/1/1", true), at(0, 3));
+    expect(out).toEqual(["ok"]);
+    const cfg = knx([r], { mqtt: { url: "mqtt://b" } });
+    expect(() => validate(cfg)).not.toThrow();
+    expect(mqttTopics(cfg)).toEqual(["z2m/btn"]);
+    expect(() => validate(knx([{ ...r, when: { type: "sequence", within: "10s", steps: [{ ga: "1/1/1" }] } }]))).toThrow(/at least two/);
+    expect(() => validate(knx([{ ...r, when: { type: "sequence", within: "2h", steps: [{ ga: "1/1/1" }, { ga: "1/1/2" }] } }]))).toThrow(/up to 1h/);
+    expect(() => validate(knx([{ ...r, when: { type: "sequence", within: "1s", steps: [{ ga: "1/1/1", topic: "x" }, { ga: "1/1/2" }] } }]))).toThrow(/step 1: give ga or topic/);
+  });
+});
