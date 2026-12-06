@@ -179,7 +179,8 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
 **Triggers and conditions from the outside world**
 
 - *Home:* [Sun position](#sun-position-shading) (shade a facade while the sun is on it),
-  [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table)
+  [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table),
+  [Calendars and holidays](#calendars-and-holidays) (ICS calendars, waste pickup, vacation, public and school holidays)
 - *Energy:* [Grid monitor](#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
   [Electricity prices](#electricity-prices) (cheapest hours: energy-charts, aWATTar, Tibber),
   [Renewable share](#renewable-share-green-hours) (greenest hours of the grid)
@@ -308,15 +309,18 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
+| `when` calendar | `calendar`, `match`, `event`: `start` (default) | `end`, `offset` (`"-12h"`). See [Calendars](#calendars-and-holidays). |
 | `when` moon | `phase`: `new` | `first-quarter` | `full` | `last-quarter`. See [the moon](#aurora-and-the-iss). |
 | `when` busload | `above` (telegrams per second), `interface`, `window` (`10s`, 1s-60s), `event`: `start` (default) | `end`. See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
+| `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
+| `holidays` | `country`, `region`, `school`, `every` (`1d`). See [Calendars and holidays](#calendars-and-holidays). |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
 | `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
@@ -737,6 +741,56 @@ networks:
 - Kubernetes: the same with [Multus](https://github.com/k8snetworkplumbingwg/multus-cni) and a macvlan
   `NetworkAttachmentDefinition` instead of `hostNetwork`.
 - Wake-on-LAN broadcasts also work over macvlan; KNX Multicast should too (not tested).
+
+### Calendars and holidays
+
+**Calendars** come from any iCalendar (ICS) link: Nextcloud/CalDAV export links, Google's "secret address in iCal
+format", a published Outlook calendar, or the waste collection calendar of your town.
+
+```yaml
+calendars:
+  family:  { url: "https://cloud.example.com/remote.php/dav/calendars/me/family/?export" , headers: { Authorization: "Basic ${CALDAV_AUTH}" } }
+  bins:    { url: "webcal://example-town.de/waste/12345.ics", every: 6h }
+
+holidays: { country: DE, region: DE-BY, school: true }
+
+rules:
+  - name: Bin goes out tomorrow -> remind at 19:00 the evening before
+    when: { type: calendar, calendar: bins, offset: "-5h" }       # all-day events start at midnight
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Tomorrow: {{summary}}" }
+
+  - name: Vacation starts -> heating to away mode
+    when: { type: calendar, calendar: family, match: vacation }
+    then:
+      - { action: write, ga: 2/0/1, value: 3 }                    # HVAC mode: building protection
+
+  - name: Wake-up light on workdays only
+    when: { type: schedule, at: "06:30" }
+    if: { days: [mon, tue, wed, thu, fri], holiday: false, schoolHoliday: false }
+    then:
+      - { action: write, ga: 1/6/1, value: 30 }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `calendars.<name>` | `url` (`https://` or `webcal://`), `headers` (e.g. basic auth from `${VAR}`), `every` (`15m`, at least `5m`) |
+| `when` calendar | `calendar`, `match` (text in the title, case-insensitive), `event`: `start` (default) | `end`, `offset` (`"-12h"` before, `"+15m"` after) |
+| `if.calendar` | `{ calendar, match? }`: an event of that calendar is on right now |
+| `holidays` | `country` (`DE`), `region` (`DE-BY`: regional public holidays and that state's school holidays), `school` (`true`: school holidays too), `every` (`1d`) |
+| `if.holiday` / `if.schoolHoliday` | `true` or `false`: today is (not) a public holiday / in the school holidays |
+
+- Calendar triggers fire in the minute of start (or end) + offset; `{{summary}}`, `{{start}}`, `{{end}}`,
+  `{{allDay}}`, `{{location}}`, `{{calendar}}`. Events are kept from 2 days back to 60 days ahead.
+- Supported: single and all-day events, time zones (`TZID`), recurring events (`RRULE` daily / weekly /
+  monthly / yearly with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY` like `2MO` or `-1FR`, `BYMONTHDAY`, `BYMONTH`),
+  excluded dates (`EXDATE`) and moved single dates (`RECURRENCE-ID`). Not supported: hourly rules,
+  `BYSETPOS`, `RDATE`; such events show up with their first date only (hourly rules: not at all).
+- Time zones from Outlook (`W. Europe Standard Time`) aren't IANA names and count as local time (`timezone`).
+- Public holidays: [Nager.Date](https://date.nager.at) (about 120 countries). School holidays:
+  [OpenHolidays API](https://www.openholidaysapi.org) (mostly European countries; check yours). Both are free and
+  need no key. While a list couldn't be loaded yet, `if.holiday` doesn't hold either way (unknown), like the other
+  feed conditions.
 
 ### Grid monitor (power outages)
 

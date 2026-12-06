@@ -13,6 +13,7 @@ import {
   isRate,
   isValueTrigger,
   parseDuration,
+  parseOffset,
   type Conditions,
   type Day,
   type IncreaseRange,
@@ -35,6 +36,8 @@ import { metrics } from "./metrics";
 import { runAction, type ActionContext } from "./actions";
 import { bestBlock, slotAt, windowAt, type PriceBlock, type PriceSlot } from "./prices";
 import { Trace } from "./trace";
+import { matching, type Occurrence } from "./calendar";
+import { localDay } from "./holidays";
 import { log } from "./log";
 
 export interface KnxTelegram {
@@ -140,6 +143,18 @@ export interface MoonEvent {
   illumination: number; // %
 }
 
+/** A calendar trigger fired. */
+export interface CalendarEvent {
+  kind: "calendar";
+  calendar: string;
+  event: "start" | "end";
+  summary: string;
+  start: string; // ISO
+  end: string;
+  allDay: boolean;
+  location?: string;
+}
+
 /** A weather trigger fired. */
 export interface WeatherEvent {
   field: string;
@@ -149,7 +164,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -208,6 +223,10 @@ export interface FeedLookups {
   renewable?: () => number | undefined; // current renewable share %
   space?: (field: string) => number | undefined;
   warnings?: () => Warning[] | undefined;
+  calendar?: (name: string) => Occurrence[] | undefined;
+  /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
+  publicHoliday?: (day: string) => string | undefined;
+  schoolHoliday?: (day: string) => string | undefined;
 }
 
 /** Warnings matching a trigger / if.warning filter (default severity: moderate). */
@@ -288,6 +307,18 @@ export function conditionFailure(
     const m = moonNow(now);
     if (c.moon.illumination && !matchesValue(c.moon.illumination, m.illumination)) return `moon ${m.illumination} % lit (want ${want(c.moon.illumination)})`;
     if (c.moon.waxing !== undefined && m.waxing !== c.moon.waxing) return `moon is ${m.waxing ? "waxing" : "waning"}`;
+  }
+  if (c.calendar) {
+    const list = feeds?.calendar?.(c.calendar.calendar);
+    if (list === undefined) return `calendar ${c.calendar.calendar} unknown`;
+    const t = now.getTime();
+    if (!matching(list, c.calendar.match).some((o) => o.start <= t && t < o.end)) return `no ${c.calendar.match ? `"${c.calendar.match}" ` : ""}event in ${c.calendar.calendar} now`;
+  }
+  for (const k of ["holiday", "schoolHoliday"] as const) {
+    if (c[k] === undefined) continue;
+    const name = (k === "holiday" ? feeds?.publicHoliday : feeds?.schoolHoliday)?.(localDay(now));
+    if (name === undefined) return `${k === "holiday" ? "holidays" : "school holidays"} unknown`;
+    if (!!name !== c[k]) return name ? `today is ${k === "holiday" ? "a holiday" : "in the school holidays"} (${name})` : `today is no ${k === "holiday" ? "holiday" : "school holiday"}`;
   }
   if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return `today is ${DAYS[now.getDay()]} (want ${c.days.join(", ")})`;
   if (c.between) {
@@ -424,6 +455,9 @@ export class RuleEngine {
         renewable: () => slotAt(this.ctx.renewables?.() ?? [], now.getTime())?.price,
         space: (f) => this.ctx.space?.(f),
         warnings: () => this.ctx.warnings?.(),
+        calendar: (n) => this.ctx.calendar?.(n),
+        publicHoliday: (d) => this.ctx.publicHoliday?.(d),
+        schoolHoliday: (d) => this.ctx.schoolHoliday?.(d),
       },
     );
   }
@@ -704,7 +738,28 @@ export class RuleEngine {
     for (const { r, ev } of this.silentHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.busHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.moonHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.calendarHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     await Promise.all(runs);
+  }
+
+  /** Calendar rules: occurrences whose start (or end) + offset falls in this minute. */
+  private calendarHits(now: Date): { r: Rule; ev: CalendarEvent }[] {
+    const minute = Math.floor(now.getTime() / 60_000);
+    const out: { r: Rule; ev: CalendarEvent }[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "calendar") continue;
+      const w = r.when;
+      const event = w.event ?? "start";
+      const shift = w.offset ? parseOffset(w.offset)! : 0;
+      for (const o of matching(this.ctx.calendar?.(w.calendar) ?? [], w.match)) {
+        if (Math.floor(((event === "start" ? o.start : o.end) + shift) / 60_000) !== minute) continue;
+        out.push({
+          r,
+          ev: { kind: "calendar", calendar: w.calendar, event, summary: o.summary, start: iso(o.start), end: iso(o.end), allDay: o.allDay, ...(o.location && { location: o.location }) },
+        });
+      }
+    }
+    return out;
   }
 
   /** Moon rules whose phase was passed since the last tick (the first tick is the baseline). */

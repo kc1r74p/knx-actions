@@ -77,6 +77,8 @@ export const metrics = {
   spaceFetches: reg(new Counter(`${P}_space_fetches_total`, "Kp index / ISS fetches by result (ok|error).")),
   quakeFetches: reg(new Counter(`${P}_earthquake_fetches_total`, "USGS earthquake feed fetches by result (ok|error).")),
   warningFetches: reg(new Counter(`${P}_warning_fetches_total`, "Official warning fetches by source and result (ok|error).")),
+  calendarFetches: reg(new Counter(`${P}_calendar_fetches_total`, "Calendar (ICS) fetches by calendar and result (ok|error).")),
+  holidayFetches: reg(new Counter(`${P}_holiday_fetches_total`, "Public/school holiday fetches by result (ok|error).")),
   configReloads: reg(new Counter(`${P}_config_reloads_total`, "Config reloads by result (ok|error).")),
 };
 

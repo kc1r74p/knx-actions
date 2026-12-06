@@ -291,7 +291,17 @@ export interface MoonTrigger {
   phase: MoonPhase;
 }
 
+/** An event of a calendar (top-level `calendars`) starts or ends, shifted by `offset` ("-12h": 12 hours before). */
+export interface CalendarTrigger {
+  type: "calendar";
+  calendar: string;
+  match?: string; // text in the summary, case-insensitive
+  event?: "start" | "end"; // default start
+  offset?: string; // "-1h", "+15m"
+}
+
 export type Trigger =
+  | CalendarTrigger
   | MoonTrigger
   | BusLoadTrigger
   | SequenceTrigger
@@ -343,6 +353,9 @@ export interface Conditions {
   reachable?: string[]; // monitors (top-level `monitors`) that must all be up
   unreachable?: string[]; // monitors that must all be down
   moon?: { illumination?: { above?: number; below?: number }; waxing?: boolean }; // lit part of the moon in %
+  calendar?: { calendar: string; match?: string }; // an event of that calendar is on now
+  holiday?: boolean; // today is a public holiday (top-level `holidays`)
+  schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
 }
 
 /** A weather value that must match (unknown never matches). */
@@ -489,6 +502,13 @@ export interface Rule {
 
 const DURATION = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:(\d+)ms)?$/;
 
+/** "-12h" -> -43200000, "+15m" -> 900000; null if malformed. */
+export function parseOffset(s: string): number | null {
+  const m = typeof s === "string" ? /^([+-])(.+)$/.exec(s.trim()) : null;
+  const d = m ? parseDuration(m[2]!) : null;
+  return d === null ? null : m![1] === "-" ? -d : d;
+}
+
 /** "1h30m" -> milliseconds ("500ms" works too). Returns null if malformed. */
 export function parseDuration(s: string): number | null {
   if (typeof s !== "string") return null;
@@ -576,6 +596,21 @@ export interface AircraftConfig {
   center?: Location; // default: location
 }
 
+/** An iCalendar (ICS) feed: an export / "secret address" URL, fetched every `every`. */
+export interface CalendarConfig {
+  url: string; // https:// or webcal://
+  headers?: Record<string, string>; // e.g. { Authorization: "Basic ${CALDAV_AUTH}" }
+  every?: string; // default "15m"
+}
+
+/** Public holidays (Nager.Date) and optionally school holidays (OpenHolidays). */
+export interface HolidaysConfig {
+  country: string; // ISO code, "DE"
+  region?: string; // subdivision, "DE-BY": regional public holidays and school holidays of that state
+  school?: boolean; // also fetch school holidays (OpenHolidays API; mostly European countries)
+  every?: string; // default "1d"
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -600,6 +635,8 @@ export interface Config {
   space?: SpaceConfig;
   earthquakes?: EarthquakesConfig;
   warnings?: WarningsConfig;
+  calendars?: Record<string, CalendarConfig>;
+  holidays?: HolidaysConfig;
   rules: Rule[];
 }
 
@@ -968,6 +1005,27 @@ export function validate(cfg: Config): Config {
     if (!((parseDuration(w?.every ?? "5m") ?? 0) >= 60_000)) errs.push('warnings.every must be a duration of at least 1m, like "5m"');
   }
 
+  const calendarNames = new Set<string>();
+  if (cfg.calendars !== undefined) {
+    if (!cfg.calendars || typeof cfg.calendars !== "object" || Array.isArray(cfg.calendars) || !Object.keys(cfg.calendars).length)
+      errs.push('calendars needs at least one calendar, like { family: { url: "https://cloud.example.com/remote.php/dav/calendars/me/family?export" } }');
+    else
+      for (const [name, c] of Object.entries(cfg.calendars)) {
+        calendarNames.add(name);
+        const where = `calendars.${name}`;
+        if (!c || typeof c.url !== "string" || !/^(https?|webcal):\/\//i.test(c.url)) errs.push(`${where}.url must be an https:// or webcal:// link to an .ics feed`);
+        if (c?.headers !== undefined && (typeof c.headers !== "object" || Array.isArray(c.headers))) errs.push(`${where}.headers must be a mapping`);
+        if (!((parseDuration(c?.every ?? "15m") ?? 0) >= 5 * 60_000)) errs.push(`${where}.every must be a duration of at least 5m, like "15m"`);
+      }
+  }
+  if (cfg.holidays !== undefined) {
+    const h = cfg.holidays;
+    if (!(typeof h?.country === "string" && /^[a-z]{2}$/i.test(h.country))) errs.push('holidays.country must be a two-letter country code, like "DE"');
+    if (h?.region !== undefined && !(typeof h.region === "string" && /^[a-z]{2}-[a-z0-9]{1,3}$/i.test(h.region))) errs.push('holidays.region must be a subdivision code like "DE-BY"');
+    if (h?.school !== undefined && typeof h.school !== "boolean") errs.push("holidays.school must be true or false");
+    if (!((parseDuration(h?.every ?? "1d") ?? 0) >= 3_600_000)) errs.push('holidays.every must be a duration of at least 1h, like "1d"');
+  }
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -1183,6 +1241,25 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "calendar") {
+      const w = r.when;
+      if (!cfg.calendars) errs.push(`${where}: calendar trigger needs the top-level "calendars" config`);
+      else if (!calendarNames.has(w.calendar)) errs.push(`${where}: unknown calendar "${w.calendar}" (not in calendars)`);
+      if (w.match !== undefined && !(typeof w.match === "string" && w.match.trim())) errs.push(`${where}: calendar match must be text, like "vacation"`);
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: calendar event must be start or end`);
+      if (w.offset !== undefined && parseOffset(w.offset) === null) errs.push(`${where}: calendar offset must look like "-12h" (before) or "+15m" (after)`);
+    }
+    if (r.if?.calendar !== undefined) {
+      const c = r.if.calendar;
+      if (!cfg.calendars) errs.push(`${where}: if.calendar needs the top-level "calendars" config`);
+      else if (!c || !calendarNames.has(c.calendar)) errs.push(`${where}: if.calendar needs a calendar from calendars, like { calendar: family, match: vacation }`);
+    }
+    for (const k of ["holiday", "schoolHoliday"] as const) {
+      if (r.if?.[k] === undefined) continue;
+      if (typeof r.if[k] !== "boolean") errs.push(`${where}: if.${k} must be true or false`);
+      if (!cfg.holidays) errs.push(`${where}: if.${k} needs the top-level "holidays" config`);
+      else if (k === "schoolHoliday" && !cfg.holidays.school) errs.push(`${where}: if.schoolHoliday needs holidays.school: true`);
     }
     if (r.when?.type === "moon" && !MOON_PHASES.includes(r.when.phase)) errs.push(`${where}: moon phase must be one of: ${MOON_PHASES.join(", ")}`);
     if (r.if?.moon !== undefined) {

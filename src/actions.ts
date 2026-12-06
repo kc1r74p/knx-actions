@@ -10,6 +10,7 @@ import { render, renderString } from "./template";
 import type { PublishOptions } from "./mqtt";
 import type { PriceSlot } from "./prices";
 import type { Warning } from "./warnings";
+import type { Occurrence } from "./calendar";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -39,6 +40,11 @@ export interface ActionContext {
   space?(field: string): number | undefined;
   /** Active official warnings (if.warning); undefined without `warnings`. */
   warnings?(): Warning[] | undefined;
+  /** Occurrences of a calendar (calendar triggers, if.calendar); undefined while unknown. */
+  calendar?(name: string): Occurrence[] | undefined;
+  /** Public / school holiday name of a day (YYYY-MM-DD), "" when none, undefined when unknown. */
+  publicHoliday?(day: string): string | undefined;
+  schoolHoliday?(day: string): string | undefined;
   /** Reachability monitor state (for if.reachable / if.unreachable); undefined without such a monitor. */
   reachable?(monitor: string): boolean | undefined;
   /** Only describe actions that change something instead of running them (config `dryRun`). */

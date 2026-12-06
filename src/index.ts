@@ -192,6 +192,8 @@ const server = Bun.serve({
         ...(rt.space && { space: rt.space.status() }),
         ...(rt.earthquakes && { earthquakes: rt.earthquakes.status() }),
         ...(rt.warnings && { warnings: rt.warnings.status() }),
+        ...(rt.calendars && { calendars: rt.calendars.status() }),
+        ...(rt.holidays && { holidays: rt.holidays.status() }),
         ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
         ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: rt.config.rules.map((r) => ({
@@ -225,6 +227,8 @@ const shutdown = async () => {
   rt.space?.stop();
   rt.earthquakes?.stop();
   rt.warnings?.stop();
+  rt.calendars?.stop();
+  rt.holidays?.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);
