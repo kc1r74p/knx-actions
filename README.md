@@ -128,46 +128,84 @@ Details and options: [cli/README.md](cli/README.md).
 
 ## Contents
 
-**[Config](#config)**: the config file and how rules are built
+A rule is **`when`** (one trigger) → **`if`** (any number of conditions, all must hold) → **`then`** (actions).
+What each piece can be used for:
 
-- [Without KNX](#without-knx): run it as a rule engine for MQTT, HTTP, Modbus, ... with no KNX at all
+| Source | `when` trigger | `if` condition | `then` action | Example |
+| --- | :---: | :---: | :---: | --- |
+| **KNX bus** ([bus state](#conditions-on-bus-state), [verified writes](#verified-writes)) | `telegram` | `state` | `write`, `read` | Button → garden light, only at night |
+| [Times](#times) | `schedule` | `between`, `days` | | Blinds up at sunrise, weekdays only |
+| [Sun position](#sun-position-shading) | `sun` | `sun` | | Shade the south facade while the sun is on it |
+| [Presence](#presence-who-is-home) | | `home`, `away` | | Push alert on motion while nobody is home |
+| [Grid monitor](#grid-monitor-power-outages) | `grid` | `grid` | | Outage: emergency light on, NAS shut down |
+| [Electricity prices](#electricity-prices) | `price` | `price` | | Dishwasher in tonight's cheapest 3 hours |
+| [Renewable share](#renewable-share-green-hours) | `renewable` | `renewable` | | Charge the car in the greenest hours |
+| [Weather and forecast](#weather-and-forecast) | `weather` | `weather` | | Storm ahead → awnings up |
+| [Official warnings](#official-warnings) | `warning` | `warning` | | Thunderstorm warning → roof windows closed |
+| [Earthquakes](#earthquakes) | `earthquake` | | | Strong quake nearby → all lights on |
+| [Aurora and the ISS](#aurora-and-the-iss) | `space` | `space` | | Aurora possible → push and a green light |
+| [Reachability](#reachability-internet-servers) | `reachable` | `reachable`, `unreachable` | | Internet down → LED strip red |
+| [Aircraft](#aircraft-and-drones-ads-b) | `aircraft` | | | Drone approaching → landing pad lights on |
+| [MQTT](#mqtt) | `mqtt` | | `mqtt` | Zigbee button → KNX hallway light |
+| [HTTP](#polling-http-apis) ([webhooks](#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
+| [Modbus TCP](#modbus-tcp) | `modbus` (poll) | | `modbus` | PV surplus → heating rod on |
+| [WLED](#wled) | | | `wled` | Doorbell → LED strip blinks red |
+| [Philips Hue](#philips-hue) | | | `hue` | KNX scene → Hue scene Relax |
+| [Wake-on-LAN](#wake-on-lan) | | | `wol` | Cinema scene → wake the media PC |
+| Flow | | | `log`, [`delay`](#delays-and-run-mode), [`repeat`](#repeat-blink) | Staircase light off after 3 minutes |
+
+[`verify`](#verified-writes) checks a KNX actuator's status object after a `write` (retry, `onFail` actions). Other actions
+aren't verified: check their result yourself, e.g. with a trigger on the device's MQTT state topic.
+
+Something that's only a trigger (an MQTT topic, a Modbus register, an aircraft) can still gate a rule:
+mirror it to a KNX object and use `if.state`, or let it trigger and check the rest in `if`.
+
+**[Config](#config)**: the file, and the full reference table of every option
+
+- [Without KNX](#without-knx): a rule engine for MQTT, HTTP, Modbus, ... with no KNX at all
 - [YAML tips](#yaml-tips): quoting, anchors for reused values
-- [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets
-- [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
-- [Sun position](#sun-position-shading): `sun` trigger and `if.sun`, shade a facade while the sun is on it
-- [Presence](#presence-who-is-home): `if.home` / `if.away`, who is home, from the LAN's ARP table
-- [Grid monitor](#grid-monitor-power-outages): `grid` trigger and `if.grid`, power outages, out-of-spec voltage/frequency per region, a stable return
-- [Electricity prices](#electricity-prices): `price` trigger and `if.price`, the cheapest hours from energy-charts, aWATTar or Tibber
-- [Renewable share](#renewable-share-green-hours): `renewable` trigger and `if.renewable`, the greenest hours of the grid
-- [Weather and forecast](#weather-and-forecast): `weather` trigger and `if.weather`, storm, rain, thunderstorms, PV forecast, air quality and pollen from Open-Meteo
-- [Official warnings](#official-warnings): `warning` trigger and `if.warning`, DWD, NINA, Meteoalarm, NWS
-- [Earthquakes](#earthquakes): `earthquake` trigger, USGS feed
-- [Aurora and the ISS](#aurora-and-the-iss): `space` trigger and `if.space`, Kp index, visible ISS passes
-- [Lightning](#lightning): thunderstorm forecasts, warnings, a local lightning sensor
-- [Reachability](#reachability-internet-servers): `reachable` trigger and `if.reachable`, internet or a server down / back
-- [Aircraft and drones](#aircraft-and-drones-ads-b): `aircraft` trigger, an aircraft within a distance (ADS-B receiver, adsb.lol, OpenSky)
-- [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
-- [Repeat](#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
-- [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
 - [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
 - [Secrets](#secrets-from-environment-variables): `${VAR}` from the environment
 
-**Actions and integrations**
+**Rule building blocks**
 
-- [Webhooks](#webhooks): call any HTTP endpoint
-- [Polling HTTP APIs](#polling-http-apis): `http` trigger for weather, prices, device REST APIs
-- [WLED](#wled): LED controllers via their JSON API
-- [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
+- [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`)
+- [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
+- [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
+- [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
+- [Repeat](#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
+
+**Triggers and conditions from the outside world**
+
+- *Home:* [Sun position](#sun-position-shading) (shade a facade while the sun is on it),
+  [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table)
+- *Energy:* [Grid monitor](#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
+  [Electricity prices](#electricity-prices) (cheapest hours: energy-charts, aWATTar, Tibber),
+  [Renewable share](#renewable-share-green-hours) (greenest hours of the grid)
+- *Weather and nature:* [Weather and forecast](#weather-and-forecast) (storm, rain, PV forecast, air quality, pollen),
+  [Official warnings](#official-warnings) (DWD, NINA, Meteoalarm, NWS), [Lightning](#lightning),
+  [Earthquakes](#earthquakes) (USGS), [Aurora and the ISS](#aurora-and-the-iss) (Kp index, visible passes)
+- *Network and sky:* [Reachability](#reachability-internet-servers) (internet or a server down / back),
+  [Aircraft and drones](#aircraft-and-drones-ads-b) (ADS-B receiver, adsb.lol, OpenSky)
+
+**Integrations**
+
 - [MQTT](#mqtt): triggers, actions, mirroring the bus to a broker
 - [Home Assistant](#home-assistant): working together over MQTT and webhooks
-- [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, energy meters; SunSpec points by name
-- [Recipes: heat pumps and PV](#recipes-heat-pumps-and-pv): safety with heavy loads, SG Ready via a KNX actuator, heating rod on PV surplus, Fronius Solar API
-- [Recipes: wallboxes](#recipes-wallboxes): evcc over MQTT, go-e over HTTP, Modbus status registers, car plugged in / charging done
+- [Webhooks](#webhooks) and [polling HTTP APIs](#polling-http-apis): call any endpoint, trigger on any JSON value
+- [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, meters; [SunSpec](#sunspec-pv-inverters-and-meters) points by name
+- [WLED](#wled): LED controllers via their JSON API
+- [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
 - [Wake-on-LAN](#wake-on-lan): wake PCs, NAS and media players
-- [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota): recipes, no extra integration needed
-- [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp
-- [Sonos](#recipes-sonos): volume, play and pause over the local network, no extra integration needed
 - [DALI](#dali): DALI lighting behind a KNX-DALI gateway
+
+**Recipes** (no extra integration needed)
+
+- [Heat pumps and PV](#recipes-heat-pumps-and-pv): safety with heavy loads, SG Ready, heating rod on PV surplus, Fronius Solar API
+- [Wallboxes](#recipes-wallboxes): evcc, go-e, Modbus status registers, car plugged in / charging done
+- [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota)
+- [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp
+- [Sonos](#recipes-sonos): volume, play and pause over the local network
 
 **KNX**
 
@@ -251,42 +289,67 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | Part | Options |
 | --- | --- |
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
+| `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `interfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
+| `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` ([energy counters and durations](#energy-counters-and-durations)) |
-| `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |
-| `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
-| `when` grid | `event`: `down` \| `unstable` \| `up`, `from` (up only: `down` \| `unstable`), `for` (only after the state lasted that long; staged reconnect). See [Grid monitor](#grid-monitor-power-outages). |
+| `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
-| `when` price | `cheapest` / `expensive` (a duration, `15m`-`24h`) + `within` (`[time, time]`, default the whole day), or `below` / `above` (per kWh); `event`: `start` (default) \| `end`. See [Electricity prices](#electricity-prices). |
-| `when` weather | `field` (e.g. `gusts`, `nextHour.rainChance`, `today.pv`), `value` / `above` / `below`, `for`. See [Weather and forecast](#weather-and-forecast). |
-| `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
+| `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
 | `when` sun | `azimuth: [from, to]`, `elevation: {above?, below?}`, `event`: `enter` (default) \| `leave`. See [Sun position](#sun-position-shading). |
+| `when` grid | `event`: `down` \| `unstable` \| `up`, `from` (up only: `down` \| `unstable`), `for` (only after the state lasted that long; staged reconnect). See [Grid monitor](#grid-monitor-power-outages). |
+| `when` price | `cheapest` / `expensive` (a duration, `15m`-`24h`) + `within` (`[time, time]`, default the whole day), or `below` / `above` (per kWh); `event`: `start` (default) \| `end`. See [Electricity prices](#electricity-prices). |
 | `when` renewable | `greenest` (a duration) + `within`, or `above` / `below` (%); `event`: `start` \| `end`. See [Renewable share](#renewable-share-green-hours). |
+| `when` weather | `field` (e.g. `gusts`, `nextHour.rainChance`, `today.pv`), `value` / `above` / `below`, `for`. See [Weather and forecast](#weather-and-forecast). |
 | `when` warning | `severity` (minimum, `moderate`), `match` (text), `source`, `event`: `start` (default) \| `end`. See [Official warnings](#official-warnings). |
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
-| `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
+| `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)). All must hold. |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
+| `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
+| `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
+| `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
 | `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
-| `weather` | `every` (`15m`), `pv` (`kwp`, `factor` `0.8`), `air` (`true`: air quality + pollen), `url`. Needs `location`. See [Weather and forecast](#weather-and-forecast). |
-| `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
 | `renewables` | `country` (`de`), `every` (`15m`). See [Renewable share](#renewable-share-green-hours). |
+| `weather` | `every` (`15m`), `pv` (`kwp`, `factor` `0.8`), `air` (`true`: air quality + pollen), `url`. Needs `location`. See [Weather and forecast](#weather-and-forecast). |
 | `warnings` | `sources` (`dwd`, `nina` + `region`, `meteoalarm` + `country` + `area`, `nws`), `every` (`5m`). See [Official warnings](#official-warnings). |
 | `earthquakes` | `every` (`1m`). Needs `location`. See [Earthquakes](#earthquakes). |
 | `space` | `every` (`1m`). Needs `location`. See [Aurora and the ISS](#aurora-and-the-iss). |
-| `aircraft` | `url` (readsb/tar1090 `aircraft.json`, adsb.lol, OpenSky), `every` (`2s`), `lostAfter` (`30s`), `center` (default `location`). See [Aircraft](#aircraft-and-drones-ads-b). |
 | `monitors` | name → `targets` (`host:port` or `http(s)://` URLs), `every` (`30s`), `timeout` (`5s`), `downAfter` (`1m`), `upAfter` (`30s`). See [Reachability](#reachability-internet-servers). |
-| `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
-| `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
-| `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
+| `aircraft` | `url` (readsb/tar1090 `aircraft.json`, adsb.lol, OpenSky), `every` (`2s`), `lostAfter` (`30s`), `center` (default `location`). See [Aircraft](#aircraft-and-drones-ads-b). |
 | `vars` | Anything; ignored by the server. A home for YAML anchors (see above). |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
+
+### Placeholders
+
+Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
+telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
+http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}` (`{{sunspec}}` instead of `{{register}}` with SunSpec), grid triggers `{{event}} {{from}} {{reason}} {{downFor}} {{since}}`,
+and `increase` triggers add `{{increase}} {{baseline}}`.
+A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
+as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
+
+### Secrets from environment variables
+
+Any string in the config can contain `${VAR}`; it is replaced with the environment variable when the config is
+loaded. A missing variable is a startup error. Write `$${` for a literal `${`.
+
+```yaml
+mqtt:
+  url: mqtts://broker:8883
+  username: knx
+  password: ${MQTT_PASSWORD}          # block style: quotes optional
+# inside { } quotes are required:
+#   headers: { Authorization: "Bearer ${NTFY_TOKEN}" }
+```
+
+Compose: put them in `.env` (gitignored) and uncomment `env_file`. Helm: create a Secret and set `envFrom`.
 
 ### Times
 
@@ -303,6 +366,155 @@ Sun times need `location` and follow the seasons; they're computed for each day 
 (via [suncalc](https://github.com/mourner/suncalc)) and fire in the minute the event falls in.
 `/status` shows today's values. Near the poles a sun event may not happen on some days: a schedule then
 doesn't fire, and a `between` using it counts as not met.
+
+### Conditions on bus state
+
+`if.state` checks the **last known value** of group addresses, e.g. "only if the window is open" or "only
+when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact match, `above`/`below` numeric:
+
+```yaml
+- name: Rain alarm while the roof window is open
+  when: { type: telegram, ga: 8/0/1, value: true }        # weather station: rain
+  if:
+    state:
+      - { ga: 2/3/1, value: true }                        # roof window contact: open
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Rain, and the roof window is open!" }
+
+- name: Blinds down at noon, but only when it's hot inside
+  when: { type: schedule, at: "12:00" }
+  if: { state: [{ ga: 4/2/1, above: 25 }], days: [mon, tue, wed, thu, fri] }
+  then:
+    - { action: write, ga: 3/1/1, value: true }
+```
+
+- The GA must be listed in `groupAddresses` (its DPT decodes the value).
+- The value comes from what the bus sends (writes and read responses) and from knx-actions' own writes.
+  Right after each (re)connect, knx-actions sends a read to every GA used in `if.state` (and to `since` meters), so devices that answer
+  reads fill it in within a second or two. Devices whose object has no read flag stay unknown until their
+  next telegram.
+- **Unknown state never matches:** a rule with an unknown `if.state` GA doesn't fire.
+- `interface` picks the interface the state is tracked on (default: the first one).
+- `/status` lists the values known for these GAs (`state`).
+
+### Energy counters and durations
+
+Switch actuators with energy metering (MDT, Gira, ABB, Theben and others) send per channel the **power**
+(DPT 14.056, W), an **energy meter** (DPT 13.010 Wh / 13.013 kWh, a counter that only goes up) and often the
+current. `above`/`below` work on power right away. For the counter and for "how long", triggers have three options:
+
+| Option | Fires |
+| --- | --- |
+| `increase: 100` | each time the value has **risen by at least 100** since its starting point (the first value seen, then the value at each fire): it fires on the first value at or past the step, no exact hit needed |
+| `increase: { min: 500, max: 5000 }` | the same with a **plausibility limit**: a rise past `max` (a bogus value, a replaced meter) restarts counting from there instead of firing |
+| `since: { ga, value? }` | with `increase`: **restart counting** when this telegram arrives, e.g. the channel switching on |
+| `for: 3m` | with `value`/`above`/`below`: once the value has **stayed in the range** that long |
+
+```yaml
+- name: Every kWh of the heat pump -> log it
+  when: { type: telegram, ga: 7/4/2, increase: 1000 }      # energy meter, Wh (DPT 13.010)
+  then:
+    - { action: log, message: "heat pump: +{{increase}} Wh (now {{value}} Wh)" }
+
+- name: Bathroom heater gets 500 Wh per switch-on, then off
+  when:
+    type: telegram
+    ga: 7/4/12                                             # heater channel energy, Wh
+    increase: 500
+    since: { ga: 7/4/11, value: true }                     # counting restarts when the channel switches on
+  then:
+    - action: write
+      ga: 7/4/11
+      value: false
+      verify:                                              # check the channel's status object, retry, else alert
+        ga: 7/4/13
+        onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Bathroom heater did NOT switch off: {{error}}" }]
+
+- name: Washing machine finished
+  when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # channel power, W (DPT 14.056)
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washing machine is done" }
+```
+
+For heaters, also set a **maximum on-time in the actuator channel** (most switch actuators have one): it
+still switches off if the meter stops sending or knx-actions is down. See [safety with heavy loads](#safety-with-heavy-loads).
+
+**`increase`**
+
+- `{{increase}}` is how much it rose (can overshoot: the actuator sends in steps), `{{baseline}}` where it
+  counted from. After firing, the current value is the new starting point.
+- A value lower than the starting point (meter reset or replaced) restarts counting instead of firing.
+- With `{ min, max }`, so does a rise past `max`: set it well above what one step can really bring
+  (e.g. ten times `min`), so only glitches are dropped. `/trace` shows the skipped jump.
+- If conditions or a cooldown stop the rule, the starting point stays, so it fires on the next value that
+  passes them.
+- `since` takes the meter's last known value at that moment (knx-actions tracks every group address it sees and
+  reads the meter after each connect);
+  if none is known yet, counting starts at the next value.
+- Can't be combined with `value`/`above`/`below` or `for`.
+
+**`for`**
+
+- The timer starts when the value **enters** the range and is canceled by a value outside it. A value that is
+  already in range at the first telegram after start doesn't count (no "washing machine done" after every
+  restart); it fires again only after the value left the range and came back.
+- The actions see the latest value in the range as `{{value}}`.
+- Plain triggers without `for` keep firing on every matching telegram.
+
+**Both**
+
+- Need a single source: a `ga` (telegram), a topic without wildcards (MQTT). They also work on `http` and
+  `modbus` triggers, e.g. an energy meter read over Modbus, with `for` resolved at each poll.
+- Precision depends on how often the actuator sends: many send energy every few minutes or every X Wh, set in
+  ETS. For `for`, send power on change (e.g. 2 W steps) or cyclically.
+- `/status` shows the counter (`tracking.baseline`, `tracking.last`) or a running `for` timer (`tracking.waitingFor`).
+- The state lives in memory: a restart starts counting anew.
+
+### Delays and run mode
+
+`delay` waits before the next action, e.g. a staircase light that switches itself off:
+
+```yaml
+- name: Staircase light, 3 minutes
+  when: { type: telegram, ga: 1/2/1, value: true }        # staircase button
+  then:
+    - { action: write, ga: 1/2/2, value: true }
+    - { action: delay, for: 3m }                          # "500ms", "30s", "1h30m" also work
+    - { action: write, ga: 1/2/2, value: false }
+```
+
+What if the button is pressed again during those 3 minutes? That's the rule's `mode`:
+
+| `mode` | Behavior |
+| --- | --- |
+| `restart` (default) | the earlier run is canceled and the rule starts over: each press gives another full 3 minutes |
+| `parallel` | runs overlap: every run finishes on its own. Use it for rules that fire for many GAs (no `ga` filter), so one GA doesn't cancel another's run |
+
+A canceled run stops before its next action (an action already in progress, such as a webhook or a verified
+write, finishes first). `cooldown` still applies: a locked rule doesn't fire, so it doesn't restart either.
+`/status` shows `running` per rule. Delays live in memory: a restart drops runs that are waiting.
+
+### Repeat (blink)
+
+`repeat` runs a list of actions several times, `every` apart. Use it to flash a light for the doorbell
+(e.g. for people who can't hear it), an alarm or a status, using any KNX lamp, no LED controller needed:
+
+```yaml
+- name: Doorbell -> hallway light flashes 3 times
+  when: { type: telegram, ga: 7/1/1, value: true }
+  then:
+    - action: repeat
+      times: 3              # 1-100
+      every: 400ms          # pause between rounds (optional)
+      then:
+        - { action: write, ga: 1/1/2, value: true }
+        - { action: delay, for: 400ms }
+        - { action: write, ga: 1/1/2, value: false }
+```
+
+`mode: restart` cancels a running repeat when the rule fires again. Mind the bus load: KNX TP carries about
+50 telegrams per second in total, so a few hundred milliseconds per step is plenty. Not every actuator or lamp
+type (LED drivers, relays) likes fast switching for long.
 
 ### Sun position (shading)
 
@@ -335,36 +547,6 @@ for your `location`. A `sun` trigger fires when the sun enters (or leaves) that 
 - Placeholders: `{{azimuth}}`, `{{elevation}}`, `{{event}}`. `/status` shows the current `sunPosition`.
 - To find a facade's range, look up the sun path for your address (e.g. on suncalc.org) or watch
   `sunPosition` in `/status` when the sun starts and stops hitting the window.
-
-### Conditions on bus state
-
-`if.state` checks the **last known value** of group addresses, e.g. "only if the window is open" or "only
-when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact match, `above`/`below` numeric:
-
-```yaml
-- name: Rain alarm while the roof window is open
-  when: { type: telegram, ga: 8/0/1, value: true }        # weather station: rain
-  if:
-    state:
-      - { ga: 2/3/1, value: true }                        # roof window contact: open
-  then:
-    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Rain, and the roof window is open!" }
-
-- name: Blinds down at noon, but only when it's hot inside
-  when: { type: schedule, at: "12:00" }
-  if: { state: [{ ga: 4/2/1, above: 25 }], days: [mon, tue, wed, thu, fri] }
-  then:
-    - { action: write, ga: 3/1/1, value: true }
-```
-
-- The GA must be listed in `groupAddresses` (its DPT decodes the value).
-- The value comes from what the bus sends (writes and read responses) and from knx-actions' own writes.
-  Right after each (re)connect, knx-actions sends a read to every GA used in `if.state` (and to `since` meters), so devices that answer
-  reads fill it in within a second or two. Devices whose object has no read flag stay unknown until their
-  next telegram.
-- **Unknown state never matches:** a rule with an unknown `if.state` GA doesn't fire.
-- `interface` picks the interface the state is tracked on (default: the first one).
-- `/status` lists the values known for these GAs (`state`).
 
 ### Presence (who is home)
 
@@ -789,6 +971,24 @@ rules:
   `warnings.active`; metric `knx_actions_warnings_active{severity}`.
 - Sources write in their own language: DWD and Meteoalarm offer English (used when there), NINA mostly German.
 
+### Lightning
+
+There's no free official API for live lightning strikes. ([Blitzortung](https://www.blitzortung.org) is a
+community network with restrictive terms and no public interface, so knx-actions doesn't use it.) What works:
+
+- **Thunderstorm forecasts** from the weather feed: `thunderstorm` (now), `nextHour.thunderstorm`,
+  `today.thunderstorm`, `tomorrow.thunderstorm` (1 / 0, from the weather codes).
+- **Official thunderstorm warnings**: `{ type: warning, match: thunderstorm }` (DWD, NWS, Meteoalarm).
+- **A local lightning sensor** (AS3935 on an ESP32 with ESPHome or Tasmota) that publishes the estimated storm
+  distance in km over MQTT:
+
+  ```yaml
+  - name: Lightning within 10 km -> roof windows closed
+    when: { type: mqtt, topic: sensors/lightning/distance, below: 10 }
+    then:
+      - { action: write, ga: 2/3/2, value: false }
+  ```
+
 ### Earthquakes
 
 New earthquakes from the [USGS real-time feed](https://earthquake.usgs.gov/earthquakes/feed/) (worldwide, free):
@@ -853,24 +1053,6 @@ rules:
 - The ISS passes in a few minutes, so `iss.visible` is only as good as `every`. A pass is visible at dawn or
   dusk, when it's still in sunlight and your sky is dark. Data: [wheretheiss.at](https://wheretheiss.at)
   (free; keep `every` at 10 s or more).
-
-### Lightning
-
-There's no free official API for live lightning strikes. ([Blitzortung](https://www.blitzortung.org) is a
-community network with restrictive terms and no public interface, so knx-actions doesn't use it.) What works:
-
-- **Thunderstorm forecasts** from the weather feed: `thunderstorm` (now), `nextHour.thunderstorm`,
-  `today.thunderstorm`, `tomorrow.thunderstorm` (1 / 0, from the weather codes).
-- **Official thunderstorm warnings**: `{ type: warning, match: thunderstorm }` (DWD, NWS, Meteoalarm).
-- **A local lightning sensor** (AS3935 on an ESP32 with ESPHome or Tasmota) that publishes the estimated storm
-  distance in km over MQTT:
-
-  ```yaml
-  - name: Lightning within 10 km -> roof windows closed
-    when: { type: mqtt, topic: sensors/lightning/distance, below: 10 }
-    then:
-      - { action: write, ga: 2/3/2, value: false }
-  ```
 
 ### Reachability (internet, servers)
 
@@ -991,146 +1173,123 @@ often the better source.
 **Not for safety:** ADS-B positions can be ~10 m off or drop out, and polling adds up to `every` of delay.
 Landing lights and notifications are fine; collision avoidance or anything airspace-related is not.
 
-### Delays and run mode
-
-`delay` waits before the next action, e.g. a staircase light that switches itself off:
-
-```yaml
-- name: Staircase light, 3 minutes
-  when: { type: telegram, ga: 1/2/1, value: true }        # staircase button
-  then:
-    - { action: write, ga: 1/2/2, value: true }
-    - { action: delay, for: 3m }                          # "500ms", "30s", "1h30m" also work
-    - { action: write, ga: 1/2/2, value: false }
-```
-
-What if the button is pressed again during those 3 minutes? That's the rule's `mode`:
-
-| `mode` | Behavior |
-| --- | --- |
-| `restart` (default) | the earlier run is canceled and the rule starts over: each press gives another full 3 minutes |
-| `parallel` | runs overlap: every run finishes on its own. Use it for rules that fire for many GAs (no `ga` filter), so one GA doesn't cancel another's run |
-
-A canceled run stops before its next action (an action already in progress, such as a webhook or a verified
-write, finishes first). `cooldown` still applies: a locked rule doesn't fire, so it doesn't restart either.
-`/status` shows `running` per rule. Delays live in memory: a restart drops runs that are waiting.
-
-### Repeat (blink)
-
-`repeat` runs a list of actions several times, `every` apart. Use it to flash a light for the doorbell
-(e.g. for people who can't hear it), an alarm or a status, using any KNX lamp, no LED controller needed:
-
-```yaml
-- name: Doorbell -> hallway light flashes 3 times
-  when: { type: telegram, ga: 7/1/1, value: true }
-  then:
-    - action: repeat
-      times: 3              # 1-100
-      every: 400ms          # pause between rounds (optional)
-      then:
-        - { action: write, ga: 1/1/2, value: true }
-        - { action: delay, for: 400ms }
-        - { action: write, ga: 1/1/2, value: false }
-```
-
-`mode: restart` cancels a running repeat when the rule fires again. Mind the bus load: KNX TP carries about
-50 telegrams per second in total, so a few hundred milliseconds per step is plenty. Not every actuator or lamp
-type (LED drivers, relays) likes fast switching for long.
-
-### Energy counters and durations
-
-Switch actuators with energy metering (MDT, Gira, ABB, Theben and others) send per channel the **power**
-(DPT 14.056, W), an **energy meter** (DPT 13.010 Wh / 13.013 kWh, a counter that only goes up) and often the
-current. `above`/`below` work on power right away. For the counter and for "how long", triggers have three options:
-
-| Option | Fires |
-| --- | --- |
-| `increase: 100` | each time the value has **risen by 100** since its starting point (the first value seen, then the value at each fire) |
-| `since: { ga, value? }` | with `increase`: **restart counting** when this telegram arrives, e.g. the channel switching on |
-| `for: 3m` | with `value`/`above`/`below`: once the value has **stayed in the range** that long |
-
-```yaml
-- name: Every kWh of the heat pump -> log it
-  when: { type: telegram, ga: 7/4/2, increase: 1000 }      # energy meter, Wh (DPT 13.010)
-  then:
-    - { action: log, message: "heat pump: +{{increase}} Wh (now {{value}} Wh)" }
-
-- name: Bathroom heater gets 500 Wh per switch-on, then off
-  when:
-    type: telegram
-    ga: 7/4/12                                             # heater channel energy, Wh
-    increase: 500
-    since: { ga: 7/4/11, value: true }                     # counting restarts when the channel switches on
-  then:
-    - action: write
-      ga: 7/4/11
-      value: false
-      verify:                                              # check the channel's status object, retry, else alert
-        ga: 7/4/13
-        onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Bathroom heater did NOT switch off: {{error}}" }]
-
-- name: Washing machine finished
-  when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # channel power, W (DPT 14.056)
-  then:
-    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washing machine is done" }
-```
-
-For heaters, also set a **maximum on-time in the actuator channel** (most switch actuators have one): it
-still switches off if the meter stops sending or knx-actions is down. See [safety with heavy loads](#safety-with-heavy-loads).
-
-**`increase`**
-
-- `{{increase}}` is how much it rose (can overshoot: the actuator sends in steps), `{{baseline}}` where it
-  counted from. After firing, the current value is the new starting point.
-- A value lower than the starting point (meter reset or replaced) restarts counting instead of firing.
-- If conditions or a cooldown stop the rule, the starting point stays, so it fires on the next value that
-  passes them.
-- `since` takes the meter's last known value at that moment (knx-actions tracks every group address it sees and
-  reads the meter after each connect);
-  if none is known yet, counting starts at the next value.
-- Can't be combined with `value`/`above`/`below` or `for`.
-
-**`for`**
-
-- The timer starts when the value **enters** the range and is canceled by a value outside it. A value that is
-  already in range at the first telegram after start doesn't count (no "washing machine done" after every
-  restart); it fires again only after the value left the range and came back.
-- The actions see the latest value in the range as `{{value}}`.
-- Plain triggers without `for` keep firing on every matching telegram.
-
-**Both**
-
-- Need a single source: a `ga` (telegram), a topic without wildcards (MQTT). They also work on `http` and
-  `modbus` triggers, e.g. an energy meter read over Modbus, with `for` resolved at each poll.
-- Precision depends on how often the actuator sends: many send energy every few minutes or every X Wh, set in
-  ETS. For `for`, send power on change (e.g. 2 W steps) or cyclically.
-- `/status` shows the counter (`tracking.baseline`, `tracking.last`) or a running `for` timer (`tracking.waitingFor`).
-- The state lives in memory: a restart starts counting anew.
-
-### Placeholders
-
-Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
-telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
-http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}` (`{{sunspec}}` instead of `{{register}}` with SunSpec), grid triggers `{{event}} {{from}} {{reason}} {{downFor}} {{since}}`,
-and `increase` triggers add `{{increase}} {{baseline}}`.
-A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
-as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
-
-### Secrets from environment variables
-
-Any string in the config can contain `${VAR}`; it is replaced with the environment variable when the config is
-loaded. A missing variable is a startup error. Write `$${` for a literal `${`.
+### MQTT
 
 ```yaml
 mqtt:
-  url: mqtts://broker:8883
-  username: knx
-  password: ${MQTT_PASSWORD}          # block style: quotes optional
-# inside { } quotes are required:
-#   headers: { Authorization: "Bearer ${NTFY_TOKEN}" }
+  url: mqtt://broker:1883                # mqtts://, ws://, wss:// also work
+  username: knx                          # optional
+  password: ${MQTT_PASSWORD}             # optional
+  publishTelegrams: { prefix: knx, retain: true }   # optional
 ```
 
-Compose: put them in `.env` (gitignored) and uncomment `env_file`. Helm: create a Secret and set `envFrom`.
+- **Triggers** (`when.type: mqtt`) subscribe automatically.
+- **Action** `mqtt`: `payload` defaults to `"{{value}}"`; non-strings are sent as JSON.
+- **publishTelegrams** mirrors every bus telegram (write/response) to `knx/<interface>/<main>/<middle>/<sub>`
+  as `{"value":…, "src":…, "event":…, "name":…, "ts":…}`. Retained by default, so subscribers see the last state.
+- Uses MQTT v5 "no local" subscriptions: our own publishes never trigger our rules (no loops).
+  The broker must support MQTT v5 (Mosquitto 2, EMQX, HiveMQ, the Home Assistant add-on all do).
+- Local broker for testing: `docker compose --profile mqtt up -d` ([config/mosquitto.conf](config/mosquitto.conf), anonymous access, dev only).
+
+### Home Assistant
+
+No special integration needed: point knx-actions at the same broker as Home Assistant's MQTT integration
+(e.g. the Mosquitto add-on) and both sides can talk. For KNX devices as HA entities, HA's own KNX integration
+is the simpler route; knx-actions adds the rules, and MQTT is the glue.
+
+**HA → knx-actions:** an HA automation publishes, a rule reacts.
+
+```yaml
+# Home Assistant automation
+- alias: Movie mode
+  triggers:
+    - trigger: state
+      entity_id: media_player.living_room_tv
+      to: playing
+  actions:
+    - action: mqtt.publish
+      data: { topic: home/movie, payload: "start" }
+```
+
+```yaml
+# knx-actions rule
+- name: Movie starts -> blinds down, cinema blue
+  when: { type: mqtt, topic: home/movie, value: start }
+  then:
+    - { action: write, ga: 3/1/1, value: true }                        # blinds down
+    - { action: wled, host: 192.168.1.50, color: "#1030ff", brightness: 20, transition: 2s }
+```
+
+**knx-actions → HA:** a rule publishes, an HA automation reacts.
+
+```yaml
+# knx-actions rule
+- name: Doorbell -> Home Assistant
+  when: { type: telegram, ga: 1/2/3, value: true }
+  cooldown: 30s
+  then:
+    - { action: mqtt, topic: knx-actions/doorbell, payload: { ring: true, from: "{{src}}" } }
+```
+
+```yaml
+# Home Assistant automation
+- alias: Doorbell push
+  triggers:
+    - trigger: mqtt
+      topic: knx-actions/doorbell
+  actions:
+    - action: notify.mobile_app_my_phone
+      data: { message: "Someone is at the door" }
+```
+
+**KNX bus → HA sensors:** with `publishTelegrams` on, every group address is a topic, so a KNX value is a
+one-block MQTT sensor in HA (retained: HA shows the last value right after a restart):
+
+```yaml
+# Home Assistant configuration.yaml
+mqtt:
+  sensor:
+    - name: Living room temperature
+      state_topic: knx/house/3/1/0               # <prefix>/<interface>/<ga>
+      value_template: "{{ value_json.value }}"
+      unit_of_measurement: "°C"
+      device_class: temperature
+```
+
+**Without MQTT** (knx-actions → HA only): the `webhook` action can fire an HA
+[webhook trigger](https://www.home-assistant.io/docs/automation/trigger/#webhook-trigger), or call any HA
+action through the REST API with a [long-lived access token](https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token):
+
+```yaml
+# knx-actions rules
+- name: Doorbell -> HA webhook
+  when: { type: telegram, ga: 1/2/3, value: true }
+  then:
+    - { action: webhook, url: "http://homeassistant.local:8123/api/webhook/knx-doorbell", body: { value: "{{value}}" } }
+
+- name: KNX dimmer -> Hue lamp in HA
+  when: { type: telegram, ga: 1/1/2 }                   # DPT 5.001, 0..100 %
+  then:
+    - action: webhook
+      url: http://homeassistant.local:8123/api/services/light/turn_on
+      headers: { Authorization: "Bearer ${HA_TOKEN}" }
+      body: { entity_id: light.hue_kitchen, brightness_pct: "{{value}}" }
+```
+
+```yaml
+# Home Assistant automation for the webhook (the body is in trigger.json)
+- alias: Doorbell via webhook
+  triggers:
+    - trigger: webhook
+      webhook_id: knx-doorbell
+      allowed_methods: [POST]
+      local_only: true                                   # knx-actions must be on the local network
+  actions:
+    - action: notify.mobile_app_my_phone
+      data: { message: "Doorbell ({{ trigger.json.value }})" }
+```
+
+The other way without MQTT (HA calling knx-actions over HTTP) isn't supported yet: use `mqtt.publish` as above.
 
 ### Webhooks
 
@@ -1181,6 +1340,101 @@ prices or a device's REST API can drive KNX:
 - Weather and electricity prices have built-ins that share one fetch for all rules: [Weather and forecast](#weather-and-forecast),
   [Electricity prices](#electricity-prices).
 - `/status` shows the last polled value and error per rule (`poll`).
+
+### Modbus TCP
+
+Heat pumps, PV inverters, battery storage, wallboxes and energy meters often speak Modbus TCP and nothing else.
+knx-actions reads registers with the `modbus` trigger (polled, same firing rules as the
+[`http` trigger](#polling-http-apis)) and writes them with the `modbus` action.
+
+```yaml
+- name: PV surplus -> switch on the heating rod
+  when:
+    type: modbus
+    host: 192.168.1.70                                   # "host:port", default port 502
+    unit: 3                                              # unit / slave id, default 1
+    kind: input                                          # holding (default) | input | coil | discrete
+    register: 30775
+    format: int32                                        # uint16 (default) | int16 | uint32 | int32 | float32
+    every: 30s
+    above: 3000                                          # watts ...
+    for: 5m                                              # ... for 5 minutes, not one sunny moment
+  cooldown: 15m                                          # at most one switch-on per 15 minutes
+  then:
+    - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }   # confirmed by the status object
+    # off rule, max runtime and alerts: see "Recipes: heat pumps and PV"
+
+- name: Inverter power -> KNX display (DPT 14.056, W)
+  when: { type: modbus, host: 192.168.1.70, unit: 3, kind: input, register: 30775, format: int32, every: 1m }
+  then:
+    - { action: write, ga: 7/3/10, value: "{{value}}" }
+
+- name: KNX setpoint -> heat pump (register in tenths of °C)
+  when: { type: telegram, ga: 3/4/1, above: 15, below: 55 }   # DPT 9.001; only plausible values, others are ignored
+  cooldown: 1m                                           # a flapping visu can't hammer the heat pump
+  then:
+    - { action: modbus, host: 192.168.1.71, register: 1200, value: "{{value}}", format: int16, scale: 0.1 }
+```
+
+| Field | |
+| --- | --- |
+| `host` | IP or hostname, optional `:port` (502). Required. |
+| `unit` | unit (slave) id, 0–255, default 1. Gateways to Modbus RTU use it to pick the device. |
+| `register` | **protocol address, 0-based.** Vendor docs often write `40001` for holding register 0 or `30001` for input register 0; check whether yours lists addresses or such numbers. |
+| `kind` | `holding` (FC3 read / FC6, FC16 write, default), `input` (FC4, read-only), `coil` (FC1 / FC5), `discrete` (FC2, read-only) |
+| `format` | `uint16` (default), `int16`, `uint32`, `int32`, `float32`. Coils/discrete inputs are booleans. |
+| `wordOrder` | 32-bit values: `big` (default, high word first) or `little` (low word first). Wrong order shows as absurd numbers. |
+| `scale` | read: `raw × scale`; write: `value ÷ scale`, rounded (e.g. `0.1` for registers in tenths) |
+| `timeout` | default `5s` |
+
+The action's `value` may be a placeholder (`"{{value}}"`; numeric strings are fine). Unlike KNX writes, `modbus`
+actions have no `verify`: limit what reaches the device with `above`/`below` on the trigger, and watch the
+register with a `modbus` trigger (its value shows in `/status`). Values outside the
+format's range fail the action instead of wrapping around. Each request opens a short TCP connection, and
+requests to the same host run one at a time (many devices accept only one or two connections). Modbus has no
+authentication: keep these devices in a trusted network.
+
+#### SunSpec (PV inverters and meters)
+
+Many PV inverters and energy meters follow [SunSpec](https://sunspec.org/): a standard register layout on top of
+Modbus TCP. SMA, Fronius, SolarEdge, Kostal, KACO and others do. With `sunspec` you name the value instead of
+looking up registers, formats and scale factors:
+
+```yaml
+- name: PV surplus -> heating rod on
+  when: { type: modbus, host: 192.168.1.70, unit: 126, sunspec: W, every: 30s, above: 3000, for: 5m }   # inverter AC power
+  cooldown: 15m
+  then:
+    - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }   # off rule and limits: see the recipes below
+
+- name: Inverter energy -> KNX (DPT 13.010, Wh)
+  when: { type: modbus, host: 192.168.1.70, unit: 126, sunspec: WH, every: 5m }
+  then:
+    - { action: write, ga: 7/3/11, value: "{{value}}" }
+
+- name: "Grid meter: every 1 kWh imported"
+  when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.TotWhImp, every: 1m, increase: 1000 }
+  then:
+    - { action: log, message: "another kWh from the grid ({{value}} Wh total)" }
+```
+
+- `sunspec: <point>` reads from the inverter model (SunSpec 101/102/103 with scale factors, or 111/112/113 float);
+  `meter.<point>` from the meter model (201–204, 211–214). Names are SunSpec's, case-insensitive.
+- **Inverter points:** `W` (AC power, W), `WH` (lifetime energy, Wh), `DCW` / `DCV` / `DCA` (DC side), `A`, `AphA`–`AphC`,
+  `PhVphA`–`PhVphC`, `PPVphAB`–`PPVphCA` (V), `Hz`, `VA`, `VAr`, `PF`, `TmpCab` / `TmpSnk` / `TmpTrns` / `TmpOt` (°C),
+  `St` (state: 1 off, 2 sleeping, 3 starting, 4 producing (MPPT), 5 throttled, 6 shutting down, 7 fault, 8 standby),
+  `StVnd`, `Evt1`, `Evt2`, `EvtVnd1`–`EvtVnd4`.
+- **Meter points:** `W`, `WphA`–`WphC`, `TotWhImp` / `TotWhExp` (+ `PhA`–`PhC`, Wh), `A`, `AphA`–`AphC`, `PhV`, `PhVphA`–`PhVphC`,
+  `PPV`, `PPVphAB`–`PPVphCA`, `Hz`, `VA`, `VAR`, `PF` (each also per phase). The sign of `W` (import vs. export) differs between
+  meters: check yours once in `/status`.
+- On the first poll knx-actions finds the SunSpec map (marker `SunS` at register 40000, 0 or 50000) and walks
+  its models; the result is cached and looked up again after an error.
+- `unit` matters: SunSpec devices often use their own unit id (SMA: 126; meters behind an inverter, e.g. 240 or 200). See the
+  device's Modbus/SunSpec documentation, and enable "Modbus TCP" / "SunSpec" in its settings first (often off by default).
+- Values the device doesn't implement (SunSpec's "not implemented" markers, e.g. at night) skip that poll, like a missing http field.
+- `register`, `kind`, `format`, `wordOrder` and `scale` can't be combined with `sunspec`. Read-only: writes (power
+  limits) still use plain `modbus` actions with registers.
+- Not SunSpec, so use registers: Sungrow, Huawei, Growatt and most heat pumps.
 
 ### WLED
 
@@ -1344,218 +1598,58 @@ picked up automatically (names are re-read when one isn't found). The bridge use
 knx-actions accepts it, so address the bridge by its LAN IP. To react *to* Hue (motion sensors, Hue dimmer
 switches), go through Home Assistant or Zigbee2MQTT and an `mqtt` trigger.
 
-### MQTT
+### Wake-on-LAN
+
+Wake a PC, NAS or media player with a "magic packet", e.g. when the KNX scene "cinema" is called:
 
 ```yaml
-mqtt:
-  url: mqtt://broker:1883                # mqtts://, ws://, wss:// also work
-  username: knx                          # optional
-  password: ${MQTT_PASSWORD}             # optional
-  publishTelegrams: { prefix: knx, retain: true }   # optional
-```
-
-- **Triggers** (`when.type: mqtt`) subscribe automatically.
-- **Action** `mqtt`: `payload` defaults to `"{{value}}"`; non-strings are sent as JSON.
-- **publishTelegrams** mirrors every bus telegram (write/response) to `knx/<interface>/<main>/<middle>/<sub>`
-  as `{"value":…, "src":…, "event":…, "name":…, "ts":…}`. Retained by default, so subscribers see the last state.
-- Uses MQTT v5 "no local" subscriptions: our own publishes never trigger our rules (no loops).
-  The broker must support MQTT v5 (Mosquitto 2, EMQX, HiveMQ, the Home Assistant add-on all do).
-- Local broker for testing: `docker compose --profile mqtt up -d` ([config/mosquitto.conf](config/mosquitto.conf), anonymous access, dev only).
-
-### Home Assistant
-
-No special integration needed: point knx-actions at the same broker as Home Assistant's MQTT integration
-(e.g. the Mosquitto add-on) and both sides can talk. For KNX devices as HA entities, HA's own KNX integration
-is the simpler route; knx-actions adds the rules, and MQTT is the glue.
-
-**HA → knx-actions:** an HA automation publishes, a rule reacts.
-
-```yaml
-# Home Assistant automation
-- alias: Movie mode
-  triggers:
-    - trigger: state
-      entity_id: media_player.living_room_tv
-      to: playing
-  actions:
-    - action: mqtt.publish
-      data: { topic: home/movie, payload: "start" }
-```
-
-```yaml
-# knx-actions rule
-- name: Movie starts -> blinds down, cinema blue
-  when: { type: mqtt, topic: home/movie, value: start }
+- name: "KNX scene 3: cinema -> wake the media PC"
+  when: { type: telegram, ga: 5/0/1, value: 2 }          # DPT 17.001, scene 3 = 2
   then:
-    - { action: write, ga: 3/1/1, value: true }                        # blinds down
-    - { action: wled, host: 192.168.1.50, color: "#1030ff", brightness: 20, transition: 2s }
-```
-
-**knx-actions → HA:** a rule publishes, an HA automation reacts.
-
-```yaml
-# knx-actions rule
-- name: Doorbell -> Home Assistant
-  when: { type: telegram, ga: 1/2/3, value: true }
-  cooldown: 30s
-  then:
-    - { action: mqtt, topic: knx-actions/doorbell, payload: { ring: true, from: "{{src}}" } }
-```
-
-```yaml
-# Home Assistant automation
-- alias: Doorbell push
-  triggers:
-    - trigger: mqtt
-      topic: knx-actions/doorbell
-  actions:
-    - action: notify.mobile_app_my_phone
-      data: { message: "Someone is at the door" }
-```
-
-**KNX bus → HA sensors:** with `publishTelegrams` on, every group address is a topic, so a KNX value is a
-one-block MQTT sensor in HA (retained: HA shows the last value right after a restart):
-
-```yaml
-# Home Assistant configuration.yaml
-mqtt:
-  sensor:
-    - name: Living room temperature
-      state_topic: knx/house/3/1/0               # <prefix>/<interface>/<ga>
-      value_template: "{{ value_json.value }}"
-      unit_of_measurement: "°C"
-      device_class: temperature
-```
-
-**Without MQTT** (knx-actions → HA only): the `webhook` action can fire an HA
-[webhook trigger](https://www.home-assistant.io/docs/automation/trigger/#webhook-trigger), or call any HA
-action through the REST API with a [long-lived access token](https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token):
-
-```yaml
-# knx-actions rules
-- name: Doorbell -> HA webhook
-  when: { type: telegram, ga: 1/2/3, value: true }
-  then:
-    - { action: webhook, url: "http://homeassistant.local:8123/api/webhook/knx-doorbell", body: { value: "{{value}}" } }
-
-- name: KNX dimmer -> Hue lamp in HA
-  when: { type: telegram, ga: 1/1/2 }                   # DPT 5.001, 0..100 %
-  then:
-    - action: webhook
-      url: http://homeassistant.local:8123/api/services/light/turn_on
-      headers: { Authorization: "Bearer ${HA_TOKEN}" }
-      body: { entity_id: light.hue_kitchen, brightness_pct: "{{value}}" }
-```
-
-```yaml
-# Home Assistant automation for the webhook (the body is in trigger.json)
-- alias: Doorbell via webhook
-  triggers:
-    - trigger: webhook
-      webhook_id: knx-doorbell
-      allowed_methods: [POST]
-      local_only: true                                   # knx-actions must be on the local network
-  actions:
-    - action: notify.mobile_app_my_phone
-      data: { message: "Doorbell ({{ trigger.json.value }})" }
-```
-
-The other way without MQTT (HA calling knx-actions over HTTP) isn't supported yet: use `mqtt.publish` as above.
-
-### Modbus TCP
-
-Heat pumps, PV inverters, battery storage, wallboxes and energy meters often speak Modbus TCP and nothing else.
-knx-actions reads registers with the `modbus` trigger (polled, same firing rules as the
-[`http` trigger](#polling-http-apis)) and writes them with the `modbus` action.
-
-```yaml
-- name: PV surplus -> switch on the heating rod
-  when:
-    type: modbus
-    host: 192.168.1.70                                   # "host:port", default port 502
-    unit: 3                                              # unit / slave id, default 1
-    kind: input                                          # holding (default) | input | coil | discrete
-    register: 30775
-    format: int32                                        # uint16 (default) | int16 | uint32 | int32 | float32
-    every: 30s
-    above: 3000                                          # watts ...
-    for: 5m                                              # ... for 5 minutes, not one sunny moment
-  cooldown: 15m                                          # at most one switch-on per 15 minutes
-  then:
-    - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }   # confirmed by the status object
-    # off rule, max runtime and alerts: see "Recipes: heat pumps and PV"
-
-- name: Inverter power -> KNX display (DPT 14.056, W)
-  when: { type: modbus, host: 192.168.1.70, unit: 3, kind: input, register: 30775, format: int32, every: 1m }
-  then:
-    - { action: write, ga: 7/3/10, value: "{{value}}" }
-
-- name: KNX setpoint -> heat pump (register in tenths of °C)
-  when: { type: telegram, ga: 3/4/1, above: 15, below: 55 }   # DPT 9.001; only plausible values, others are ignored
-  cooldown: 1m                                           # a flapping visu can't hammer the heat pump
-  then:
-    - { action: modbus, host: 192.168.1.71, register: 1200, value: "{{value}}", format: int16, scale: 0.1 }
+    - { action: wol, mac: "aa:bb:cc:dd:ee:ff" }          # also aa-bb-cc-dd-ee-ff or aabbccddeeff
+    - { action: wled, host: 192.168.1.50, preset: 3 }
 ```
 
 | Field | |
 | --- | --- |
-| `host` | IP or hostname, optional `:port` (502). Required. |
-| `unit` | unit (slave) id, 0–255, default 1. Gateways to Modbus RTU use it to pick the device. |
-| `register` | **protocol address, 0-based.** Vendor docs often write `40001` for holding register 0 or `30001` for input register 0; check whether yours lists addresses or such numbers. |
-| `kind` | `holding` (FC3 read / FC6, FC16 write, default), `input` (FC4, read-only), `coil` (FC1 / FC5), `discrete` (FC2, read-only) |
-| `format` | `uint16` (default), `int16`, `uint32`, `int32`, `float32`. Coils/discrete inputs are booleans. |
-| `wordOrder` | 32-bit values: `big` (default, high word first) or `little` (low word first). Wrong order shows as absurd numbers. |
-| `scale` | read: `raw × scale`; write: `value ÷ scale`, rounded (e.g. `0.1` for registers in tenths) |
-| `timeout` | default `5s` |
+| `mac` | MAC address of the target's network card. Required; may be a `{{placeholder}}`. |
+| `address` | where to send it, default `255.255.255.255` (this network). For a target in another subnet, its broadcast address, e.g. `192.168.20.255` (only works if the router forwards directed broadcasts, most don't). |
+| `port` | UDP port, default `9` (some devices want `7`) |
 
-The action's `value` may be a placeholder (`"{{value}}"`; numeric strings are fine). Unlike KNX writes, `modbus`
-actions have no `verify`: limit what reaches the device with `above`/`below` on the trigger, and watch the
-register with a `modbus` trigger (its value shows in `/status`). Values outside the
-format's range fail the action instead of wrapping around. Each request opens a short TCP connection, and
-requests to the same host run one at a time (many devices accept only one or two connections). Modbus has no
-authentication: keep these devices in a trusted network.
+- The packet is a broadcast in the local network: it needs **host networking** (`network_mode: host` /
+  `hostNetwork: true`, the default). In a Docker bridge network it only reaches the bridge.
+- The target needs WoL switched on (BIOS/UEFI and network driver; on Windows also "Fast startup" off), and a
+  wired connection is far more reliable than Wi-Fi.
+- WoL can't confirm the device woke up. To check, follow up with a `delay` and an `http` trigger or webhook to it.
 
-#### SunSpec (PV inverters and meters)
+### DALI
 
-Many PV inverters and energy meters follow [SunSpec](https://sunspec.org/): a standard register layout on top of
-Modbus TCP. SMA, Fronius, SolarEdge, Kostal, KACO and others do. With `sunspec` you name the value instead of
-looking up registers, formats and scale factors:
+DALI lighting in a KNX building usually sits behind a **KNX-DALI gateway** (MDT, ABB, Siemens, Gira, ...). The
+gateway exposes every DALI group and ballast as KNX group objects, so knx-actions already handles DALI like any
+other KNX light, no extra integration:
+
+| DALI function | Typical DPT on the gateway | In a rule |
+| --- | --- | --- |
+| switch, status | 1.001 | `value: true` |
+| brightness | 5.001 (0..100 %) | `value: 40`, `above: 50` |
+| relative dimming | 3.007 | `value: { decr_incr: 1, data: 5 }` |
+| color temperature (DALI DT8) | 7.600 (Kelvin) | `value: 2700` |
+| color | 232.600 RGB / 251.600 RGBW | `value: { red: 255, green: 120, blue: 0 }` |
+| scenes | 17.001 / 18.001 | `value: 0` (= scene 1) |
+| lamp / ballast failure | 1.005, 237.600 (diagnostics) | trigger on `value: true`, or `{{value.lampFailure}}` in a message |
+| emergency light tests | 20.611 / 20.612 | write `1` to start a function test |
+
+The [importer](#start-from-your-ets-project) picks these DPTs up from the ETS project like any other.
 
 ```yaml
-- name: PV surplus -> heating rod on
-  when: { type: modbus, host: 192.168.1.70, unit: 126, sunspec: W, every: 30s, above: 3000, for: 5m }   # inverter AC power
-  cooldown: 15m
+- name: DALI lamp failure -> push message
+  when: { type: telegram, ga: 8/7/1, value: true }       # gateway's "lamp failure" object (DPT 1.005)
+  cooldown: 1d
   then:
-    - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }   # off rule and limits: see the recipes below
-
-- name: Inverter energy -> KNX (DPT 13.010, Wh)
-  when: { type: modbus, host: 192.168.1.70, unit: 126, sunspec: WH, every: 5m }
-  then:
-    - { action: write, ga: 7/3/11, value: "{{value}}" }
-
-- name: "Grid meter: every 1 kWh imported"
-  when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.TotWhImp, every: 1m, increase: 1000 }
-  then:
-    - { action: log, message: "another kWh from the grid ({{value}} Wh total)" }
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "DALI lamp failure in the office" }
 ```
 
-- `sunspec: <point>` reads from the inverter model (SunSpec 101/102/103 with scale factors, or 111/112/113 float);
-  `meter.<point>` from the meter model (201–204, 211–214). Names are SunSpec's, case-insensitive.
-- **Inverter points:** `W` (AC power, W), `WH` (lifetime energy, Wh), `DCW` / `DCV` / `DCA` (DC side), `A`, `AphA`–`AphC`,
-  `PhVphA`–`PhVphC`, `PPVphAB`–`PPVphCA` (V), `Hz`, `VA`, `VAr`, `PF`, `TmpCab` / `TmpSnk` / `TmpTrns` / `TmpOt` (°C),
-  `St` (state: 1 off, 2 sleeping, 3 starting, 4 producing (MPPT), 5 throttled, 6 shutting down, 7 fault, 8 standby),
-  `StVnd`, `Evt1`, `Evt2`, `EvtVnd1`–`EvtVnd4`.
-- **Meter points:** `W`, `WphA`–`WphC`, `TotWhImp` / `TotWhExp` (+ `PhA`–`PhC`, Wh), `A`, `AphA`–`AphC`, `PhV`, `PhVphA`–`PhVphC`,
-  `PPV`, `PPVphAB`–`PPVphCA`, `Hz`, `VA`, `VAR`, `PF` (each also per phase). The sign of `W` (import vs. export) differs between
-  meters: check yours once in `/status`.
-- On the first poll knx-actions finds the SunSpec map (marker `SunS` at register 40000, 0 or 50000) and walks
-  its models; the result is cached and looked up again after an error.
-- `unit` matters: SunSpec devices often use their own unit id (SMA: 126; meters behind an inverter, e.g. 240 or 200). See the
-  device's Modbus/SunSpec documentation, and enable "Modbus TCP" / "SunSpec" in its settings first (often off by default).
-- Values the device doesn't implement (SunSpec's "not implemented" markers, e.g. at night) skip that poll, like a missing http field.
-- `register`, `kind`, `format`, `wordOrder` and `scale` can't be combined with `sunspec`. Read-only: writes (power
-  limits) still use plain `modbus` actions with registers.
-- Not SunSpec, so use registers: Sungrow, Huawei, Growatt and most heat pumps.
+DALI without KNX needs a DALI gateway with an IP side; if it offers MQTT or HTTP, use the recipes above.
 
 ### Recipes: heat pumps and PV
 
@@ -1826,30 +1920,6 @@ box enters that state:
 **Not covered:** OCPP (the wallbox connects to *one* backend, so knx-actions would replace the vendor cloud or
 company billing), EEBus, and cloud-only APIs (Easee, Zaptec, Wallbox).
 
-### Wake-on-LAN
-
-Wake a PC, NAS or media player with a "magic packet", e.g. when the KNX scene "cinema" is called:
-
-```yaml
-- name: "KNX scene 3: cinema -> wake the media PC"
-  when: { type: telegram, ga: 5/0/1, value: 2 }          # DPT 17.001, scene 3 = 2
-  then:
-    - { action: wol, mac: "aa:bb:cc:dd:ee:ff" }          # also aa-bb-cc-dd-ee-ff or aabbccddeeff
-    - { action: wled, host: 192.168.1.50, preset: 3 }
-```
-
-| Field | |
-| --- | --- |
-| `mac` | MAC address of the target's network card. Required; may be a `{{placeholder}}`. |
-| `address` | where to send it, default `255.255.255.255` (this network). For a target in another subnet, its broadcast address, e.g. `192.168.20.255` (only works if the router forwards directed broadcasts, most don't). |
-| `port` | UDP port, default `9` (some devices want `7`) |
-
-- The packet is a broadcast in the local network: it needs **host networking** (`network_mode: host` /
-  `hostNetwork: true`, the default). In a Docker bridge network it only reaches the bridge.
-- The target needs WoL switched on (BIOS/UEFI and network driver; on Windows also "Fast startup" off), and a
-  wired connection is far more reliable than Wi-Fi.
-- WoL can't confirm the device woke up. To check, follow up with a `delay` and an `http` trigger or webhook to it.
-
 ### Recipes: Shelly, Zigbee2MQTT, Tasmota
 
 No extra integration needed: these speak HTTP or MQTT, so `webhook`, `mqtt` and MQTT triggers cover them.
@@ -2052,35 +2122,6 @@ A play/pause switch on one GA is two rules: `value: true` with Play, `value: fal
   can do. For that, run a Sonos HTTP bridge such as
   [node-sonos-http-api](https://github.com/jishi/node-sonos-http-api) next to knx-actions and call its
   endpoints with `method: GET`, or use Home Assistant ([Home Assistant](#home-assistant)).
-
-### DALI
-
-DALI lighting in a KNX building usually sits behind a **KNX-DALI gateway** (MDT, ABB, Siemens, Gira, ...). The
-gateway exposes every DALI group and ballast as KNX group objects, so knx-actions already handles DALI like any
-other KNX light, no extra integration:
-
-| DALI function | Typical DPT on the gateway | In a rule |
-| --- | --- | --- |
-| switch, status | 1.001 | `value: true` |
-| brightness | 5.001 (0..100 %) | `value: 40`, `above: 50` |
-| relative dimming | 3.007 | `value: { decr_incr: 1, data: 5 }` |
-| color temperature (DALI DT8) | 7.600 (Kelvin) | `value: 2700` |
-| color | 232.600 RGB / 251.600 RGBW | `value: { red: 255, green: 120, blue: 0 }` |
-| scenes | 17.001 / 18.001 | `value: 0` (= scene 1) |
-| lamp / ballast failure | 1.005, 237.600 (diagnostics) | trigger on `value: true`, or `{{value.lampFailure}}` in a message |
-| emergency light tests | 20.611 / 20.612 | write `1` to start a function test |
-
-The [importer](#start-from-your-ets-project) picks these DPTs up from the ETS project like any other.
-
-```yaml
-- name: DALI lamp failure -> push message
-  when: { type: telegram, ga: 8/7/1, value: true }       # gateway's "lamp failure" object (DPT 1.005)
-  cooldown: 1d
-  then:
-    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "DALI lamp failure in the office" }
-```
-
-DALI without KNX needs a DALI gateway with an IP side; if it offers MQTT or HTTP, use the recipes above.
 
 ### Verified writes
 

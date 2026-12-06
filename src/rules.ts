@@ -8,11 +8,13 @@ import type { Quake } from "./quakes";
 import { severityRank, type Warning } from "./warnings";
 import { sunMatches, sunPosition } from "./sun";
 import {
+  increaseRange,
   isPollTrigger,
   isValueTrigger,
   parseDuration,
   type Conditions,
   type Day,
+  type IncreaseRange,
   type MqttTrigger,
   type PollTrigger,
   type Rule,
@@ -477,8 +479,12 @@ export class RuleEngine {
     return null;
   }
 
-  /** increase: fire when the value rose by `by` since the starting point; a drop restarts counting. */
-  private count(r: Rule, by: number, v: unknown, ev: TriggerEvent): TriggerEvent | null {
+  /**
+   * increase: fire when the value rose by at least `min` since the starting point; a drop, or a rise past
+   * `max` (bogus value, replaced meter), restarts counting from the new value.
+   */
+  private count(r: Rule, step: number | IncreaseRange, v: unknown, ev: TriggerEvent): TriggerEvent | null {
+    const { min: by, max } = increaseRange(step);
     if (typeof v !== "number") return null;
     const t = this.track(r);
     t.last = v;
@@ -490,6 +496,11 @@ export class RuleEngine {
     const inc = v - t.baseline;
     if (inc < by) {
       this.note(r, `counting: +${round(inc)} of ${by}`, ev);
+      return null;
+    }
+    if (max !== undefined && inc > max) {
+      t.baseline = v;
+      this.note(r, `jump +${round(inc)} above max ${max}: ignored, counting from ${v}`, ev);
       return null;
     }
     return { ...ev, increase: round(inc), baseline: t.baseline };
