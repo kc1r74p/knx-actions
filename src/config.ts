@@ -6,6 +6,7 @@ import { FAMILIES, parsePoint, pointNames } from "./sunspec";
 import { regionNames, type GridLimits, type Region } from "./gridlimits";
 import { WEATHER_FIELDS } from "./weather";
 import { parseTarget } from "./monitor";
+import { parseDistance } from "./aircraft";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
@@ -176,7 +177,21 @@ export interface ReachableTrigger {
   event: "down" | "up";
 }
 
+/**
+ * An aircraft (top-level `aircraft` feed) comes within `within` of the center (enter) or all matching ones left /
+ * were lost (leave). Without hex/callsign any aircraft matches.
+ */
+export interface AircraftTrigger {
+  type: "aircraft";
+  hex?: string; // ICAO 24-bit address, e.g. "3c6444"
+  callsign?: string; // e.g. "DLH4AB", case-insensitive
+  within: string; // "100m", "2km"
+  below?: string; // altitude above sea level as reported, "500m"
+  event?: "enter" | "leave"; // default enter
+}
+
 export type Trigger =
+  | AircraftTrigger
   | TelegramTrigger
   | ScheduleTrigger
   | MqttTrigger
@@ -189,7 +204,7 @@ export type Trigger =
 /** Triggers that look at a value (all but schedule, grid, price and reachable): value/above/below, increase, for. */
 export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | WeatherTrigger;
 export const isValueTrigger = (t: Trigger): t is ValueTrigger =>
-  t.type !== "schedule" && t.type !== "grid" && t.type !== "price" && t.type !== "reachable";
+  t.type !== "schedule" && t.type !== "grid" && t.type !== "price" && t.type !== "reachable" && t.type !== "aircraft";
 export type PollTrigger = HttpTrigger | ModbusTrigger;
 export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus";
 
@@ -406,6 +421,14 @@ export interface MonitorConfig {
   upAfter?: string; // default "30s"
 }
 
+/** ADS-B aircraft positions, polled every `every`. */
+export interface AircraftConfig {
+  url: string; // readsb/tar1090 aircraft.json, adsb.lol / adsb.fi /v2/point/..., or OpenSky /api/states/all?...
+  every?: string; // default "2s"
+  lostAfter?: string; // a position older than this (or no data at all for this long) = gone; default "30s"
+  center?: Location; // default: location
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -424,6 +447,7 @@ export interface Config {
   prices?: PricesConfig;
   weather?: WeatherConfig;
   monitors?: Record<string, MonitorConfig>;
+  aircraft?: AircraftConfig;
   rules: Rule[];
 }
 
@@ -727,6 +751,18 @@ export function validate(cfg: Config): Config {
       }
   }
 
+  if (cfg.aircraft !== undefined) {
+    const a = cfg.aircraft;
+    if (!a || typeof a.url !== "string" || !/^https?:\/\//.test(a.url)) errs.push("aircraft.url must be an http(s):// URL (e.g. your receiver's tar1090/data/aircraft.json)");
+    if (!((parseDuration(a?.every ?? "2s") ?? 0) >= 1000)) errs.push('aircraft.every must be a duration of at least 1s, like "2s"');
+    if (!((parseDuration(a?.lostAfter ?? "30s") ?? 0) >= 1000)) errs.push('aircraft.lostAfter must be a duration of at least 1s, like "30s"');
+    if (a?.center !== undefined) {
+      const { latitude: lat, longitude: lng } = a.center ?? ({} as Location);
+      if (!(typeof lat === "number" && lat >= -90 && lat <= 90 && typeof lng === "number" && lng >= -180 && lng <= 180))
+        errs.push("aircraft.center needs latitude (-90..90) and longitude (-180..180)");
+    } else if (!cfg.location) errs.push("aircraft needs a center: aircraft.center or location { latitude, longitude }");
+  }
+
   const checkAction = (a: Action, where: string) => {
     if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
       errs.push(`${where}: unknown interface "${a.interface}"`);
@@ -833,6 +869,16 @@ export function validate(cfg: Config): Config {
       if (!cfg.weather) errs.push(`${where}: weather trigger needs the top-level "weather" config`);
       checkWeatherField(r.when.field, cfg, (m) => errs.push(`${where}: ${m}`));
       checkMatch(r.when, "weather", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "aircraft") {
+      const w = r.when;
+      if (!cfg.aircraft) errs.push(`${where}: aircraft trigger needs the top-level "aircraft" config`);
+      const within = parseDistance(w.within);
+      if (!(within !== null && within > 0 && within <= 500_000)) errs.push(`${where}: aircraft within must be a distance like "100m" or "2km" (up to 500km)`);
+      if (w.below !== undefined && parseDistance(w.below) === null) errs.push(`${where}: aircraft below must be an altitude like "500m"`);
+      if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
+      if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
+      if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
     }
     if (r.when?.type === "reachable") {
       if (!cfg.monitors) errs.push(`${where}: reachable trigger needs the top-level "monitors" config`);

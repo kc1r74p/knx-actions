@@ -3,6 +3,7 @@
 
 import type { GridEvent } from "./grid";
 import type { MonitorEvent } from "./monitor";
+import { parseDistance, type Aircraft } from "./aircraft";
 import {
   isPollTrigger,
   isValueTrigger,
@@ -68,6 +69,16 @@ export interface PriceEvent {
   event: "start" | "end";
 }
 
+/** An aircraft trigger fired: the nearest matching aircraft (enter) or the last one that was inside (leave). */
+export interface AircraftEvent {
+  event: "enter" | "leave";
+  hex: string;
+  flight?: string;
+  distance: number; // m
+  altitude?: number; // m above sea level
+  count: number; // matching aircraft inside now
+}
+
 /** A weather trigger fired. */
 export interface WeatherEvent {
   field: string;
@@ -76,7 +87,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent) & { increase?: number; baseline?: number };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent) & { increase?: number; baseline?: number };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -266,6 +277,8 @@ export class RuleEngine {
   private tracks = new Map<string, Track>();
   private priceRuns = new Map<string, PriceRun>();
   private weatherStates = new Map<string, PollState>();
+  /** aircraft rules: whether a matching aircraft is inside, and the last one seen inside (for leave) */
+  private aircraftRuns = new Map<string, { inside: boolean; last?: AircraftEvent }>();
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
 
@@ -316,6 +329,8 @@ export class RuleEngine {
       if (p) this.priceRuns.set(r.name, { ...p });
       const w = old.weatherStates.get(r.name);
       if (w) this.weatherStates.set(r.name, { ...w });
+      const a = old.aircraftRuns.get(r.name);
+      if (a) this.aircraftRuns.set(r.name, { ...a });
     }
   }
 
@@ -611,6 +626,50 @@ export class RuleEngine {
         this.cancel(r, `${ev.monitor} is ${ev.event}`);
         continue;
       }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /**
+   * Called with every fresh aircraft list (sorted by distance). Per rule: "inside" while any matching aircraft is
+   * within the radius (and below the altitude); enter fires when that starts, leave when it ends. The first list
+   * after start is the baseline. A leave rule with a larger radius than its enter rule gives hysteresis.
+   */
+  async onAircraft(list: Aircraft[], now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "aircraft") continue;
+      const w = r.when;
+      const within = parseDistance(w.within)!;
+      const below = w.below !== undefined ? parseDistance(w.below)! : undefined;
+      const hex = w.hex?.toLowerCase();
+      const callsign = w.callsign?.trim().toUpperCase();
+      const hits = list.filter(
+        (a) =>
+          (!hex || a.hex === hex) &&
+          (!callsign || a.flight?.toUpperCase() === callsign) &&
+          a.distance <= within &&
+          (below === undefined || (a.altitude !== undefined && a.altitude <= below)),
+      );
+      const near = hits[0];
+      const cur: AircraftEvent | undefined = near && {
+        event: "enter",
+        hex: near.hex,
+        ...(near.flight && { flight: near.flight }),
+        distance: near.distance,
+        ...(near.altitude !== undefined && { altitude: near.altitude }),
+        count: hits.length,
+      };
+      const st = this.aircraftRuns.get(r.name);
+      this.aircraftRuns.set(r.name, { inside: !!near, last: cur ?? st?.last });
+      if (!st) {
+        if (near) this.note(r, `baseline: ${near.hex} already within ${w.within} (fires after it left and came back)`, cur);
+        continue;
+      }
+      if (st.inside === !!near) continue;
+      const ev: AircraftEvent = near ? cur! : { ...(st.last ?? { hex: "", distance: 0 }), event: "leave", count: 0 };
+      if ((w.event ?? "enter") !== ev.event) continue;
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
