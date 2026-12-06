@@ -185,6 +185,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`)
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
+- [Toggle a KNX light](#toggle-a-knx-light): one button, on and off, from the actuator's status object
 - [Combining conditions](#combining-conditions-any-not): `if.any` (or) and `if.not`
 - [House mode (variables)](#house-mode-variables): `variables`, `set` action, `if.variable`, `variable` trigger (home, away, vacation, party, sleep)
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
@@ -432,6 +433,56 @@ when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact
 - **Unknown state never matches:** a rule with an unknown `if.state` GA doesn't fire.
 - `interface` picks the interface the state is tracked on (default: the first one).
 - `/status` lists the values known for these GAs (`state`).
+
+### Toggle a KNX light
+
+A KNX switch actuator has no "toggle" command: a 1-bit write sets on or off. Toggling means "write the opposite of
+what the light is now", and the actuator's **status object** says what it is now. With knx-actions that is two rules
+on the same press, one per direction:
+
+```yaml
+groupAddresses:
+  1/1/1:  { name: Hallway button,      dpt: "1.001" }   # push button set to "send on" (value true per press)
+  1/1/2:  { name: Hallway light,       dpt: "1.001" }   # switching object of the actuator channel
+  1/1/12: { name: Hallway light status, dpt: "1.001" }  # its status object (send on change, read flag set)
+
+rules:
+  - name: Hallway button toggles the light - on
+    when: &hall-press { type: telegram, ga: 1/1/1, value: true }
+    if: { state: [{ ga: 1/1/12, value: false }] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Hallway button toggles the light - off
+    when: *hall-press                                    # the same trigger (YAML anchor)
+    if: { state: [{ ga: 1/1/12, value: true }] }
+    then:
+      - { action: write, ga: 1/1/2, value: false }
+
+  - name: Zigbee button toggles the KNX garden light - on
+    when: &garden-press { type: mqtt, topic: zigbee2mqtt/garden_button, path: action, value: single }
+    if: { state: [{ ga: 1/1/22, value: false }] }
+    then:
+      - { action: write, ga: 1/1/21, value: true }
+
+  - name: Zigbee button toggles the KNX garden light - off
+    when: *garden-press
+    if: { state: [{ ga: 1/1/22, value: true }] }
+    then:
+      - { action: write, ga: 1/1/21, value: false }
+```
+
+- **Exactly one of the two fires** per press: both check the status at the same moment, before anything is written.
+- **Use the status object**, not the switching GA: it also follows a central off, a staircase timer in the actuator
+  or someone switching on site. Without a status object, the switching GA works too (knx-actions remembers what was
+  last written to it, by anyone on the bus or by itself), but misses changes the actuator makes on its own.
+- **Unknown status = nothing happens.** knx-actions reads every `if.state` GA after each connect; the status object
+  needs its read flag set in ETS (most actuators have it on by default).
+- **KNX buttons can toggle on their own:** set the rocker or button to "toggle" in ETS and link the status object
+  to it. Use knx-actions where that isn't possible: Zigbee/MQTT buttons, Shelly inputs, a button that only sends
+  "on", a double tap ([sequence](#watchdogs-and-sequences)) or a toggle that depends on more (time, presence).
+- Dimmers: the same with the dimmer's status (`above: 0` = on). Hue and WLED have a built-in `on: toggle`
+  ([Hue](#philips-hue), [WLED](#wled)).
 
 ### Combining conditions (any, not)
 
