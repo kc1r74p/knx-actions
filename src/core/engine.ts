@@ -11,11 +11,14 @@ import {
   increaseRange,
   isPollTrigger,
   isRate,
+  conditionBlocks,
   isValueTrigger,
   parseDuration,
   parseOffset,
   type IncreaseRange,
   type Rule,
+  type AggregateTrigger,
+  type SeenCondition,
   type SequenceStep,
   type SequenceTrigger,
   type SilentTrigger,
@@ -48,6 +51,7 @@ import {
   type VariableEvent,
   type WeatherEvent,
   type TriggerEvent,
+  type AggregateEvent,
 } from "./events";
 import {
   fmtDuration,
@@ -58,9 +62,13 @@ import {
   pollStep,
   pollValue,
   telegramSource,
+  seenKey,
+  seenMatches,
   type PollState,
 } from "../operators/match";
 import { conditionFailure } from "../operators/conditions";
+import { aggregate } from "../operators/aggregate";
+import { localDay } from "../feeds/holidays";
 
 /** Drop float noise (0.1 + 0.2). */
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -109,15 +117,32 @@ export class RuleEngine {
   private busTimes = new Map<string, number[]>();
   private busHigh = new Map<string, boolean>();
   private moonPhase?: number; // at the last tick
+  /** schedule rules: the local day they last ran on (once per day, also when DST repeats an hour) */
+  private scheduledOn = new Map<string, string>();
+  private lastTick?: { day: string; minute: number }; // local day and minute of the previous tick
   private silentNow = new Set<string>();
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
+
+  /** when each rule last fired, and when each if.seen entry was last seen (epoch ms) */
+  private firedAt = new Map<string, number>();
+  private seenAt = new Map<string, number>();
+  /** every if.seen entry of the rules (also nested in any / not), by key */
+  private seenWatch: [string, SeenCondition][];
 
   constructor(
     private rules: Rule[],
     private ctx: ActionContext,
     private location?: Location, // for sunrise/sunset times
-  ) {}
+  ) {
+    const all = rules.flatMap((r) => [...conditionBlocks(r.if)].flatMap((c) => c.seen ?? []));
+    this.seenWatch = [...new Map(all.map((s) => [seenKey(s), s])).entries()];
+  }
+
+  /** Remember when watched if.seen sources sent something. */
+  private see(ev: { telegram?: KnxTelegram; mqtt?: MqttMessage }, now: Date) {
+    for (const [key, s] of this.seenWatch) if (seenMatches(s, ev)) this.seenAt.set(key, now.getTime());
+  }
 
   /** Why the rule's conditions fail now, or null. */
   private why(r: Rule, now: Date) {
@@ -138,6 +163,8 @@ export class RuleEngine {
         calendar: (n) => this.ctx.calendar?.(n),
         variable: (n) => this.ctx.variable?.(n),
         limited: () => this.ctx.limited?.(),
+        firedAt: (rule) => this.firedAt.get(rule),
+        seenAt: (key) => this.seenAt.get(key),
         source: (k, n, f) => this.ctx.source?.(k, n, f),
         publicHoliday: (d) => this.ctx.publicHoliday?.(d),
         schoolHoliday: (d) => this.ctx.schoolHoliday?.(d),
@@ -157,12 +184,17 @@ export class RuleEngine {
   carryOver(old: RuleEngine) {
     this.trace = old.trace;
     this.quakesSeen = old.quakesSeen;
+    this.firedAt = new Map(old.firedAt);
+    this.seenAt = new Map(old.seenAt);
     this.moonPhase = old.moonPhase;
+    this.lastTick = old.lastTick;
     const before = new Map(old.rules.map((r) => [r.name, j(r)]));
     for (const r of this.rules) {
       const runs = old.running.get(r.name);
       if (runs) this.running.set(r.name, runs);
       if (before.get(r.name) !== j(r)) continue;
+      const ran = old.scheduledOn.get(r.name);
+      if (ran) this.scheduledOn.set(r.name, ran);
       const until = old.lockedUntil.get(r.name);
       if (until) this.lockedUntil.set(r.name, until);
       const t = old.tracks.get(r.name);
@@ -332,6 +364,7 @@ export class RuleEngine {
       return false;
     }
     if (!this.acquire(r, now, ev)) return false;
+    this.firedAt.set(r.name, now.getTime());
     if (isValueTrigger(r.when) && (r.when.increase !== undefined || isRate(r.when))) this.moveBaseline(r);
     return true;
   }
@@ -361,6 +394,7 @@ export class RuleEngine {
   /** Called for every incoming (non-echoed) telegram. */
   // Matching rules run in parallel: a rule waiting on a verify must not hold up the others.
   async onTelegram(msg: KnxTelegram, now = new Date()) {
+    this.see({ telegram: msg }, now); // before the rules: "seen within" includes this telegram
     this.resetBaselines(msg);
     const runs: Promise<void>[] = [];
     const times = this.busTimes.get(msg.interface) ?? [];
@@ -369,6 +403,10 @@ export class RuleEngine {
     this.busTimes.set(msg.interface, times);
     for (const { r, ev } of this.busHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const r of this.active()) {
+      if (r.when.type === "aggregate" && msg.event !== "read" && r.when.gas.includes(msg.ga) && msg.interface === (r.when.interface ?? this.ctx.defaultInterface)) {
+        const ev = this.aggregateStep(r, r.when, msg, now);
+        if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+      }
       if (r.when.type === "sequence") {
         const ev = this.advance(r, r.when, (s) => s.ga !== undefined && telegramSource(s, msg) && matchesValue(s, msg.value), now, msg);
         if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
@@ -386,6 +424,7 @@ export class RuleEngine {
 
   /** Called for every incoming MQTT message on a subscribed topic. */
   async onMqtt(msg: MqttMessage, now = new Date()) {
+    this.see({ mqtt: msg }, now);
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
       if (r.when.type === "sequence") {
@@ -412,10 +451,8 @@ export class RuleEngine {
 
   /** Called once per minute by the scheduler: schedules and price triggers. */
   async onTick(now = new Date()) {
-    const cur = now.getHours() * 60 + now.getMinutes();
     const runs: Promise<void>[] = [];
-    for (const r of this.active())
-      if (r.when.type === "schedule" && resolveTime(r.when.at, now, this.location) === cur && this.hit(r, now, "schedule")) runs.push(this.fire(r));
+    for (const r of this.scheduleHits(now)) if (this.hit(r, now, "schedule")) runs.push(this.fire(r));
     for (const { r, ev } of this.priceHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.sunHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.silentHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
@@ -441,6 +478,29 @@ export class RuleEngine {
           ev: { kind: "calendar", calendar: w.calendar, event, summary: o.summary, start: iso(o.start), end: iso(o.end), allDay: o.allDay, ...(o.location && { location: o.location }) },
         });
       }
+    }
+    return out;
+  }
+
+  /**
+   * Schedule rules due this minute, at most once per local day. Daylight saving time: a time in the hour the clock
+   * skips runs at the first minute after the jump; in the hour it repeats, it runs the first time only.
+   */
+  private scheduleHits(now: Date): Rule[] {
+    const day = localDay(now);
+    const cur = now.getHours() * 60 + now.getMinutes();
+    const prev = this.lastTick?.day === day ? this.lastTick.minute : undefined;
+    this.lastTick = { day, minute: cur };
+    // a jump forward of up to an hour within the same day (spring DST); longer gaps (suspend) are not caught up
+    const skipped = prev !== undefined && cur - prev > 1 && cur - prev <= 61;
+    const out: Rule[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "schedule" || this.scheduledOn.get(r.name) === day) continue;
+      const at = resolveTime(r.when.at, now, this.location);
+      if (at === null || !(at === cur || (skipped && at > prev! && at < cur))) continue;
+      this.scheduledOn.set(r.name, day);
+      if (at !== cur) this.note(r, `${r.when.at} was skipped by the clock change: running now`);
+      out.push(r);
     }
     return out;
   }
@@ -498,6 +558,20 @@ export class RuleEngine {
       if ((r.when.event ?? "start") === ev.event) out.push({ r, ev });
     }
     return out;
+  }
+
+  /** Aggregate trigger: recompute with the new value (others from the last known state), then edges like a poll. */
+  private aggregateStep(r: Rule, w: AggregateTrigger, msg: KnxTelegram, now: Date): AggregateEvent | null {
+    const iface = w.interface ?? this.ctx.defaultInterface;
+    const res = aggregate(w, (ga) => (ga === msg.ga ? msg.value : this.ctx.state?.(iface, ga)));
+    if (res.value === undefined) return null;
+    const prev = this.weatherStates.get(r.name) ?? { known: false, matched: false };
+    const step = pollStep(w as unknown as WeatherTrigger, prev, res.value, now.getTime());
+    this.weatherStates.set(r.name, step.state);
+    const ev: AggregateEvent = { kind: "aggregate", fn: w.fn, value: res.value, known: res.known, source: msg.ga };
+    if (step.fire) return ev;
+    this.note(r, !prev.known ? `baseline ${w.fn} ${res.value}` : `no fire: ${w.fn} ${res.value}${step.state.matched ? " (in range)" : ""}`, ev);
+    return null;
   }
 
   /** A silent rule's source sent something: remember when; a source that was silent is back. */

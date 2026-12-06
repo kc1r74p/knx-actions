@@ -1,7 +1,7 @@
 // Everything a config reload can swap: rule engine, pollers, presence, grid monitor, price and weather feeds.
 // The KNX hub and the MQTT bridge live longer (tunnel slots, broker session); a reload reconfigures them.
 
-import type { Conditions, Config } from "./config";
+import { conditionBlocks, type Conditions, type Config } from "./config";
 import type { ActionContext } from "./actions";
 import type { KnxHub } from "../integrations/knx";
 import type { MqttBridge } from "../integrations/mqtt";
@@ -74,7 +74,8 @@ export function mqttTopics(cfg: Config): string[] {
     if (r.when.type === "sequence") return (r.when.steps ?? []).flatMap((s) => (s.topic ? [s.topic] : []));
     return [];
   };
-  return [...new Set([...cfg.rules.flatMap(topics), ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : [])])];
+  const seenTopics = cfg.rules.flatMap((r) => (r.enabled === false ? [] : [...conditionBlocks(r.if)].flatMap((c) => (c.seen ?? []).flatMap((s) => (s.topic ? [s.topic] : [])))));
+  return [...new Set([...cfg.rules.flatMap(topics), ...seenTopics, ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : [])])];
 }
 
 /** GAs to read after each connect, per interface: if.state, `since` meters and grid checks need their value early. */
@@ -89,10 +90,13 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
     const walk = (c: Conditions | undefined): void => {
       if (!c) return;
       for (const s of c.state ?? []) add(s.interface, s.ga);
+      for (const a of c.aggregate ?? []) for (const ga of a.gas ?? []) add(a.interface, ga);
       c.any?.forEach(walk);
       walk(c.not);
     };
     walk(r.if);
+    // aggregate triggers combine the new value with the others' last known values
+    if (r.when.type === "aggregate") for (const ga of r.when.gas ?? []) add(r.when.interface, ga);
     // `since` starts counting at the meter's last known value: know it before the first switch-on
     if (r.when.type === "telegram" && r.when.since && r.when.ga) add(r.when.interface, r.when.ga);
   }

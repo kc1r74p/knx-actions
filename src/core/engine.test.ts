@@ -158,3 +158,47 @@ describe("toggle a KNX light with two rules", () => {
     expect(writes).toEqual([]);
   });
 });
+
+describe("schedules across daylight saving time", () => {
+  /** Replays the minute scheduler (one tick per change of the local HH:MM) for 6 hours in Berlin time. */
+  async function replay(startUtc: number) {
+    const tz = process.env.TZ;
+    process.env.TZ = "Europe/Berlin";
+    try {
+      const fired: string[] = [];
+      const rules: Rule[] = ["01:30", "02:30", "03:00"].map((at) => ({ name: at, when: { type: "schedule" as const, at }, then: [] }));
+      const e = new RuleEngine(rules, { defaultInterface: "h", write: async () => {}, read: async () => {}, waitFor: async () => null, publish: async () => {} });
+      (e as unknown as { fire: (r: Rule) => Promise<void> }).fire = async (r) => void fired.push(r.name);
+      let last = "";
+      for (let t = startUtc; t < startUtc + 6 * 3_600_000; t += 60_000) {
+        const now = new Date(t);
+        const cur = `${now.getHours()}:${now.getMinutes()}`;
+        if (cur === last) continue;
+        last = cur;
+        await e.onTick(now);
+      }
+      return fired;
+    } finally {
+      process.env.TZ = tz;
+    }
+  }
+
+  test("spring forward: 02:30 doesn't exist, runs at the first minute after the jump", async () => {
+    expect(await replay(Date.UTC(2026, 2, 28, 23))).toEqual(["01:30", "02:30", "03:00"]);
+  });
+
+  test("fall back: 02:30 happens twice, runs once", async () => {
+    expect(await replay(Date.UTC(2026, 9, 24, 22))).toEqual(["01:30", "02:30", "03:00"]);
+  });
+
+  test("a normal day: each schedule once, again the next day", async () => {
+    const e = new RuleEngine([{ name: "s", when: { type: "schedule", at: "07:00" }, then: [{ action: "write", ga: "0/0/1", value: true, dpt: "1.001" }] }], {
+      defaultInterface: "h", write: async () => void n++, read: async () => {}, waitFor: async () => null, publish: async () => {},
+    });
+    let n = 0;
+    await e.onTick(at(7, 0));
+    await e.onTick(at(7, 0)); // the same minute again (e.g. a reload): not twice
+    await e.onTick(at(7, 0, 2));
+    expect(n).toBe(2);
+  });
+});

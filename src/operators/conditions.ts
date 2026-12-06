@@ -2,10 +2,12 @@
 
 import type { Warning } from "../feeds/warnings";
 import { moonNow, resolveTime, sunMatches, sunPosition, type Location } from "./sun";
-import type { Conditions, Day, StateCondition } from "../core/config";
+import { parseDuration, type Conditions, type Day, type StateCondition } from "../core/config";
 import { matching, type Occurrence } from "../feeds/calendar";
 import { localDay } from "../feeds/holidays";
-import { matchesValue, matchingWarnings } from "./match";
+import { matchesValue, matchingWarnings, seenKey } from "./match";
+import { inDateRange, MONTHS, parseMonths, seasonOf } from "./dates";
+import { aggregate } from "./aggregate";
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -27,6 +29,9 @@ export interface FeedLookups {
   calendar?: (name: string) => Occurrence[] | undefined;
   variable?: (name: string) => unknown;
   limited?: () => boolean | undefined;
+  /** When a rule last fired / an if.seen entry was last seen (epoch ms); undefined = not since start. */
+  firedAt?: (rule: string) => number | undefined;
+  seenAt?: (key: string) => number | undefined;
   /** A value of a named source (a UPS); undefined when unknown. */
   source?: (kind: "ups" | "water", name: string, field: string) => unknown;
   /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
@@ -155,6 +160,26 @@ export function conditionFailure(
     const name = (k === "holiday" ? feeds?.publicHoliday : feeds?.schoolHoliday)?.(localDay(now));
     if (name === undefined) return `${k === "holiday" ? "holidays" : "school holidays"} unknown`;
     if (!!name !== c[k]) return name ? `today is ${k === "holiday" ? "a holiday" : "in the school holidays"} (${name})` : `today is no ${k === "holiday" ? "holiday" : "school holiday"}`;
+  }
+  for (const a of c.aggregate ?? []) {
+    const r = aggregate(a, (ga) => state?.({ ga, interface: a.interface }));
+    if (r.value === undefined) return `${a.fn} of ${a.gas.join(", ")} unknown`;
+    if (!matchesValue(a, r.value)) return `${a.fn} of ${a.gas.join(", ")} is ${r.value} (want ${want(a)})`;
+  }
+  if (c.fired) {
+    const at = feeds?.firedAt?.(c.fired.rule);
+    if (at === undefined || now.getTime() - at > parseDuration(c.fired.within)!) return `"${c.fired.rule}" didn't fire within ${c.fired.within}`;
+  }
+  for (const s of c.seen ?? []) {
+    const at = feeds?.seenAt?.(seenKey(s));
+    if (at === undefined || now.getTime() - at > parseDuration(s.within)!)
+      return `${s.ga ?? s.topic}${s.value !== undefined ? ` = ${JSON.stringify(s.value)}` : ""} not seen within ${s.within}`;
+  }
+  if (c.months && !c.months.some((m) => parseMonths(m)?.includes(now.getMonth() + 1))) return `it's ${MONTHS[now.getMonth()]} (want ${c.months.join(", ")})`;
+  if (c.date && !inDateRange(c.date, now)) return `outside ${c.date[0]} to ${c.date[1]}`;
+  if (c.seasons) {
+    const s = seasonOf(now, loc?.latitude);
+    if (!c.seasons.includes(s)) return `it's ${s} (want ${c.seasons.join(", ")})`;
   }
   if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return `today is ${DAYS[now.getDay()]} (want ${c.days.join(", ")})`;
   if (c.between) {
