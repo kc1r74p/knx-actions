@@ -5,6 +5,7 @@ import { isMac } from "./wol";
 import { FAMILIES, parsePoint, pointNames } from "./sunspec";
 import { regionNames, type GridLimits, type Region } from "./gridlimits";
 import { WEATHER_FIELDS } from "./weather";
+import { parseTarget } from "./monitor";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
@@ -168,10 +169,27 @@ export interface WeatherTrigger extends Tracking {
   below?: number;
 }
 
-export type Trigger = TelegramTrigger | ScheduleTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | GridTrigger | PriceTrigger | WeatherTrigger;
-/** Triggers that look at a value (all but schedule, grid and price): value/above/below, increase, for. */
+/** Fires when a reachability monitor (top-level `monitors`) goes down or comes back up. */
+export interface ReachableTrigger {
+  type: "reachable";
+  monitor: string;
+  event: "down" | "up";
+}
+
+export type Trigger =
+  | TelegramTrigger
+  | ScheduleTrigger
+  | MqttTrigger
+  | HttpTrigger
+  | ModbusTrigger
+  | GridTrigger
+  | PriceTrigger
+  | WeatherTrigger
+  | ReachableTrigger;
+/** Triggers that look at a value (all but schedule, grid, price and reachable): value/above/below, increase, for. */
 export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | WeatherTrigger;
-export const isValueTrigger = (t: Trigger): t is ValueTrigger => t.type !== "schedule" && t.type !== "grid" && t.type !== "price";
+export const isValueTrigger = (t: Trigger): t is ValueTrigger =>
+  t.type !== "schedule" && t.type !== "grid" && t.type !== "price" && t.type !== "reachable";
 export type PollTrigger = HttpTrigger | ModbusTrigger;
 export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus";
 
@@ -194,6 +212,8 @@ export interface Conditions {
   grid?: "up" | "unstable" | "down"; // state of the grid monitor
   price?: { below?: number; above?: number }; // current electricity price (top-level `prices`)
   weather?: WeatherCondition[]; // values from the weather feed (top-level `weather`)
+  reachable?: string[]; // monitors (top-level `monitors`) that must all be up
+  unreachable?: string[]; // monitors that must all be down
 }
 
 /** A weather value that must match (unknown never matches). */
@@ -374,6 +394,18 @@ export interface WeatherConfig {
   pv?: { kwp: number; factor?: number };
 }
 
+/**
+ * A reachability monitor: probes `targets` ("host:port" = TCP connect, "http(s)://..." = 2xx/3xx answer) every
+ * `every`. Down when no target answered for `downAfter`, up again when one answers for `upAfter`.
+ */
+export interface MonitorConfig {
+  targets: string[];
+  every?: string; // default "30s"
+  timeout?: string; // per probe, default "5s" (at most half of every)
+  downAfter?: string; // default "1m"
+  upAfter?: string; // default "30s"
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -391,6 +423,7 @@ export interface Config {
   grid?: GridConfig;
   prices?: PricesConfig;
   weather?: WeatherConfig;
+  monitors?: Record<string, MonitorConfig>;
   rules: Rule[];
 }
 
@@ -667,6 +700,33 @@ export function validate(cfg: Config): Config {
     }
   }
 
+  const monitorNames = new Set<string>();
+  if (cfg.monitors !== undefined) {
+    if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
+      errs.push('monitors needs at least one monitor, like { internet: { targets: ["1.1.1.1:443", "8.8.8.8:53"] } }');
+    else
+      for (const [name, m] of Object.entries(cfg.monitors)) {
+        monitorNames.add(name);
+        const where = `monitors.${name}`;
+        if (!/^[\w-]+$/.test(name)) errs.push(`${where}: name may only use letters, digits, _ and -`);
+        if (!m || !Array.isArray(m.targets) || !m.targets.length) {
+          errs.push(`${where}.targets needs at least one target, like ["1.1.1.1:443"] or ["https://nas.local:5001"]`);
+          continue;
+        }
+        for (const t of m.targets)
+          if (!parseTarget(t)) errs.push(`${where}.targets: "${t}" must be host:port (TCP, e.g. 1.1.1.1:443) or an http(s):// URL (ICMP ping isn't supported)`);
+        const every = parseDuration(m.every ?? "30s");
+        if (!(every !== null && every >= 5000)) errs.push(`${where}.every must be a duration of at least 5s, like "30s"`);
+        if (m.timeout !== undefined) {
+          const timeout = parseDuration(m.timeout);
+          if (!(timeout !== null && timeout >= 100)) errs.push(`${where}.timeout must be a duration like "5s"`);
+          else if (every !== null && timeout >= every) errs.push(`${where}.timeout must be shorter than every`);
+        }
+        if (parseDuration(m.downAfter ?? "1m") === null) errs.push(`${where}.downAfter must be a duration like "1m" (or "0s")`);
+        if (parseDuration(m.upAfter ?? "30s") === null) errs.push(`${where}.upAfter must be a duration like "30s" (or "0s")`);
+      }
+  }
+
   const checkAction = (a: Action, where: string) => {
     if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
       errs.push(`${where}: unknown interface "${a.interface}"`);
@@ -773,6 +833,18 @@ export function validate(cfg: Config): Config {
       if (!cfg.weather) errs.push(`${where}: weather trigger needs the top-level "weather" config`);
       checkWeatherField(r.when.field, cfg, (m) => errs.push(`${where}: ${m}`));
       checkMatch(r.when, "weather", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "reachable") {
+      if (!cfg.monitors) errs.push(`${where}: reachable trigger needs the top-level "monitors" config`);
+      else if (!monitorNames.has(r.when.monitor)) errs.push(`${where}: unknown monitor "${r.when.monitor}" (not in monitors)`);
+      if (r.when.event !== "down" && r.when.event !== "up") errs.push(`${where}: reachable trigger needs event: down or up`);
+    }
+    for (const k of ["reachable", "unreachable"] as const) {
+      const list = r.if?.[k];
+      if (list === undefined) continue;
+      if (!cfg.monitors) errs.push(`${where}: if.${k} needs the top-level "monitors" config`);
+      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of monitors, like [internet]`);
+      else for (const n of list) if (!monitorNames.has(n)) errs.push(`${where}: if.${k}: unknown monitor "${n}" (not in monitors)`);
     }
     if (r.if?.price !== undefined) {
       const c = r.if.price;

@@ -69,6 +69,6 @@ describe("shipped examples", () => {
     const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k" });
     expect(() => validate(cfg)).not.toThrow();
     const types = new Set(cfg.rules.map((r) => r.when.type));
-    expect([...types].sort()).toEqual(["grid", "http", "modbus", "mqtt", "price", "schedule", "telegram", "weather"]);
+    expect([...types].sort()).toEqual(["grid", "http", "modbus", "mqtt", "price", "reachable", "schedule", "telegram", "weather"]);
   });
 });

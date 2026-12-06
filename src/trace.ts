@@ -19,6 +19,7 @@ export function describeEvent(ev?: object): string {
   if ("topic" in e) return `mqtt ${e.topic} ${short(e.payload)}`;
   if ("url" in e) return `http ${e.url} ${short(e.value)}`;
   if ("host" in e) return `modbus ${e.host} ${e.sunspec ?? e.register} = ${short(e.value)}`;
+  if ("monitor" in e) return `monitor ${e.monitor} ${e.event}${e.reason ? ` (${short(e.reason)})` : ""}`;
   if ("field" in e) return `weather ${e.field} = ${short(e.value)}`;
   if ("price" in e) return `price ${e.price} (${e.start} - ${e.end})`;
   if ("event" in e) return `grid ${e.event}${e.reason ? ` (${e.reason})` : ""}`;

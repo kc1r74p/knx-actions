@@ -32,6 +32,8 @@ export interface ActionContext {
   prices?(): PriceSlot[] | undefined;
   /** Latest weather value (for if.weather); undefined when unknown. */
   weather?(field: string): number | undefined;
+  /** Reachability monitor state (for if.reachable / if.unreachable); undefined without such a monitor. */
+  reachable?(monitor: string): boolean | undefined;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
