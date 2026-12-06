@@ -247,7 +247,18 @@ export interface WarningTrigger {
   event?: "start" | "end"; // default start
 }
 
+/** No telegram (write/response) on `ga`, or no message on `topic`, for `after`: the device or the line is dead. */
+export interface SilentTrigger {
+  type: "silent";
+  ga?: string;
+  interface?: string;
+  topic?: string; // MQTT topic filter
+  after: string; // at least 1m
+  event?: "silent" | "back"; // default silent; back: the first telegram/message after it was silent
+}
+
 export type Trigger =
+  | SilentTrigger
   | SunTrigger
   | RenewableTrigger
   | EarthquakeTrigger
@@ -1134,6 +1145,21 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "silent") {
+      const w = r.when;
+      if ((w.ga === undefined) === (w.topic === undefined)) errs.push(`${where}: silent trigger needs ga or topic (one of them)`);
+      if (w.ga !== undefined) {
+        if (!knx) errs.push(`${where}: ${needsKnx("a silent ga")}`);
+        if (typeof w.ga !== "string" || !GROUP_ADDR.test(w.ga)) errs.push(`${where}: silent ga must be a group address like 1/2/3`);
+        if (w.interface && !names.has(w.interface)) errs.push(`${where}: unknown interface "${w.interface}"`);
+      }
+      if (w.topic !== undefined) {
+        if (!cfg.mqtt) errs.push(`${where}: silent topic needs the top-level "mqtt" config`);
+        if (typeof w.topic !== "string" || !w.topic) errs.push(`${where}: silent topic must be a topic like sensors/garden/temperature`);
+      }
+      if (!((parseDuration(w.after ?? "") ?? 0) >= 60_000)) errs.push(`${where}: silent trigger needs "after", a duration of at least 1m like "1h"`);
+      if (w.event !== undefined && w.event !== "silent" && w.event !== "back") errs.push(`${where}: silent event must be silent or back`);
     }
     if (r.when?.type === "reachable") {
       if (!cfg.monitors) errs.push(`${where}: reachable trigger needs the top-level "monitors" config`);

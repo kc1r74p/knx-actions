@@ -172,6 +172,7 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`)
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
+- [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Repeat](#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
 
@@ -307,6 +308,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
+| `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
@@ -489,6 +491,35 @@ still switches off if the meter stops sending or knx-actions is down. See [safet
   ETS. For `for`, send power on change (e.g. 2 W steps) or cyclically.
 - `/status` shows the counter (`tracking.baseline`, `tracking.last`) or a running `for` timer (`tracking.waitingFor`).
 - The state lives in memory: a restart starts counting anew.
+
+### Watchdogs and sequences
+
+**`silent`: a device stopped sending.** Sensors, weather stations and energy meters send cyclically; when one
+goes quiet, the device, its bus line or its power supply is gone. KNX itself never tells you.
+
+```yaml
+- name: Weather station silent for 30 minutes -> push
+  when: { type: silent, ga: 8/0/5, after: 30m }            # any write or response on 8/0/5 counts
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "No data from {{source}} for {{silentFor}}" }
+
+- name: Weather station back
+  when: { type: silent, ga: 8/0/5, after: 30m, event: back }
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "{{source}} is back after {{silentFor}}" }
+
+- name: Zigbee sensor quiet for 2 hours
+  when: { type: silent, topic: zigbee2mqtt/garden_sensor, after: 2h }
+  then:
+    - { action: log, message: "garden sensor silent since {{since}}" }
+```
+
+- `ga` (KNX: writes and responses count) or `topic` (MQTT, wildcards allowed: any matching message counts).
+- `after`: at least `1m`; checked once a minute. It fires once per silence; `event: back` fires on the first
+  telegram after it. `{{source}}`, `{{since}}` (the last telegram), `{{silentFor}}` (`1h5m`).
+- Watching starts with knx-actions: a device that is already dead at start fires `after` later.
+- The device must send on its own (cyclic sending in ETS, e.g. every 10 minutes); `after` should be a few
+  cycles long.
 
 ### Delays and run mode
 

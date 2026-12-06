@@ -54,7 +54,13 @@ export function restartNeeded(before: Config, after: Config): string[] {
 
 /** Topics of enabled mqtt triggers. */
 export function mqttTopics(cfg: Config): string[] {
-  return [...new Set(cfg.rules.flatMap((r) => (r.when.type === "mqtt" && r.enabled !== false ? [r.when.topic] : [])))];
+  const topics = (r: Config["rules"][number]): string[] => {
+    if (r.enabled === false) return [];
+    if (r.when.type === "mqtt") return [r.when.topic];
+    if (r.when.type === "silent" && r.when.topic) return [r.when.topic];
+    return [];
+  };
+  return [...new Set(cfg.rules.flatMap(topics))];
 }
 
 /** GAs to read after each connect, per interface: if.state, `since` meters and grid checks need their value early. */

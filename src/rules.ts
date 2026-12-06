@@ -19,6 +19,7 @@ import {
   type MqttTrigger,
   type PollTrigger,
   type Rule,
+  type SilentTrigger,
   type StateCondition,
   type TelegramEvent,
   type TelegramTrigger,
@@ -113,6 +114,15 @@ export interface WarningEvent {
   count: number; // matching warnings active now
 }
 
+/** A silent trigger fired: nothing heard from the source since `since` (silent), or it came back. */
+export interface SilentEvent {
+  kind: "silent";
+  event: "silent" | "back";
+  source: string; // the GA or topic
+  since: string; // ISO: last telegram/message before the silence (or when watching started)
+  silentFor: string; // "1h5m"
+}
+
 /** A weather trigger fired. */
 export interface WeatherEvent {
   field: string;
@@ -122,7 +132,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake) & { increase?: number; baseline?: number; change?: number; fromValue?: number };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -334,6 +344,14 @@ interface PriceRun {
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
+
+/** 3_900_000 -> "1h5m" (minutes; "42s" below a minute). */
+export function fmtDuration(ms: number): string {
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
+  const m = Math.floor(ms / 60_000);
+  const [d, h, min] = [Math.floor(m / 1440), Math.floor((m % 1440) / 60), m % 60];
+  return `${d ? `${d}d` : ""}${h ? `${h}h` : ""}${min || (!d && !h) ? `${min}m` : ""}`;
+}
 const j = (v: unknown) => JSON.stringify(v);
 
 export class RuleEngine {
@@ -350,6 +368,9 @@ export class RuleEngine {
   private sunInside = new Map<string, boolean>();
   private warningRuns = new Map<string, { ids: Set<string>; last?: Warning }>();
   private quakesSeen?: Set<string>; // ids of the last list; undefined until the first list (the baseline)
+  /** silent rules: last telegram/message (or when watching started), and the ones silent right now */
+  private heardAt = new Map<string, number>();
+  private silentNow = new Set<string>();
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
 
@@ -408,6 +429,9 @@ export class RuleEngine {
       if (a) this.aircraftRuns.set(r.name, { ...a });
       const s = old.sunInside.get(r.name);
       if (s !== undefined) this.sunInside.set(r.name, s);
+      const h = old.heardAt.get(r.name);
+      if (h !== undefined) this.heardAt.set(r.name, h);
+      if (old.silentNow.has(r.name)) this.silentNow.add(r.name);
       const wr = old.warningRuns.get(r.name);
       if (wr) this.warningRuns.set(r.name, { ids: new Set(wr.ids), last: wr.last });
     }
@@ -594,6 +618,10 @@ export class RuleEngine {
     this.resetBaselines(msg);
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
+      if (r.when.type === "silent" && r.when.ga && telegramSource({ event: ["write", "response"], interface: r.when.interface, ga: r.when.ga }, msg)) {
+        const run = this.heard(r, now);
+        if (run) runs.push(run);
+      }
       if (r.when.type !== "telegram" || !telegramSource(r.when, msg)) continue;
       const ev = this.step(r, msg.value, msg, now.getTime());
       if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
@@ -605,6 +633,10 @@ export class RuleEngine {
   async onMqtt(msg: MqttMessage, now = new Date()) {
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
+      if (r.when.type === "silent" && r.when.topic && topicMatches(r.when.topic, msg.topic)) {
+        const run = this.heard(r, now);
+        if (run) runs.push(run);
+      }
       if (r.when.type !== "mqtt") continue;
       const v = mqttValue(r.when, msg);
       if (v === undefined) continue;
@@ -622,7 +654,41 @@ export class RuleEngine {
       if (r.when.type === "schedule" && resolveTime(r.when.at, now, this.location) === cur && this.hit(r, now, "schedule")) runs.push(this.fire(r));
     for (const { r, ev } of this.priceHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.sunHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.silentHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     await Promise.all(runs);
+  }
+
+  /** A silent rule's source sent something: remember when; a source that was silent is back. */
+  private heard(r: Rule, now: Date): Promise<void> | undefined {
+    const w = r.when as SilentTrigger;
+    const last = this.heardAt.get(r.name) ?? now.getTime();
+    this.heardAt.set(r.name, now.getTime());
+    if (!this.silentNow.delete(r.name)) return;
+    const ev: SilentEvent = { kind: "silent", event: "back", source: (w.ga ?? w.topic)!, since: iso(last), silentFor: fmtDuration(now.getTime() - last) };
+    log.info(`rule "${r.name}": ${ev.source} is back after ${ev.silentFor}`);
+    if ((w.event ?? "silent") !== "back") return void this.note(r, `${ev.source} back after ${ev.silentFor}`, ev);
+    if (this.hit(r, now, ev)) return this.fire(r, ev);
+  }
+
+  /** Silent rules whose source has been quiet for `after` (once per silence). Watching starts at the first tick. */
+  private silentHits(now: Date): { r: Rule; ev: SilentEvent }[] {
+    const t = now.getTime();
+    const out: { r: Rule; ev: SilentEvent }[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "silent") continue;
+      const last = this.heardAt.get(r.name);
+      if (last === undefined) {
+        this.heardAt.set(r.name, t);
+        continue;
+      }
+      if (this.silentNow.has(r.name) || t - last < parseDuration(r.when.after)!) continue;
+      this.silentNow.add(r.name);
+      const ev: SilentEvent = { kind: "silent", event: "silent", source: (r.when.ga ?? r.when.topic)!, since: iso(last), silentFor: fmtDuration(t - last) };
+      log.warn(`rule "${r.name}": nothing from ${ev.source} for ${ev.silentFor}`);
+      if ((r.when.event ?? "silent") === "silent") out.push({ r, ev });
+      else this.note(r, `${ev.source} silent for ${ev.silentFor}`, ev);
+    }
+    return out;
   }
 
   /**

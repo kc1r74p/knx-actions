@@ -291,6 +291,13 @@ rules:
     then:
       - { action: write, ga: 7/3/10, value: "{{value}}" }
 
+  # --- Watchdogs and sequences ---------------------------------------------------------------
+
+  - name: Living room thermostat silent for an hour     # cyclic sending in ETS, e.g. every 10 minutes
+    when: { type: silent, ga: 2/1/1, after: 1h }        # event: back fires on the first telegram after it
+    then:
+      - { action: webhook, url: *ntfy, body: "No data from {{source}} for {{silentFor}}" }
+
   # --- WLED LED stripe ------------------------------------------------------------------------
 
   - name: WLED stripe on/off                  # mirrors the KNX switch object

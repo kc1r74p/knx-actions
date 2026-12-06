@@ -15,6 +15,10 @@ const short = (v: unknown, max = 120) => {
 export function describeEvent(ev?: object): string {
   if (!ev) return "schedule";
   const e = ev as Record<string, any>;
+  if ("kind" in e) {
+    const { kind, ...rest } = e;
+    return `${kind} ${short(rest)}`;
+  }
   if ("ga" in e) return `telegram ${e.ga} ${e.event} ${short(e.value)} from ${e.src}`;
   if ("topic" in e) return `mqtt ${e.topic} ${short(e.payload)}`;
   if ("url" in e) return `http ${e.url} ${short(e.value)}`;

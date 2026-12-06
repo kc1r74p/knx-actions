@@ -1,0 +1,66 @@
+// silent (watchdog), sequence (A then B, multi-tap) and busload triggers.
+import { describe, expect, test } from "bun:test";
+import { RuleEngine, fmtDuration, type KnxTelegram } from "./rules";
+import { validate, type Config, type Rule } from "./config";
+import { mqttTopics } from "./runtime";
+import type { ActionContext } from "./actions";
+
+const tg = (ga: string, value: unknown, event: KnxTelegram["event"] = "write"): KnxTelegram => ({ interface: "house", ga, src: "1.1.5", event, value });
+const at = (min: number, sec = 0) => new Date(Date.UTC(2026, 0, 1, 12, min, sec));
+
+function setup(rules: Rule[]) {
+  const out: unknown[] = [];
+  const ctx: ActionContext = {
+    defaultInterface: "house",
+    write: async (_i, _ga, value) => void out.push(value),
+    read: async () => {},
+    waitFor: async () => null,
+    publish: async () => {},
+  };
+  return { engine: new RuleEngine(rules, ctx), out };
+}
+const say = (text: string) => [{ action: "write" as const, ga: "0/0/1", value: text, dpt: "16.001" }];
+const knx = (rules: unknown[], extra: object = {}): Config => ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules, ...extra }) as Config;
+
+describe("silent", () => {
+  test("fires once after the source went quiet, back fires on the next telegram", async () => {
+    const { engine, out } = setup([
+      { name: "dead", when: { type: "silent", ga: "2/1/1", after: "30m" }, then: say("{{source}} silent {{silentFor}}") },
+      { name: "back", when: { type: "silent", ga: "2/1/1", after: "30m", event: "back" }, then: say("back after {{silentFor}}") },
+    ]);
+    await engine.onTick(at(0)); // watching starts
+    await engine.onTelegram(tg("2/1/1", 21), at(10));
+    await engine.onTelegram(tg("2/1/2", 21), at(20)); // other GA: doesn't count
+    await engine.onTick(at(39));
+    expect(out).toEqual([]);
+    await engine.onTick(at(40));
+    await engine.onTick(at(50)); // still silent: no second alert
+    expect(out).toEqual(["2/1/1 silent 30m"]);
+    await engine.onTelegram(tg("2/1/1", 21.5, "response"), at(55));
+    expect(out).toEqual(["2/1/1 silent 30m", "back after 45m"]);
+  });
+
+  test("a source that never sends counts from the first tick; mqtt topics", async () => {
+    const { engine, out } = setup([{ name: "z", when: { type: "silent", topic: "zigbee2mqtt/+/availability", after: "1h" }, then: say("{{since}}") }]);
+    await engine.onTick(at(0));
+    await engine.onMqtt({ topic: "zigbee2mqtt/door/availability", payload: "online", value: "online" }, at(5));
+    await engine.onTick(at(64));
+    expect(out).toEqual([]);
+    await engine.onTick(at(65));
+    expect(out).toEqual([at(5).toISOString()]);
+  });
+
+  test("fmtDuration", () => {
+    expect([fmtDuration(42_000), fmtDuration(60_000), fmtDuration(3_900_000), fmtDuration(90_000_000), fmtDuration(86_400_000)]).toEqual(["42s", "1m", "1h5m", "1d1h", "1d"]);
+  });
+
+  test("validation and mqtt subscriptions", () => {
+    expect(() => validate(knx([{ name: "r", when: { type: "silent", ga: "2/1/1", after: "1h" }, then: [] }]))).not.toThrow();
+    expect(() => validate(knx([{ name: "r", when: { type: "silent", after: "1h" }, then: [] }]))).toThrow(/needs ga or topic/);
+    expect(() => validate(knx([{ name: "r", when: { type: "silent", ga: "2/1/1", after: "30s" }, then: [] }]))).toThrow(/at least 1m/);
+    expect(() => validate(knx([{ name: "r", when: { type: "silent", topic: "a/b", after: "1h" }, then: [] }]))).toThrow(/needs the top-level "mqtt"/);
+    expect(() => validate({ interfaces: [], rules: [{ name: "r", when: { type: "silent", ga: "2/1/1", after: "1h" }, then: [] }] } as unknown as Config)).toThrow(/needs a KNX interface/);
+    const cfg = knx([{ name: "r", when: { type: "silent", topic: "a/b", after: "1h" }, then: [] }], { mqtt: { url: "mqtt://b" } });
+    expect(mqttTopics(cfg)).toEqual(["a/b"]);
+  });
+});
