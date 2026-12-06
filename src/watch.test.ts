@@ -107,3 +107,24 @@ describe("sequence", () => {
     expect(() => validate(knx([{ ...r, when: { type: "sequence", within: "1s", steps: [{ ga: "1/1/1", topic: "x" }, { ga: "1/1/2" }] } }]))).toThrow(/step 1: give ga or topic/);
   });
 });
+
+describe("busload", () => {
+  test("start above the limit, end when it calmed down (checked on telegrams and ticks)", async () => {
+    const { engine, out } = setup([
+      { name: "storm", when: { type: "busload", above: 2, window: "10s" }, then: say("storm {{rate}}/s") },
+      { name: "calm", when: { type: "busload", above: 2, window: "10s", event: "end" }, then: say("calm") },
+    ]);
+    // 5 telegrams per second: the 21st within 10 s makes 2.1/s
+    for (let i = 0; i < 30; i++) await engine.onTelegram(tg("1/1/1", i % 2 === 0), new Date(Date.UTC(2026, 0, 1, 12, 0, 0, i * 200)));
+    expect(out).toEqual(["storm 2.1/s"]);
+    await engine.onTick(at(1));
+    expect(out).toEqual(["storm 2.1/s", "calm"]);
+  });
+
+  test("validation", () => {
+    expect(() => validate(knx([{ name: "r", when: { type: "busload", above: 20 }, then: [] }]))).not.toThrow();
+    expect(() => validate(knx([{ name: "r", when: { type: "busload" }, then: [] }]))).toThrow(/needs "above"/);
+    expect(() => validate(knx([{ name: "r", when: { type: "busload", above: 5, window: "5m" }, then: [] }]))).toThrow(/1s to 60s/);
+    expect(() => validate(knx([{ name: "r", when: { type: "busload", above: 5, interface: "x" }, then: [] }]))).toThrow(/unknown interface/);
+  });
+});

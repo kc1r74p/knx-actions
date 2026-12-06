@@ -125,6 +125,14 @@ export interface SilentEvent {
   silentFor: string; // "1h5m"
 }
 
+/** A busload trigger fired: telegrams per second went above the limit (start) or back below it (end). */
+export interface BusLoadEvent {
+  kind: "busload";
+  event: "start" | "end";
+  interface: string;
+  rate: number; // telegrams per second over the window
+}
+
 /** A weather trigger fired. */
 export interface WeatherEvent {
   field: string;
@@ -134,7 +142,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -374,6 +382,9 @@ export class RuleEngine {
   private heardAt = new Map<string, number>();
   /** sequence rules: next step to match and when the first one matched */
   private seqs = new Map<string, { next: number; start: number }>();
+  /** received telegram times per interface (last minute), and busload rules currently above their limit */
+  private busTimes = new Map<string, number[]>();
+  private busHigh = new Map<string, boolean>();
   private silentNow = new Set<string>();
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
@@ -621,6 +632,11 @@ export class RuleEngine {
   async onTelegram(msg: KnxTelegram, now = new Date()) {
     this.resetBaselines(msg);
     const runs: Promise<void>[] = [];
+    const times = this.busTimes.get(msg.interface) ?? [];
+    times.push(now.getTime());
+    while (times.length && times[0]! < now.getTime() - 60_000) times.shift();
+    this.busTimes.set(msg.interface, times);
+    for (const { r, ev } of this.busHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const r of this.active()) {
       if (r.when.type === "sequence") {
         const ev = this.advance(r, r.when, (s) => s.ga !== undefined && telegramSource(s, msg) && matchesValue(s, msg.value), now, msg);
@@ -672,6 +688,7 @@ export class RuleEngine {
     for (const { r, ev } of this.priceHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.sunHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.silentHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.busHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     await Promise.all(runs);
   }
 
@@ -697,6 +714,26 @@ export class RuleEngine {
     }
     this.seqs.delete(r.name);
     return { ...ev, took: `${((t - st.start) / 1000).toFixed(1)}s` } as TriggerEvent;
+  }
+
+  /** Busload rules whose rate crossed the limit (checked on each telegram and each minute). */
+  private busHits(now: Date): { r: Rule; ev: BusLoadEvent }[] {
+    const t = now.getTime();
+    const out: { r: Rule; ev: BusLoadEvent }[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "busload") continue;
+      const iface = r.when.interface ?? this.ctx.defaultInterface;
+      const win = parseDuration(r.when.window ?? "10s")!;
+      const n = (this.busTimes.get(iface) ?? []).filter((x) => x > t - win).length;
+      const rate = Math.round((n / (win / 1000)) * 10) / 10;
+      const high = rate > r.when.above;
+      if (high === (this.busHigh.get(r.name) ?? false)) continue;
+      this.busHigh.set(r.name, high);
+      const ev: BusLoadEvent = { kind: "busload", event: high ? "start" : "end", interface: iface, rate };
+      if (high) log.warn(`bus load on ${iface}: ${rate} telegrams/s (rule "${r.name}")`);
+      if ((r.when.event ?? "start") === ev.event) out.push({ r, ev });
+    }
+    return out;
   }
 
   /** A silent rule's source sent something: remember when; a source that was silent is back. */

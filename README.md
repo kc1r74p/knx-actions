@@ -172,7 +172,7 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`)
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
-- [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap)
+- [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Repeat](#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
 
@@ -308,6 +308,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
+| `when` busload | `above` (telegrams per second), `interface`, `window` (`10s`, 1s-60s), `event`: `start` (default) | `end`. See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
@@ -555,6 +556,23 @@ tells "coming in" from "going out", and the same step twice is a double tap.
 - The actions see the last step's event (`{{value}}`, `{{ga}}`, ...) and `{{took}}` (`5.0s`).
 - Double tap: a button set to toggle sends true, then false; leave `value` out of its steps. A normal rule on
   the same button still fires on every single tap.
+
+**`busload`: too many telegrams.** A rule loop (two rules answering each other), a chattering sensor or a
+device with a broken configuration floods the bus. Measured per interface, averaged over `window`:
+
+```yaml
+- name: Telegram storm -> push
+  when: { type: busload, above: 20, window: 10s }          # telegrams per second
+  cooldown: 30m
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Bus load {{rate}}/s on {{interface}}" }
+```
+
+- Counts what arrives at knx-actions (writes, responses, reads; its own telegrams not). Through a tunnel that is
+  what the gateway forwards: with a filtering line coupler, only the lines it lets through.
+- `event: end` fires when the rate is back at or below `above` (checked with each telegram and once a minute).
+  `{{rate}}`, `{{interface}}`.
+- For scale: TP1 carries roughly 40-50 short telegrams per second at most; a calm home has well below 5.
 
 ### Delays and run mode
 

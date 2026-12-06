@@ -276,7 +276,17 @@ export interface SequenceTrigger {
   within: string;
 }
 
+/** Telegrams per second on an interface (own telegrams not counted), averaged over `window`: a rule loop or a broken device. */
+export interface BusLoadTrigger {
+  type: "busload";
+  above: number; // telegrams per second
+  interface?: string; // default: the first interface
+  window?: string; // default "10s", 1s-60s
+  event?: "start" | "end"; // default start
+}
+
 export type Trigger =
+  | BusLoadTrigger
   | SequenceTrigger
   | SilentTrigger
   | SunTrigger
@@ -1165,6 +1175,15 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "busload") {
+      const w = r.when;
+      if (!knx) errs.push(`${where}: ${needsKnx("busload trigger")}`);
+      if (!(typeof w.above === "number" && w.above > 0)) errs.push(`${where}: busload needs "above", telegrams per second like 20`);
+      if (w.interface && !names.has(w.interface)) errs.push(`${where}: unknown interface "${w.interface}"`);
+      const d = parseDuration(w.window ?? "10s");
+      if (!(d !== null && d >= 1000 && d <= 60_000)) errs.push(`${where}: busload window must be a duration from 1s to 60s, like "10s"`);
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: busload event must be start or end`);
     }
     if (r.when?.type === "sequence") {
       const w = r.when;

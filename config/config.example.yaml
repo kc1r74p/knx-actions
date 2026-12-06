@@ -298,6 +298,12 @@ rules:
     then:
       - { action: webhook, url: *ntfy, body: "No data from {{source}} for {{silentFor}}" }
 
+  - name: Telegram storm (rule loop, chattering device) - push
+    when: { type: busload, above: 20, window: 10s }      # telegrams per second on the interface
+    cooldown: 30m
+    then:
+      - { action: webhook, url: *ntfy, body: "Bus load {{rate}}/s on {{interface}}" }
+
   - name: Double tap on the hallway button - garden light off  # steps in order, all within 800ms
     when: { type: sequence, within: 800ms, steps: [{ ga: 1/1/1, value: true }, { ga: 1/1/1, value: true }] }
     then:
