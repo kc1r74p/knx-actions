@@ -300,7 +300,27 @@ export interface CalendarTrigger {
   offset?: string; // "-1h", "+15m"
 }
 
+/** A value of a UPS (top-level `ups`, NUT): onBattery, lowBattery, online, battery.charge, ... Fires like a poll trigger. */
+export interface UpsTrigger extends Pick<Tracking, "for"> {
+  type: "ups";
+  ups: string;
+  field: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** A value of a named source for if.ups. */
+export interface UpsCondition {
+  ups: string;
+  field: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
 export type Trigger =
+  | UpsTrigger
   | CalendarTrigger
   | MoonTrigger
   | BusLoadTrigger
@@ -354,6 +374,7 @@ export interface Conditions {
   unreachable?: string[]; // monitors that must all be down
   moon?: { illumination?: { above?: number; below?: number }; waxing?: boolean }; // lit part of the moon in %
   calendar?: { calendar: string; match?: string }; // an event of that calendar is on now
+  ups?: UpsCondition[]; // UPS values (top-level `ups`)
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
 }
@@ -611,6 +632,13 @@ export interface HolidaysConfig {
   every?: string; // default "1d"
 }
 
+/** A UPS behind a NUT server (upsd). */
+export interface UpsConfig {
+  host: string; // "192.168.1.5" or "192.168.1.5:3493"
+  ups?: string; // NUT name of the UPS, default "ups" (upsc -l lists them)
+  every?: string; // default "5s"
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -637,6 +665,7 @@ export interface Config {
   warnings?: WarningsConfig;
   calendars?: Record<string, CalendarConfig>;
   holidays?: HolidaysConfig;
+  ups?: Record<string, UpsConfig>;
   rules: Rule[];
 }
 
@@ -1026,6 +1055,20 @@ export function validate(cfg: Config): Config {
     if (!((parseDuration(h?.every ?? "1d") ?? 0) >= 3_600_000)) errs.push('holidays.every must be a duration of at least 1h, like "1d"');
   }
 
+  const upsNames = new Set<string>();
+  if (cfg.ups !== undefined) {
+    if (!cfg.ups || typeof cfg.ups !== "object" || Array.isArray(cfg.ups) || !Object.keys(cfg.ups).length)
+      errs.push('ups needs at least one UPS, like { main: { host: "192.168.1.5", ups: "ups" } }');
+    else
+      for (const [name, u] of Object.entries(cfg.ups)) {
+        upsNames.add(name);
+        const where = `ups.${name}`;
+        if (!u || typeof u.host !== "string" || !/^[^\s:]+(:\d{1,5})?$/.test(u.host)) errs.push(`${where}.host must be the NUT server, host or host:port (default port 3493)`);
+        if (u?.ups !== undefined && !(typeof u.ups === "string" && /^[\w.-]+$/.test(u.ups))) errs.push(`${where}.ups must be the UPS name in NUT, like "ups" (upsc -l lists them)`);
+        if (!((parseDuration(u?.every ?? "5s") ?? 0) >= 1000)) errs.push(`${where}.every must be a duration of at least 1s, like "5s"`);
+      }
+  }
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -1241,6 +1284,28 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "ups") {
+      const w = r.when;
+      if (!cfg.ups) errs.push(`${where}: ups trigger needs the top-level "ups" config`);
+      else if (!upsNames.has(w.ups)) errs.push(`${where}: unknown ups "${w.ups}" (not in ups)`);
+      if (!(typeof w.field === "string" && w.field)) errs.push(`${where}: ups trigger needs "field", like onBattery or battery.charge`);
+      checkMatch(w, "ups", (m) => errs.push(`${where}: ${m}`));
+      if (w.for !== undefined) {
+        if (!parseDuration(w.for)) errs.push(`${where}: for must be a duration like "30s"`);
+        if (w.value === undefined && w.above === undefined && w.below === undefined) errs.push(`${where}: for needs value, above or below`);
+      }
+    }
+    if (r.if?.ups !== undefined) {
+      if (!cfg.ups) errs.push(`${where}: if.ups needs the top-level "ups" config`);
+      if (!Array.isArray(r.if.ups)) errs.push(`${where}: if.ups must be a list like [{ ups: main, field: onBattery, value: true }]`);
+      else
+        for (const c of r.if.ups) {
+          if (!c || !upsNames.has(c.ups)) errs.push(`${where}: if.ups: unknown ups "${c?.ups}" (not in ups)`);
+          if (!c || !(typeof c.field === "string" && c.field)) errs.push(`${where}: if.ups needs "field"`);
+          else if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.ups ${c.field} needs value, above or below`);
+          if (c) checkMatch(c, `if.ups ${c.field}`, (m) => errs.push(`${where}: ${m}`));
+        }
     }
     if (r.when?.type === "calendar") {
       const w = r.when;

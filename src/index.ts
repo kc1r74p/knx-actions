@@ -74,6 +74,9 @@ gauge("kp_index", "Planetary K index (top-level space).", () => (rt.space?.value
 gauge("warnings_active", "Active official warnings by severity (top-level warnings).", () =>
   rt.warnings ? ["minor", "moderate", "severe", "extreme", "unknown"].map((severity) => [{ severity }, rt.warnings!.warnings.filter((w) => w.severity === severity).length]) : [],
 );
+gauge("ups_on_battery", "1 while the UPS runs on battery (top-level ups, NUT).", () =>
+  [...(rt.ups?.values ?? [])].flatMap(([ups, v]) => (typeof v.onBattery === "boolean" ? [[{ ups }, v.onBattery ? 1 : 0]] : [])),
+);
 gauge("dry_run", "1 while dryRun is on (actions are logged, not sent).", () => [[{}, rt.config.dryRun ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(rt.engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
@@ -156,6 +159,7 @@ const server = Bun.serve({
         else if (typeof b?.monitor === "string" && (b.event === "down" || b.event === "up"))
           run = rt.engine.onMonitor({ monitor: b.monitor, event: b.event, reason: "simulated", downFor: b.event === "up" ? "0s" : undefined, since: new Date().toISOString() });
         else if (b?.space && typeof b.space === "object") run = rt.engine.onSpace(b.space);
+        else if (typeof b?.ups === "string" && b.values && typeof b.values === "object") run = rt.engine.onSource("ups", b.ups, b.values);
         else if (Array.isArray(b?.warnings))
           run = rt.engine.onWarnings(b.warnings.map((w: any, i: number) => ({ id: `sim-${i}`, source: "nws", severity: "severe", event: "Simulated warning", headline: "Simulated warning", ...w })));
         else if (Array.isArray(b?.earthquakes))
@@ -166,7 +170,7 @@ const server = Bun.serve({
           return Response.json(
             {
               error:
-                'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)',
+                'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)',
             },
             { status: 400 },
           );
@@ -194,6 +198,7 @@ const server = Bun.serve({
         ...(rt.warnings && { warnings: rt.warnings.status() }),
         ...(rt.calendars && { calendars: rt.calendars.status() }),
         ...(rt.holidays && { holidays: rt.holidays.status() }),
+        ...(rt.ups && { ups: rt.ups.status() }),
         ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
         ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: rt.config.rules.map((r) => ({
@@ -229,6 +234,7 @@ const shutdown = async () => {
   rt.warnings?.stop();
   rt.calendars?.stop();
   rt.holidays?.stop();
+  rt.ups?.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

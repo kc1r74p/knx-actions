@@ -155,6 +155,14 @@ export interface CalendarEvent {
   location?: string;
 }
 
+/** A ups (or other named source) trigger fired. */
+export interface SourceEvent {
+  kind: "ups";
+  name: string; // the UPS
+  field: string;
+  value: unknown;
+}
+
 /** A weather trigger fired. */
 export interface WeatherEvent {
   field: string;
@@ -164,7 +172,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -224,6 +232,8 @@ export interface FeedLookups {
   space?: (field: string) => number | undefined;
   warnings?: () => Warning[] | undefined;
   calendar?: (name: string) => Occurrence[] | undefined;
+  /** A value of a named source (a UPS); undefined when unknown. */
+  source?: (kind: "ups", name: string, field: string) => unknown;
   /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
   publicHoliday?: (day: string) => string | undefined;
   schoolHoliday?: (day: string) => string | undefined;
@@ -307,6 +317,11 @@ export function conditionFailure(
     const m = moonNow(now);
     if (c.moon.illumination && !matchesValue(c.moon.illumination, m.illumination)) return `moon ${m.illumination} % lit (want ${want(c.moon.illumination)})`;
     if (c.moon.waxing !== undefined && m.waxing !== c.moon.waxing) return `moon is ${m.waxing ? "waxing" : "waning"}`;
+  }
+  for (const u of c.ups ?? []) {
+    const v = feeds?.source?.("ups", u.ups, u.field);
+    if (v === undefined) return `ups ${u.ups} ${u.field} unknown`;
+    if (!matchesValue(u, v)) return `ups ${u.ups} ${u.field} is ${JSON.stringify(v)} (want ${want(u)})`;
   }
   if (c.calendar) {
     const list = feeds?.calendar?.(c.calendar.calendar);
@@ -456,6 +471,7 @@ export class RuleEngine {
         space: (f) => this.ctx.space?.(f),
         warnings: () => this.ctx.warnings?.(),
         calendar: (n) => this.ctx.calendar?.(n),
+        source: (k, n, f) => this.ctx.source?.(k, n, f),
         publicHoliday: (d) => this.ctx.publicHoliday?.(d),
         schoolHoliday: (d) => this.ctx.schoolHoliday?.(d),
       },
@@ -982,6 +998,27 @@ export class RuleEngine {
       } else if (st.ids.size && !hits.length && st.last) {
         if (this.hit(r, now, ev(st.last, "end"))) runs.push(this.fire(r, ev(st.last, "end")));
       }
+    }
+    await Promise.all(runs);
+  }
+
+  /** Fresh values of a named source (a UPS): its rules fire on edges like poll triggers (first values = baseline). */
+  async onSource(kind: "ups", name: string, values: Record<string, unknown>, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== kind || r.when.ups !== name) continue;
+      const w = r.when;
+      const v = values[w.field];
+      if (v === undefined) continue;
+      const prev = this.weatherStates.get(r.name) ?? { known: false, matched: false };
+      const step = pollStep(w as unknown as WeatherTrigger, prev, v, now.getTime());
+      this.weatherStates.set(r.name, step.state);
+      const ev: SourceEvent = { kind, name, field: w.field, value: v };
+      if (!step.fire) {
+        if (!prev.known) this.note(r, `baseline ${j(v)}`, ev);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
   }

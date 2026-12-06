@@ -182,6 +182,7 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
   [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table),
   [Calendars and holidays](#calendars-and-holidays) (ICS calendars, waste pickup, vacation, public and school holidays)
 - *Energy:* [Grid monitor](#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
+  [UPS](#ups-nut) (on battery, battery low, from a NUT server),
   [Electricity prices](#electricity-prices) (cheapest hours: energy-charts, aWATTar, Tibber),
   [Renewable share](#renewable-share-green-hours) (greenest hours of the grid)
 - *Weather and nature:* [Weather and forecast](#weather-and-forecast) (storm, rain, PV forecast, air quality, pollen),
@@ -309,16 +310,18 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
+| `when` ups | `ups`, `field` (`onBattery`, `battery.charge`, ...), `value` / `above` / `below`, `for`. See [UPS](#ups-nut). |
 | `when` calendar | `calendar`, `match`, `event`: `start` (default) | `end`, `offset` (`"-12h"`). See [Calendars](#calendars-and-holidays). |
 | `when` moon | `phase`: `new` | `first-quarter` | `full` | `last-quarter`. See [the moon](#aurora-and-the-iss). |
 | `when` busload | `above` (telegrams per second), `interface`, `window` (`10s`, 1s-60s), `event`: `start` (default) | `end`. See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
+| `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
 | `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
 | `holidays` | `country`, `region`, `school`, `every` (`1d`). See [Calendars and holidays](#calendars-and-holidays). |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
@@ -918,6 +921,42 @@ value (`voltage: [360, 440]`). Measuring at the meter, voltage drop inside the h
   e.g. `12m 5s`, on the first event after an outage), `{{since}}`.
 - `/status` shows `grid`: state, since when, the reason, the limits in use, each check's last value and status
   (`ok` / `off` / `fail` / `unknown`), and while waiting to come back, `upInSeconds`.
+
+### UPS (NUT)
+
+A UPS that a NAS, a Raspberry Pi or Home Assistant already watches with [NUT](https://networkupstools.org)
+(Network UPS Tools) can drive rules too: knx-actions asks the NUT server (`upsd`, TCP 3493) for its values.
+
+```yaml
+ups:
+  rack: { host: 192.168.1.5, ups: ups, every: 5s }       # Synology: enable "network UPS server"; ups name: "ups"
+
+rules:
+  - name: On battery for 1 minute -> shed loads
+    when: { type: ups, ups: rack, field: onBattery, value: true, for: 1m }
+    then:
+      - { action: write, ga: 7/3/1, value: false }            # heating rod off
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "On battery, {{value}}" }
+
+  - name: Battery below 30 % while on battery -> NAS shutdown, push
+    when: { type: ups, ups: rack, field: battery.charge, below: 30 }
+    if: { ups: [{ ups: rack, field: onBattery, value: true }] }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "UPS at {{value}} %" }
+```
+
+- Fields: every NUT variable of the UPS (`battery.charge` %, `battery.runtime` s, `ups.load` %, `input.voltage`,
+  `ups.status`, ...; `upsc <ups>@<host>` lists them), plus `onBattery`, `online` and `lowBattery` (true/false
+  from `ups.status`). Numbers come as numbers.
+- The trigger works like a poll trigger: the first value is the baseline, it fires when the value enters the range
+  (or changes, without `value`/`above`/`below`); `for` waits until it held that long. `{{name}}`,
+  `{{field}}`, `{{value}}`.
+- `if.ups: [{ ups, field, value? | above? | below? }]`. A NUT server that doesn't answer makes the values unknown:
+  conditions on them don't hold, and the next answer is compared with the last known value.
+- Synology / QNAP: enable the network UPS server and allow knx-actions' IP. Most NUT setups allow reading
+  without a login; knx-actions only reads.
+- Next to the [grid monitor](#grid-monitor-power-outages): the UPS knows about an outage the moment it switches
+  over, and its battery state tells how long you have.
 
 ### Electricity prices
 

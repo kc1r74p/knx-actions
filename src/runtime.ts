@@ -18,6 +18,7 @@ import { Monitors } from "./monitor";
 import { AircraftFeed } from "./aircraft";
 import { CalendarFeed } from "./calendar";
 import { HolidayFeed } from "./holidays";
+import { UpsMonitor } from "./ups";
 
 export interface Runtime {
   config: Config;
@@ -36,6 +37,7 @@ export interface Runtime {
   warnings?: WarningFeed;
   calendars?: CalendarFeed;
   holidays?: HolidayFeed;
+  ups?: UpsMonitor;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
 }
@@ -135,6 +137,8 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   const calendars = keepOrMake(prev?.calendars, !!cfg.calendars, same("calendars"), () => new CalendarFeed(cfg.calendars!));
   const holidays = keepOrMake(prev?.holidays, !!cfg.holidays, same("holidays"), () => new HolidayFeed(cfg.holidays!));
 
+  const ups = keepOrMake(prev?.ups, !!cfg.ups, same("ups"), () => new UpsMonitor(cfg.ups!, (name, values) => void shared.current().onSource("ups", name, values)));
+
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
     write: (...a) => hub.write(...a),
@@ -154,6 +158,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     space: (field) => space?.values[field],
     warnings: () => warnings?.warnings,
     calendar: (name) => calendars?.occurrences.get(name),
+    source: (_kind, name, field) => ups?.values.get(name)?.[field],
     publicHoliday: (day) => holidays?.publicHoliday(day),
     schoolHoliday: (day) => holidays?.schoolHoliday(day),
     dryRun: cfg.dryRun === true,
@@ -171,5 +176,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, fresh };
 }
