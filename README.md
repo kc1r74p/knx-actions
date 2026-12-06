@@ -407,6 +407,10 @@ Sun times need `location` and follow the seasons; they're computed for each day 
 `/status` shows today's values. Near the poles a sun event may not happen on some days: a schedule then
 doesn't fire, and a `between` using it counts as not met.
 
+**Daylight saving time:** a schedule runs at most once per day. A time in the hour the clock skips (spring, e.g.
+02:30 in Europe) runs at the first minute after the jump; in the hour that repeats (autumn) it runs the first time
+only. `between`, `days` and dates follow the local clock; durations (`delay`, `for`, `cooldown`) are real time.
+
 **Dates and seasons** narrow a rule to part of the year:
 
 ```yaml
