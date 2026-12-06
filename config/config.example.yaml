@@ -25,6 +25,10 @@ vars:
   inverter: &inverter { host: 192.168.1.70, unit: 3 }      # PV inverter, Modbus TCP (port 502)
 
 # KNX/IP interfaces to listen to and send through.
+# One interface covers all lines of an installation (indoor and outdoor lines behind line couplers) if it sits on
+# the main line or is an IP router: couplers only pass the group addresses in their filter tables, so an interface
+# on an indoor line misses outdoor GAs that no device on its own line uses. README: "Lines, couplers and more than
+# one interface".
 interfaces:
   - name: house
     host: 192.168.1.10                        # IP or hostname of the KNX/IP interface
@@ -34,6 +38,10 @@ interfaces:
     # secure:
     #   keyring: /secrets/knx/project.knxkeys
     #   keyringPassword: ${KNX_KEYRING_PASSWORD}
+  # A second interface only for a separate installation (own bus, not coupled), e.g. a garage or a second building.
+  # Pick it with "interface: garage" in triggers, if.state and actions (default: the first interface).
+  # - name: garage
+  #   host: 192.168.1.11
 
 # Optional MQTT broker: mqtt triggers, mqtt actions, and mirroring the bus to knx/<interface>/<ga>.
 mqtt:

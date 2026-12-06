@@ -99,6 +99,9 @@ Details and options: [cli/README.md](cli/README.md).
   IP routers offer tunnel slots too, so no special hardware is needed. (Routing via multicast is an alternative
   for IP routers, not a requirement.)
   - For **KNX Secure**: a secure-capable gateway and the keyring export (`.knxkeys`) from ETS.
+  - **Where it sits matters:** line couplers only pass the group addresses in their filter tables. Put the interface
+    on the main line (or use an IP router as coupler), so it sees the outdoor and other lines too. See
+    [lines and couplers](#lines-couplers-and-more-than-one-interface).
 - **A host that runs containers**, always on (rules only fire while it runs):
   - Docker with Compose (a mini PC, NAS or Raspberry Pi is plenty: the default limits are 256 MiB RAM and 10m CPU), or
   - a Kubernetes cluster with Helm 3 (exactly one replica, see [Deploy](#deploy)), or
@@ -236,6 +239,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, Prometheus `/metrics`
 - [Env](#env): environment variables
 - [Deploy](#deploy): Docker Compose, Helm, released images
+- [Lines, couplers and more than one interface](#lines-couplers-and-more-than-one-interface): indoor/outdoor lines, where the interface goes
 - [Proxies, port forwards and tunnels](#proxies-port-forwards-and-tunnels): reaching a gateway that isn't next door
 - [Caveats](#caveats-poc): known limits of this PoC
 - [Maintenance](#maintenance): dependency updates, releases, cleanup
@@ -2794,6 +2798,31 @@ settings, or add an `imagePullSecret` to pull them.
 Keep a single replica: KNX interfaces have few tunnel slots, and two instances would double every action.
 There is no leader election or failover, so a restart or a failed node means no rules run until the pod is back.
 See the [scope note](#caveats-poc) before using it for anything critical.
+
+### Lines, couplers and more than one interface
+
+Most homes are one KNX installation with several lines: indoor lines and an outdoor line (garden, facade, weather
+station), each behind a line coupler on the main line. The outdoor line gets its own coupler so a bus cable in
+the garden isn't a way into the whole house. **One interface is enough** for all of them, if it sits in the right
+place:
+
+| Interface on | Sees |
+| --- | --- |
+| the main line, or an IP router working as line/area coupler | everything the couplers pass up to the main line: all lines, as linked in ETS |
+| an indoor line (e.g. 1.1) | its own line, plus only those group addresses that a device **on 1.1** also uses: a weather station GA that only knx-actions reads is blocked by the coupler of 1.1 |
+
+- **Symptom of a blocking coupler:** a rule on an outdoor GA never fires, `/trace` shows nothing for it, and the
+  value never shows up in `/status` (`state`). ETS's group monitor through the same interface shows the same gap.
+- **Fixes:** move the tunnel to the main line / an IP router; or in ETS let that coupler pass group telegrams
+  (its group telegram setting "route" / "transmit all" instead of "filter"; the name varies by vendor), or link the GA to an object of a device on that line so ETS puts it
+  in the filter table. Writes from knx-actions to outdoor actuators pass, because the actuator's line uses the GA.
+- **A second interface** only makes sense for a **separate installation**: a garage, barn or second building with its
+  own bus and no coupling to the main one. Add it under `interfaces` and pick it with `interface:` in triggers,
+  conditions and actions; telegram-triggered actions default to the interface the telegram came from, schedules
+  and other triggers to the first one.
+- **Don't** put an extra interface on the outdoor line just to get around its coupler: that interface (and its
+  network) would be reachable from the garden. For outdoor devices, use the coupler's filter and, where the
+  devices support it, KNX Data Secure ([KNX Secure](#knx-secure)).
 
 ### Proxies, port forwards and tunnels
 
