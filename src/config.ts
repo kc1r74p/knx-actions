@@ -69,7 +69,14 @@ export interface Tracking {
   increase?: number | IncreaseRange;
   since?: { ga: string; interface?: string; value?: unknown };
   for?: string;
+  /** Rate of change: fire when the value rose (rise) or fell (drop) by at least this much within `within`. */
+  rise?: number;
+  drop?: number;
+  within?: string;
 }
+
+/** rise/drop set on a trigger. */
+export const isRate = (t: Tracking) => t.rise !== undefined || t.drop !== undefined;
 
 /** Fires when a matching telegram arrives. All fields optional = match everything. */
 export interface TelegramTrigger extends Tracking {
@@ -684,9 +691,16 @@ function checkIncrease(i: unknown, err: (m: string) => void) {
 
 function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => void) {
   const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
-  const tracked = t.increase !== undefined || t.for !== undefined;
-  if (tracked && t.type === "telegram" && !t.ga) err("increase/for need a single source: set ga");
-  if (tracked && t.type === "mqtt" && /[+#]/.test(t.topic ?? "")) err("increase/for need a single source: a topic without + or #");
+  const tracked = t.increase !== undefined || t.for !== undefined || isRate(t);
+  if (tracked && t.type === "telegram" && !t.ga) err("increase/for/rise/drop need a single source: set ga");
+  if (tracked && t.type === "mqtt" && /[+#]/.test(t.topic ?? "")) err("increase/for/rise/drop need a single source: a topic without + or #");
+  if (isRate(t)) {
+    if (t.rise !== undefined && t.drop !== undefined) err("give rise or drop, not both (two rules for both directions)");
+    for (const k of ["rise", "drop"] as const) if (t[k] !== undefined && !(typeof t[k] === "number" && t[k] > 0)) err(`${k} must be a number > 0, e.g. 2 (°C)`);
+    if (!((parseDuration(t.within ?? "") ?? 0) >= 1000)) err('rise/drop need "within", a duration like "5m"');
+    if (hasCond || t.increase !== undefined || t.for !== undefined) err("rise/drop can't be combined with value/above/below, increase or for");
+    if (t.type === "weather" || t.type === "space") err(`${t.type} triggers don't support rise/drop`);
+  } else if (t.within !== undefined) err("within only works together with rise or drop");
   if (t.increase !== undefined) {
     checkIncrease(t.increase, err);
     if (hasCond) err("increase can't be combined with value/above/below");

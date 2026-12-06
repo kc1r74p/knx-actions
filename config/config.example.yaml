@@ -141,6 +141,8 @@ groupAddresses:
   1/3/1:  { name: Doorbell,                   dpt: "1.001" }
   2/3/1:  { name: Roof window contact,        dpt: "1.019" }
   2/1/1:  { name: Living room temperature,    dpt: "9.001" }
+  2/1/5:  { name: Bedroom temperature,        dpt: "9.001" }
+  2/1/6:  { name: Bedroom heating enable,     dpt: "1.001" }
   3/1/1:  { name: Blinds living room,         dpt: "1.008" }
   3/2/1:  { name: Awning terrace,             dpt: "1.008" }
   4/1/1:  { name: Living room dimmer,         dpt: "5.001" }
@@ -278,6 +280,11 @@ rules:
     when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # under 5 W for 3 minutes
     then:
       - { action: webhook, url: *ntfy, body: "Washing machine is done" }
+
+  - name: Bedroom 2 °C colder within 5 minutes - window open, heating off
+    when: { type: telegram, ga: 2/1/5, drop: 2, within: 5m }  # rise: the other way; {{change}} = the difference
+    then:
+      - { action: write, ga: 2/1/6, value: false }
 
   - name: PV power to KNX display             # without above/below: fires whenever the value changes
     when: { type: modbus, <<: *inverter, kind: input, register: 30775, format: int32, every: 1m }

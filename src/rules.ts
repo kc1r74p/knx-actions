@@ -10,6 +10,7 @@ import { sunMatches, sunPosition } from "./sun";
 import {
   increaseRange,
   isPollTrigger,
+  isRate,
   isValueTrigger,
   parseDuration,
   type Conditions,
@@ -121,7 +122,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake) & { increase?: number; baseline?: number };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake) & { increase?: number; baseline?: number; change?: number; fromValue?: number };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -299,7 +300,7 @@ export const pollValue = (t: PollTrigger | WeatherTrigger, polled: unknown) => (
 export function pollStep(t: PollTrigger | WeatherTrigger, prev: PollState, polled: unknown, now = Date.now()): { fire: boolean; state: PollState } {
   const v = pollValue(t, polled);
   if (v === undefined) return { fire: false, state: prev }; // field missing in this response: skip it
-  if (t.increase !== undefined) return { fire: !prev.known || !Bun.deepEquals(prev.value, v), state: { known: true, matched: true, value: v } };
+  if (t.increase !== undefined || isRate(t)) return { fire: !prev.known || !Bun.deepEquals(prev.value, v), state: { known: true, matched: true, value: v } };
   const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
   const matched = !hasCond || matchesValue(t, v);
   if (!prev.known) return { fire: false, state: { known: true, matched, value: v, done: matched } };
@@ -321,6 +322,7 @@ interface Track {
   event?: TriggerEvent; // for: latest matching event, handed to the actions
   baseline?: number; // increase: starting point
   last?: number; // increase: latest value seen
+  samples?: { t: number; v: number }[]; // rise/drop: values seen within `within`
 }
 
 /** Per price block rule: the window it is in and the block picked there. */
@@ -445,9 +447,10 @@ export class RuleEngine {
    * One value for a rule's trigger source. Plain triggers: fire if it matches. `for`: start/cancel the
    * timer. `increase`: count. Returns the event to fire with, or null.
    */
-  private step(r: Rule, v: unknown, ev: TriggerEvent): TriggerEvent | null {
+  private step(r: Rule, v: unknown, ev: TriggerEvent, now = Date.now()): TriggerEvent | null {
     const w = r.when as ValueTrigger;
     if (w.increase !== undefined) return this.count(r, w.increase, v, ev);
+    if (isRate(w)) return this.rate(r, w, v, ev, now);
     if (w.for === undefined) {
       if (matchesValue(w, v)) return ev;
       this.note(r, `no match: value ${j(v)}`, ev);
@@ -506,10 +509,34 @@ export class RuleEngine {
     return { ...ev, increase: round(inc), baseline: t.baseline };
   }
 
-  /** After a rule with `increase` fired: the current value is the new starting point. */
+  /**
+   * rise/drop: fire when the value is at least `rise` above the lowest (or `drop` below the highest) value seen
+   * within `within`. The first value is the baseline; after firing, counting starts again from the current value.
+   */
+  private rate(r: Rule, w: ValueTrigger, v: unknown, ev: TriggerEvent, now: number): TriggerEvent | null {
+    if (typeof v !== "number") return null;
+    const t = this.track(r);
+    const win = parseDuration(w.within!)!;
+    const s = (t.samples ?? []).filter((x) => now - x.t <= win);
+    s.push({ t: now, v });
+    t.samples = s;
+    const vals = s.map((x) => x.v);
+    const from = w.rise !== undefined ? Math.min(...vals) : Math.max(...vals);
+    const change = round(v - from);
+    const need = w.rise ?? w.drop!;
+    if (Math.abs(change) < need || (w.rise !== undefined ? change < 0 : change > 0)) {
+      this.note(r, `${w.rise !== undefined ? "rise" : "drop"} ${round(Math.abs(change))} of ${need} within ${w.within}`, ev);
+      return null;
+    }
+    return { ...ev, change, fromValue: from };
+  }
+
+  /** After a rule with `increase` fired: the current value is the new starting point (rise/drop: the only sample). */
   private moveBaseline(r: Rule) {
     const t = this.tracks.get(r.name);
     if (t && t.last !== undefined) t.baseline = t.last;
+    const last = t?.samples?.at(-1);
+    if (t && last) t.samples = [last];
   }
 
   /** `since` telegrams reset the starting point of increase rules to the current meter value. */
@@ -535,7 +562,7 @@ export class RuleEngine {
       return false;
     }
     if (!this.acquire(r, now, ev)) return false;
-    if (isValueTrigger(r.when) && r.when.increase !== undefined) this.moveBaseline(r);
+    if (isValueTrigger(r.when) && (r.when.increase !== undefined || isRate(r.when))) this.moveBaseline(r);
     return true;
   }
 
@@ -568,7 +595,7 @@ export class RuleEngine {
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
       if (r.when.type !== "telegram" || !telegramSource(r.when, msg)) continue;
-      const ev = this.step(r, msg.value, msg);
+      const ev = this.step(r, msg.value, msg, now.getTime());
       if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
@@ -581,7 +608,7 @@ export class RuleEngine {
       if (r.when.type !== "mqtt") continue;
       const v = mqttValue(r.when, msg);
       if (v === undefined) continue;
-      const ev = this.step(r, v, msg);
+      const ev = this.step(r, v, msg, now.getTime());
       if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
@@ -867,7 +894,12 @@ export class RuleEngine {
     if (rule.enabled === false || !isPollTrigger(rule.when)) return;
     const w = rule.when;
     // pollStep did the edge/for logic; increase is counted here like for telegrams
-    const fireEv = w.increase !== undefined ? this.count(rule, w.increase, pollValue(w, ev.value), ev) : ev;
+    const fireEv =
+      w.increase !== undefined
+        ? this.count(rule, w.increase, pollValue(w, ev.value), ev)
+        : isRate(w)
+          ? this.rate(rule, w, pollValue(w, ev.value), ev, now.getTime())
+          : ev;
     if (fireEv && this.hit(rule, now, fireEv)) await this.fire(rule, fireEv);
   }
 

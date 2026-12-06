@@ -171,7 +171,7 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
 
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`)
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
-- [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
+- [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Repeat](#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
 
@@ -293,7 +293,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `interfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
-| `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` ([energy counters and durations](#energy-counters-and-durations)) |
+| `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` / `rise` / `drop` + `within` ([energy counters and durations](#energy-counters-and-durations)) |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
@@ -401,7 +401,7 @@ when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact
 
 Switch actuators with energy metering (MDT, Gira, ABB, Theben and others) send per channel the **power**
 (DPT 14.056, W), an **energy meter** (DPT 13.010 Wh / 13.013 kWh, a counter that only goes up) and often the
-current. `above`/`below` work on power right away. For the counter and for "how long", triggers have three options:
+current. `above`/`below` work on power right away. For the counter, for "how long" and for "how fast", triggers have these options:
 
 | Option | Fires |
 | --- | --- |
@@ -409,6 +409,7 @@ current. `above`/`below` work on power right away. For the counter and for "how 
 | `increase: { min: 500, max: 5000 }` | the same with a **plausibility limit**: a rise past `max` (a bogus value, a replaced meter) restarts counting from there instead of firing |
 | `since: { ga, value? }` | with `increase`: **restart counting** when this telegram arrives, e.g. the channel switching on |
 | `for: 3m` | with `value`/`above`/`below`: once the value has **stayed in the range** that long |
+| `drop: 2` + `within: 5m` | the value **fell by at least 2** within 5 minutes (from the highest value in that time); `rise` the other way |
 
 ```yaml
 - name: Every kWh of the heat pump -> log it
@@ -434,6 +435,16 @@ current. `above`/`below` work on power right away. For the counter and for "how 
   when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # channel power, W (DPT 14.056)
   then:
     - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washing machine is done" }
+
+- name: Bedroom 2 °C colder within 5 minutes -> window open, heating off
+  when: { type: telegram, ga: 2/1/5, drop: 2, within: 5m }  # room temperature (DPT 9.001)
+  then:
+    - { action: write, ga: 2/1/6, value: false }
+
+- name: Water meter running for an hour -> leak?
+  when: { type: mqtt, topic: watermeter/total, rise: 150, within: 1h }   # liters
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "{{change}} l in one hour: leak?" }
 ```
 
 For heaters, also set a **maximum on-time in the actuator channel** (most switch actuators have one): it
@@ -461,7 +472,16 @@ still switches off if the meter stops sending or knx-actions is down. See [safet
 - The actions see the latest value in the range as `{{value}}`.
 - Plain triggers without `for` keep firing on every matching telegram.
 
-**Both**
+**`rise` / `drop`**
+
+- Compares each new value with the lowest (`rise`) or highest (`drop`) value seen within `within`.
+  `{{change}}` is the difference (negative for `drop`), `{{fromValue}}` the value it is measured from.
+- The first value is the baseline. After firing, counting starts again from the current value; if conditions or a
+  cooldown stop the rule, the values stay, so it fires on the next one that passes them.
+- Can't be combined with `value`/`above`/`below`, `increase` or `for`. Values that come rarely (every
+  10 minutes) can't show a drop within 5 minutes: make the device send on change.
+
+**All of them**
 
 - Need a single source: a `ga` (telegram), a topic without wildcards (MQTT). They also work on `http` and
   `modbus` triggers, e.g. an energy meter read over Modbus, with `for` resolved at each poll.

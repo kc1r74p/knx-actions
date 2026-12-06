@@ -183,3 +183,42 @@ describe("validation", () => {
     expect(() => validate(cfg({ type: "telegram", ga: "7/5/3", below: 5, for: "soon" }))).toThrow(/for must be a duration/);
   });
 });
+
+describe("rise / drop", () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 0, 1, 12, min));
+  test("drop: fires when the value fell enough within the window; {{change}} and {{fromValue}}", async () => {
+    const r = rule({ type: "telegram", ga: "2/1/5", drop: 2, within: "5m" });
+    r.then = [{ action: "write", ga: "0/0/1", value: "{{fromValue}}{{change}}", dpt: "16.001" }];
+    const { engine, writes } = setup([r]);
+    // 21.5 -> 20.0 in 6 min: too slow (21.5 left the window); 20.0 -> 17.8 in 3 min: fires
+    for (const [m, v] of [[0, 21.5], [3, 20.8], [6, 20.0], [7, 19.5], [9, 17.8], [10, 17.0]] as const) await engine.onTelegram(tg("2/1/5", v), at(m));
+    expect(writes).toEqual(["20-2.2"]); // highest within 5 min of min 9 is 20.0 (min 6); after firing it counts from 17.8
+  });
+
+  test("rise: a falling value never fires, the first value is the baseline", async () => {
+    const r = rule({ type: "telegram", ga: "2/1/5", rise: 1, within: "10m" });
+    r.then = [{ action: "write", ga: "0/0/1", value: "{{change}}", dpt: "14.000" }];
+    const { engine, writes } = setup([r]);
+    for (const [m, v] of [[0, 30], [1, 25], [2, 24], [3, 25.5], [4, 26]] as const) await engine.onTelegram(tg("2/1/5", v), at(m));
+    expect(writes).toEqual([1.5]); // from 24 (lowest) to 25.5
+  });
+
+  test("polls hand every value on", async () => {
+    const t: PollTrigger = { type: "modbus", host: "h", register: 0, every: "1m", rise: 100, within: "1h" };
+    const r = rule(t, { then: [{ action: "write", ga: "0/0/1", value: "{{change}}", dpt: "14.000" }] });
+    const { engine, writes } = setup([r]);
+    for (const [m, v] of [[0, 1000], [1, 1050], [2, 1120]] as const) await engine.onPoll(r, { host: "h", unit: 1, register: 0, value: v }, at(m));
+    expect(writes).toEqual([120]);
+  });
+
+  test("validation", () => {
+    const cfg = (when: unknown): Config => ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then: [] }] }) as Config;
+    expect(() => validate(cfg({ type: "telegram", ga: "2/1/5", drop: 2, within: "5m" }))).not.toThrow();
+    expect(() => validate(cfg({ type: "telegram", ga: "2/1/5", drop: 2 }))).toThrow(/need "within"/);
+    expect(() => validate(cfg({ type: "telegram", ga: "2/1/5", drop: 2, rise: 1, within: "5m" }))).toThrow(/rise or drop, not both/);
+    expect(() => validate(cfg({ type: "telegram", ga: "2/1/5", drop: -1, within: "5m" }))).toThrow(/drop must be a number > 0/);
+    expect(() => validate(cfg({ type: "telegram", ga: "2/1/5", drop: 1, within: "5m", below: 3 }))).toThrow(/can't be combined/);
+    expect(() => validate(cfg({ type: "telegram", ga: "2/1/5", within: "5m" }))).toThrow(/within only works together/);
+    expect(() => validate(cfg({ type: "telegram", drop: 1, within: "5m" }))).toThrow(/single source/);
+  });
+});
