@@ -137,6 +137,7 @@ Details and options: [cli/README.md](cli/README.md).
 - [Grid monitor](#grid-monitor-power-outages): `grid` trigger and `if.grid`, power outages, out-of-spec voltage/frequency per region, a stable return
 - [Electricity prices](#electricity-prices): `price` trigger and `if.price`, the cheapest hours from energy-charts, aWATTar or Tibber
 - [Weather and forecast](#weather-and-forecast): `weather` trigger and `if.weather`, storm, rain, PV forecast from Open-Meteo
+- [Reachability](#reachability-internet-servers): `reachable` trigger and `if.reachable`, internet or a server down / back
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
 - [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
@@ -231,12 +232,14 @@ rules:
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
 | `when` price | `cheapest` / `expensive` (a duration, `15m`-`24h`) + `within` (`[time, time]`, default the whole day), or `below` / `above` (per kWh); `event`: `start` (default) \| `end`. See [Electricity prices](#electricity-prices). |
 | `when` weather | `field` (e.g. `gusts`, `nextHour.rainChance`, `today.pv`), `value` / `above` / `below`, `for`. See [Weather and forecast](#weather-and-forecast). |
+| `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
 | `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)). All must hold. |
 | `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
 | `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
 | `weather` | `every` (`15m`), `pv` (`kwp`, `factor` `0.8`), `url`. Needs `location`. See [Weather and forecast](#weather-and-forecast). |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
+| `monitors` | name → `targets` (`host:port` or `http(s)://` URLs), `every` (`30s`), `timeout` (`5s`), `downAfter` (`1m`), `upAfter` (`30s`). See [Reachability](#reachability-internet-servers). |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -624,6 +627,62 @@ weather:
   for planning to the kWh. Tune `factor` against what your inverter reports.
 - Open-Meteo's free API is for non-commercial use (see their terms); `url` points to a self-hosted instance
   or a paid plan. `/status` shows the latest values (`weather`).
+
+### Reachability (internet, servers)
+
+Watch whether the **internet** or a **server** (NAS, router, home server, a website) can be reached, and react
+when it goes down or comes back. For example, a WLED strip blinks red while the internet is down.
+
+```yaml
+monitors:
+  internet:
+    targets: ["1.1.1.1:443", "8.8.8.8:53", "9.9.9.9:443"]   # down only when none of them answers
+  nas:
+    targets: ["http://192.168.1.20:5000"]
+    every: 1m
+    downAfter: 3m
+
+rules:
+  - name: Internet down -> LED strip blinks red
+    when: { type: reachable, monitor: internet, event: down }
+    then:
+      - { action: wled, host: 192.168.1.50, on: true, color: "#ff0000", effect: 1, brightness: 60 }   # effect 1 = Blink
+      - { action: log, message: "internet down: {{reason}}" }
+
+  - name: Internet back -> short green, then the normal preset
+    when: { type: reachable, monitor: internet, event: up }
+    then:
+      - { action: wled, host: 192.168.1.50, color: "#00ff00", effect: 0 }
+      - { action: delay, for: 10s }
+      - { action: wled, host: 192.168.1.50, preset: 1 }
+
+  - name: NAS gone -> push (it goes through when the internet is up)
+    when: { type: reachable, monitor: nas, event: down }
+    if: { reachable: [internet] }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-house", body: "NAS unreachable: {{reason}}" }
+```
+
+- **Targets:** `host:port` (a TCP connection is opened and closed) or an `http(s)://` URL (any 2xx/3xx answer
+  counts; redirects aren't followed). A monitor round is OK when **any** target answers, so list a few
+  independent ones for the internet. Hostnames are resolved on every check, so a DNS failure counts as down.
+- **No ICMP ping:** it needs raw sockets (root) in a container. Pick a TCP port the device always has open:
+  `443`/`80` (web UI), `22` (SSH), `445` (SMB), `53` (DNS).
+- **Timing:** checked every `every` (`30s`, at least `5s`, each probe with `timeout`, `5s` or half of `every` if that is shorter). **Down** when no
+  target answered for `downAfter` (`1m`); **up** again once one answers for `upAfter` (`30s`) without a break.
+  Short drops don't fire.
+- **Assumed up at start**, like the [grid monitor](#grid-monitor-power-outages): if a target is down when
+  knx-actions starts, `down` fires after `downAfter`, so a status light shows the right state. `up` never
+  fires at start.
+- When `up` fires, the actions of the same monitor's `down` rules that are still running get canceled (and
+  the other way around). A blink sequence with delays stops when the connection is back.
+- **`if.reachable: [names]`** (all up) and **`if.unreachable: [names]`** (all down), in any rule.
+- Placeholders: `{{monitor}}`, `{{event}}`, `{{reason}}` (down: why each target failed, e.g.
+  `1.1.1.1:443: timeout; 8.8.8.8:53: ECONNREFUSED`), `{{downFor}}` (up: e.g. `4m 30s`), `{{since}}`.
+- `/status` shows each monitor's state, since when and its last error (`monitors`). Metrics:
+  `knx_actions_monitor_up`, `knx_actions_monitor_checks_total`, `knx_actions_monitor_events_total`.
+- Test the reaction without pulling the cable, in [dry run](#dry-run-and-trace):
+  `curl -s localhost:8080/simulate -d '{"monitor": "internet", "event": "down"}'`.
 
 ### Delays and run mode
 
@@ -1804,6 +1863,7 @@ first 2 seconds:
 curl -s localhost:8080/simulate -d '{"ga": "1/1/1", "value": true}'          # + interface, event, src
 curl -s localhost:8080/simulate -d '{"topic": "zigbee/button", "payload": {"action": "single"}}'
 curl -s localhost:8080/simulate -d '{"weather": {"gusts": 70}}'
+curl -s localhost:8080/simulate -d '{"monitor": "internet", "event": "down"}'
 ```
 
 ```json
@@ -1844,11 +1904,11 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), `dryRun`, loaded rules (incl.
   remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
-- `POST /simulate` – feed a made-up telegram, MQTT message or weather values to the rules; dry run only ([simulate](#dry-run-and-trace))
+- `POST /simulate` – feed a made-up telegram, MQTT message, weather values or monitor event to the rules; dry run only ([simulate](#dry-run-and-trace))
 - `GET /metrics` – Prometheus metrics:
 
 | Metric | Labels | |
@@ -1875,6 +1935,9 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_weather_fetches_total` | `result` | Open-Meteo fetches, `result="ok"\|"error"` |
 | `knx_actions_dry_run` | | gauge, 1 while `dryRun` is on |
 | `knx_actions_dry_run_actions_total` | `action` | actions only logged because of `dryRun` |
+| `knx_actions_monitor_up` | `monitor` | gauge, 1 while a target answers, 0 when down (only with `monitors`) |
+| `knx_actions_monitor_checks_total` | `monitor`, `result` | monitor rounds, `result="ok"\|"fail"` |
+| `knx_actions_monitor_events_total` | `monitor`, `event` | monitor state changes, `down` / `up` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_start_time_seconds` | | gauge |

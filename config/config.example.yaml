@@ -89,6 +89,16 @@ weather:
   pv: { kwp: 9.8 }        # rough PV yield for today.pv / tomorrow.pv (irradiation x kwp x 0.8)
   # every: 15m
 
+# Optional: reachability monitors for "reachable" triggers and if.reachable / if.unreachable.
+# Targets: host:port (TCP connect) or http(s):// URLs (2xx/3xx). Down when NO target answered for downAfter.
+monitors:
+  internet:
+    targets: ["1.1.1.1:443", "8.8.8.8:53", "9.9.9.9:443"]
+    # every: 30s
+    # timeout: 5s
+    # downAfter: 1m
+    # upAfter: 30s
+
 # Datapoint types per group address (from your ETS project). Needed to decode values and to write.
 groupAddresses:
   0/7/1:  { name: Grid relay (binary input),  dpt: "1.001" }
@@ -349,6 +359,21 @@ rules:
     if: { weather: [{ field: today.pv, below: 30 }], grid: up }
     then:
       - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }
+
+  # --- Reachability (top-level "monitors") ---
+
+  - name: Internet down - LED stripe blinks red
+    when: { type: reachable, monitor: internet, event: down }
+    then:
+      - { action: wled, host: *stripe, on: true, color: "#ff0000", effect: 1, brightness: 60 }   # effect 1 = Blink
+
+  - name: Internet back - LED stripe green for 10 s, then its normal preset
+    when: { type: reachable, monitor: internet, event: up }   # also cancels a still running "down" rule
+    then:
+      - { action: wled, host: *stripe, color: "#00ff00", effect: 0 }
+      - { action: delay, for: 10s }
+      - { action: wled, host: *stripe, preset: 1 }
+      - { action: webhook, url: *ntfy, body: "Internet was down for {{downFor}}" }
 
   - name: "Cinema scene - wake the media PC"   # Wake-on-LAN (needs host networking, the default)
     when: { type: telegram, ga: 5/1/3, value: 2 }   # LED stripe scene 3 = 2

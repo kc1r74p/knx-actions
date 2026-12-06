@@ -2,6 +2,7 @@
 // so it is trivially testable.
 
 import type { GridEvent } from "./grid";
+import type { MonitorEvent } from "./monitor";
 import {
   isPollTrigger,
   isValueTrigger,
@@ -75,7 +76,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent) & { increase?: number; baseline?: number };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent) & { increase?: number; baseline?: number };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -129,6 +130,8 @@ export type HomeLookup = (person: string) => boolean | undefined;
 export interface FeedLookups {
   price?: () => number | undefined;
   weather?: (field: string) => number | undefined;
+  /** Reachability monitor: true up, false down, undefined unknown. */
+  reachable?: (monitor: string) => boolean | undefined;
 }
 
 /** "= true, > 20" for messages. */
@@ -167,6 +170,10 @@ export function conditionFailure(
     if (p === undefined) return "price unknown";
     if (!matchesValue(c.price, p)) return `price is ${p} (want ${want(c.price)})`;
   }
+  const down = (c.reachable ?? []).filter((m) => feeds?.reachable?.(m) !== true);
+  if (down.length) return `not reachable: ${down.join(", ")}`;
+  const up = (c.unreachable ?? []).filter((m) => feeds?.reachable?.(m) !== false);
+  if (up.length) return `reachable: ${up.join(", ")}`;
   for (const w of c.weather ?? []) {
     const v = feeds?.weather?.(w.field);
     if (v === undefined) return `weather ${w.field} unknown`;
@@ -277,7 +284,11 @@ export class RuleEngine {
       (c) => this.ctx.state?.(c.interface ?? this.ctx.defaultInterface, c.ga),
       (p) => this.ctx.home?.(p),
       () => this.ctx.grid?.(),
-      { price: () => slotAt(this.ctx.prices?.() ?? [], now.getTime())?.price, weather: (f) => this.ctx.weather?.(f) },
+      {
+        price: () => slotAt(this.ctx.prices?.() ?? [], now.getTime())?.price,
+        weather: (f) => this.ctx.weather?.(f),
+        reachable: (m) => this.ctx.reachable?.(m),
+      },
     );
   }
 
@@ -584,6 +595,23 @@ export class RuleEngine {
         log.info(`rule "${r.name}": grid ${ev.event} for ${wait}`);
         if (this.hit(r, new Date(), ev)) void this.fire(r, ev);
       }, parseDuration(wait)!);
+    }
+    await Promise.all(runs);
+  }
+
+  /**
+   * Called by the reachability monitors on a state change: rules for this monitor and event fire; running actions
+   * of the same monitor's other event are canceled (e.g. a "down" blink sequence once it is back up).
+   */
+  async onMonitor(ev: MonitorEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "reachable" || r.when.monitor !== ev.monitor) continue;
+      if (r.when.event !== ev.event) {
+        this.cancel(r, `${ev.monitor} is ${ev.event}`);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
   }
