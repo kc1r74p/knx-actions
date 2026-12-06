@@ -4,7 +4,7 @@
 //   "dawn" | "dusk"              civil twilight (sun 6° below horizon)
 //   "sunset-30m", "sunrise+1h"   with an offset (duration, see parseDuration)
 
-import { getPosition, getTimes } from "suncalc";
+import { getMoonIllumination, getPosition, getTimes } from "suncalc";
 import { parseDuration } from "./config";
 
 export interface Location {
@@ -80,4 +80,19 @@ export function sunMatches(
   if (e?.above !== undefined && !(pos.elevation > e.above)) return false;
   if (e?.below !== undefined && !(pos.elevation < e.below)) return false;
   return true;
+}
+
+export const MOON_PHASES = ["new", "first-quarter", "full", "last-quarter"] as const;
+export type MoonPhase = (typeof MOON_PHASES)[number];
+
+/** The moon now: phase 0..1 (0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter), lit part in %, waxing. */
+export function moonNow(at: Date): { phase: number; illumination: number; waxing: boolean } {
+  const m = getMoonIllumination(at);
+  return { phase: m.phase, illumination: Math.round(m.fraction * 1000) / 10, waxing: m.waxing };
+}
+
+/** Did the phase pass `name` between two readings (phase wraps from 1 to 0 at new moon)? */
+export function moonPassed(name: MoonPhase, before: number, now: number): boolean {
+  const target = MOON_PHASES.indexOf(name) / 4;
+  return now >= before ? before < target && target <= now : target > before || target <= now;
 }

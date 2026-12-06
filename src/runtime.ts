@@ -1,7 +1,7 @@
 // Everything a config reload can swap: rule engine, pollers, presence, grid monitor, price and weather feeds.
 // The KNX hub and the MQTT bridge live longer (tunnel slots, broker session); a reload reconfigures them.
 
-import type { Config } from "./config";
+import type { Conditions, Config } from "./config";
 import type { ActionContext } from "./actions";
 import type { KnxHub } from "./knx";
 import type { MqttBridge } from "./mqtt";
@@ -16,6 +16,12 @@ import { WarningFeed } from "./warnings";
 import { WeatherFeed } from "./weather";
 import { Monitors } from "./monitor";
 import { AircraftFeed } from "./aircraft";
+import { CalendarFeed } from "./calendar";
+import { HolidayFeed } from "./holidays";
+import { UpsMonitor } from "./ups";
+import { WaterFeed } from "./water";
+import type { Variables } from "./variables";
+import { PowerLimit } from "./powerlimit";
 
 export interface Runtime {
   config: Config;
@@ -32,6 +38,11 @@ export interface Runtime {
   space?: SpaceFeed;
   earthquakes?: QuakeFeed;
   warnings?: WarningFeed;
+  calendars?: CalendarFeed;
+  holidays?: HolidayFeed;
+  ups?: UpsMonitor;
+  water?: WaterFeed;
+  powerLimit?: PowerLimit;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
 }
@@ -39,6 +50,8 @@ export interface Runtime {
 export interface Shared {
   hub: Pick<KnxHub, "defaultInterface" | "write" | "read" | "waitFor" | "state" | "stateAt">;
   mqtt?: Pick<MqttBridge, "publish">;
+  /** Variables outlive reloads (and restarts, via STATE_PATH). */
+  variables?: Pick<Variables, "get" | "set">;
   /** The engine of the runtime in use: long-lived parts (grid, weather) deliver there, also after a reload. */
   current(): RuleEngine;
 }
@@ -54,7 +67,14 @@ export function restartNeeded(before: Config, after: Config): string[] {
 
 /** Topics of enabled mqtt triggers. */
 export function mqttTopics(cfg: Config): string[] {
-  return [...new Set(cfg.rules.flatMap((r) => (r.when.type === "mqtt" && r.enabled !== false ? [r.when.topic] : [])))];
+  const topics = (r: Config["rules"][number]): string[] => {
+    if (r.enabled === false) return [];
+    if (r.when.type === "mqtt") return [r.when.topic];
+    if (r.when.type === "silent" && r.when.topic) return [r.when.topic];
+    if (r.when.type === "sequence") return (r.when.steps ?? []).flatMap((s) => (s.topic ? [s.topic] : []));
+    return [];
+  };
+  return [...new Set([...cfg.rules.flatMap(topics), ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : [])])];
 }
 
 /** GAs to read after each connect, per interface: if.state, `since` meters and grid checks need their value early. */
@@ -66,11 +86,18 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
   };
   for (const r of cfg.rules) {
     if (r.enabled === false) continue;
-    for (const c of r.if?.state ?? []) add(c.interface, c.ga);
+    const walk = (c: Conditions | undefined): void => {
+      if (!c) return;
+      for (const s of c.state ?? []) add(s.interface, s.ga);
+      c.any?.forEach(walk);
+      walk(c.not);
+    };
+    walk(r.if);
     // `since` starts counting at the meter's last known value: know it before the first switch-on
     if (r.when.type === "telegram" && r.when.since && r.when.ga) add(r.when.interface, r.when.ga);
   }
   for (const c of cfg.grid?.checks ?? []) if (c.ga) add(c.interface, c.ga);
+  if (cfg.powerLimit?.ga) add(cfg.powerLimit.interface, cfg.powerLimit.ga);
   return out;
 }
 
@@ -121,6 +148,15 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     new WarningFeed(cfg.warnings!, cfg.location, (list) => void shared.current().onWarnings(list)),
   );
 
+  const calendars = keepOrMake(prev?.calendars, !!cfg.calendars, same("calendars"), () => new CalendarFeed(cfg.calendars!));
+  const holidays = keepOrMake(prev?.holidays, !!cfg.holidays, same("holidays"), () => new HolidayFeed(cfg.holidays!));
+
+  const ups = keepOrMake(prev?.ups, !!cfg.ups, same("ups"), () => new UpsMonitor(cfg.ups!, (name, values) => void shared.current().onSource("ups", name, values)));
+
+  const water = keepOrMake(prev?.water, !!cfg.water, same("water"), () => new WaterFeed(cfg.water!, (gauge, values) => void shared.current().onSource("water", gauge, values)));
+
+  const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
+
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
     write: (...a) => hub.write(...a),
@@ -139,6 +175,16 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     renewables: () => renewables?.slots,
     space: (field) => space?.values[field],
     warnings: () => warnings?.warnings,
+    calendar: (name) => calendars?.occurrences.get(name),
+    variable: (name) => shared.variables?.get(name),
+    limited: () => powerLimit?.limited,
+    setVariable: (name, value) => {
+      if (!shared.variables) throw new Error("variables not configured");
+      shared.variables.set(name, value);
+    },
+    source: (kind, name, field) => (kind === "ups" ? ups?.values.get(name)?.[field] : water?.readings.get(name)?.[field as "level"]),
+    publicHoliday: (day) => holidays?.publicHoliday(day),
+    schoolHoliday: (day) => holidays?.schoolHoliday(day),
     dryRun: cfg.dryRun === true,
   };
 
@@ -154,5 +200,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, powerLimit, fresh };
 }

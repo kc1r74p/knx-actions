@@ -13,10 +13,14 @@ WORKDIR /app
 ENV NODE_ENV=production \
     APP_VERSION=$VERSION \
     CONFIG_PATH=/config/config.yaml \
+    STATE_PATH=/data/state.json \
     PORT=8080
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
+# variables (house mode, ...) are saved here; mount a volume to keep them across container updates
+RUN mkdir -p /data && chown bun:bun /data
+VOLUME /data
 USER bun
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s CMD bun -e "fetch('http://localhost:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"

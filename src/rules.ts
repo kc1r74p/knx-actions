@@ -6,18 +6,23 @@ import type { MonitorEvent } from "./monitor";
 import { parseDistance, type Aircraft } from "./aircraft";
 import type { Quake } from "./quakes";
 import { severityRank, type Warning } from "./warnings";
-import { sunMatches, sunPosition } from "./sun";
+import { moonNow, moonPassed, sunMatches, sunPosition } from "./sun";
 import {
   increaseRange,
   isPollTrigger,
+  isRate,
   isValueTrigger,
   parseDuration,
+  parseOffset,
   type Conditions,
   type Day,
   type IncreaseRange,
   type MqttTrigger,
   type PollTrigger,
   type Rule,
+  type SequenceStep,
+  type SequenceTrigger,
+  type SilentTrigger,
   type StateCondition,
   type TelegramEvent,
   type TelegramTrigger,
@@ -31,6 +36,9 @@ import { metrics } from "./metrics";
 import { runAction, type ActionContext } from "./actions";
 import { bestBlock, slotAt, windowAt, type PriceBlock, type PriceSlot } from "./prices";
 import { Trace } from "./trace";
+import { matching, type Occurrence } from "./calendar";
+import { localDay } from "./holidays";
+import type { LimitEvent } from "./powerlimit";
 import { log } from "./log";
 
 export interface KnxTelegram {
@@ -112,6 +120,58 @@ export interface WarningEvent {
   count: number; // matching warnings active now
 }
 
+/** A silent trigger fired: nothing heard from the source since `since` (silent), or it came back. */
+export interface SilentEvent {
+  kind: "silent";
+  event: "silent" | "back";
+  source: string; // the GA or topic
+  since: string; // ISO: last telegram/message before the silence (or when watching started)
+  silentFor: string; // "1h5m"
+}
+
+/** A busload trigger fired: telegrams per second went above the limit (start) or back below it (end). */
+export interface BusLoadEvent {
+  kind: "busload";
+  event: "start" | "end";
+  interface: string;
+  rate: number; // telegrams per second over the window
+}
+
+/** A moon trigger fired. */
+export interface MoonEvent {
+  kind: "moon";
+  phase: string;
+  illumination: number; // %
+}
+
+/** A calendar trigger fired. */
+export interface CalendarEvent {
+  kind: "calendar";
+  calendar: string;
+  event: "start" | "end";
+  summary: string;
+  start: string; // ISO
+  end: string;
+  allDay: boolean;
+  location?: string;
+}
+
+/** A ups (or other named source) trigger fired. */
+export interface SourceEvent {
+  kind: "ups" | "water";
+  name: string; // the UPS or gauge
+  field: string;
+  value: unknown;
+}
+
+/** A variable changed. */
+export interface VariableEvent {
+  kind: "variable";
+  name: string;
+  value: unknown;
+  previous?: unknown;
+}
+
 /** A weather trigger fired. */
 export interface WeatherEvent {
   field: string;
@@ -121,7 +181,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake) & { increase?: number; baseline?: number };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -180,6 +240,14 @@ export interface FeedLookups {
   renewable?: () => number | undefined; // current renewable share %
   space?: (field: string) => number | undefined;
   warnings?: () => Warning[] | undefined;
+  calendar?: (name: string) => Occurrence[] | undefined;
+  variable?: (name: string) => unknown;
+  limited?: () => boolean | undefined;
+  /** A value of a named source (a UPS); undefined when unknown. */
+  source?: (kind: "ups" | "water", name: string, field: string) => unknown;
+  /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
+  publicHoliday?: (day: string) => string | undefined;
+  schoolHoliday?: (day: string) => string | undefined;
 }
 
 /** Warnings matching a trigger / if.warning filter (default severity: moderate). */
@@ -189,6 +257,13 @@ export function matchingWarnings(list: Warning[], f: { severity?: string; match?
   return list.filter(
     (w) => severityRank(w.severity) >= min && (!f.source || w.source === f.source) && (!text || `${w.event} ${w.headline}`.toLowerCase().includes(text)),
   );
+}
+
+/** Short text of a condition block for trace messages: "home anna, days sat,sun". */
+function describeConditions(c: Conditions): string {
+  return Object.entries(c)
+    .map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : v}`)
+    .join(", ");
 }
 
 /** "= true, > 20" for messages. */
@@ -208,6 +283,16 @@ export function conditionFailure(
   feeds?: FeedLookups,
 ): string | null {
   if (!c) return null;
+  if (c.any) {
+    const why = c.any.map((x) => conditionFailure(x, now, loc, state, home, grid, feeds));
+    if (why.every((w) => w !== null)) return `none of any: ${why.join(" | ")}`;
+  }
+  if (c.not) {
+    const why = conditionFailure(c.not, now, loc, state, home, grid, feeds);
+    if (why === null) return `not: ${describeConditions(c.not)} holds`;
+    // unknown isn't "doesn't hold": not { window open } with an unknown window must not fire
+    if (why.includes("unknown")) return `not: ${why}`;
+  }
   if (c.grid) {
     const g = grid?.(); // no monitor / unknown never matches
     if (g !== c.grid) return `grid is ${g ?? "unknown"} (want ${c.grid})`;
@@ -256,6 +341,45 @@ export function conditionFailure(
     if (v === undefined) return `weather ${w.field} unknown`;
     if (!matchesValue(w, v)) return `weather ${w.field} is ${v} (want ${want(w)})`;
   }
+  if (c.moon) {
+    const m = moonNow(now);
+    if (c.moon.illumination && !matchesValue(c.moon.illumination, m.illumination)) return `moon ${m.illumination} % lit (want ${want(c.moon.illumination)})`;
+    if (c.moon.waxing !== undefined && m.waxing !== c.moon.waxing) return `moon is ${m.waxing ? "waxing" : "waning"}`;
+  }
+  if (c.limited !== undefined) {
+    const l = feeds?.limited?.();
+    if (l === undefined) return "power limit unknown";
+    if (l !== c.limited) return l ? "power limit active" : "no power limit";
+  }
+  for (const [name, want_] of Object.entries(c.variable ?? {})) {
+    const v = feeds?.variable?.(name);
+    if (v === undefined) return `variable ${name} unknown`;
+    const m = want_ !== null && typeof want_ === "object" ? want_ : { value: want_ };
+    if (!matchesValue(m, v)) return `variable ${name} is ${JSON.stringify(v)} (want ${want(m)})`;
+  }
+  for (const u of c.ups ?? []) {
+    const v = feeds?.source?.("ups", u.ups, u.field);
+    if (v === undefined) return `ups ${u.ups} ${u.field} unknown`;
+    if (!matchesValue(u, v)) return `ups ${u.ups} ${u.field} is ${JSON.stringify(v)} (want ${want(u)})`;
+  }
+  for (const g of c.water ?? []) {
+    const f = g.field ?? "level";
+    const v = feeds?.source?.("water", g.gauge, f);
+    if (v === undefined) return `water ${g.gauge} ${f} unknown`;
+    if (!matchesValue(g, v)) return `water ${g.gauge} ${f} is ${JSON.stringify(v)} (want ${want(g)})`;
+  }
+  if (c.calendar) {
+    const list = feeds?.calendar?.(c.calendar.calendar);
+    if (list === undefined) return `calendar ${c.calendar.calendar} unknown`;
+    const t = now.getTime();
+    if (!matching(list, c.calendar.match).some((o) => o.start <= t && t < o.end)) return `no ${c.calendar.match ? `"${c.calendar.match}" ` : ""}event in ${c.calendar.calendar} now`;
+  }
+  for (const k of ["holiday", "schoolHoliday"] as const) {
+    if (c[k] === undefined) continue;
+    const name = (k === "holiday" ? feeds?.publicHoliday : feeds?.schoolHoliday)?.(localDay(now));
+    if (name === undefined) return `${k === "holiday" ? "holidays" : "school holidays"} unknown`;
+    if (!!name !== c[k]) return name ? `today is ${k === "holiday" ? "a holiday" : "in the school holidays"} (${name})` : `today is no ${k === "holiday" ? "holiday" : "school holiday"}`;
+  }
   if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return `today is ${DAYS[now.getDay()]} (want ${c.days.join(", ")})`;
   if (c.between) {
     const from = resolveTime(c.between[0], now, loc);
@@ -299,7 +423,7 @@ export const pollValue = (t: PollTrigger | WeatherTrigger, polled: unknown) => (
 export function pollStep(t: PollTrigger | WeatherTrigger, prev: PollState, polled: unknown, now = Date.now()): { fire: boolean; state: PollState } {
   const v = pollValue(t, polled);
   if (v === undefined) return { fire: false, state: prev }; // field missing in this response: skip it
-  if (t.increase !== undefined) return { fire: !prev.known || !Bun.deepEquals(prev.value, v), state: { known: true, matched: true, value: v } };
+  if (t.increase !== undefined || isRate(t)) return { fire: !prev.known || !Bun.deepEquals(prev.value, v), state: { known: true, matched: true, value: v } };
   const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
   const matched = !hasCond || matchesValue(t, v);
   if (!prev.known) return { fire: false, state: { known: true, matched, value: v, done: matched } };
@@ -321,6 +445,7 @@ interface Track {
   event?: TriggerEvent; // for: latest matching event, handed to the actions
   baseline?: number; // increase: starting point
   last?: number; // increase: latest value seen
+  samples?: { t: number; v: number }[]; // rise/drop: values seen within `within`
 }
 
 /** Per price block rule: the window it is in and the block picked there. */
@@ -332,6 +457,14 @@ interface PriceRun {
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
+
+/** 3_900_000 -> "1h5m" (minutes; "42s" below a minute). */
+export function fmtDuration(ms: number): string {
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
+  const m = Math.floor(ms / 60_000);
+  const [d, h, min] = [Math.floor(m / 1440), Math.floor((m % 1440) / 60), m % 60];
+  return `${d ? `${d}d` : ""}${h ? `${h}h` : ""}${min || (!d && !h) ? `${min}m` : ""}`;
+}
 const j = (v: unknown) => JSON.stringify(v);
 
 export class RuleEngine {
@@ -348,6 +481,15 @@ export class RuleEngine {
   private sunInside = new Map<string, boolean>();
   private warningRuns = new Map<string, { ids: Set<string>; last?: Warning }>();
   private quakesSeen?: Set<string>; // ids of the last list; undefined until the first list (the baseline)
+  /** silent rules: last telegram/message (or when watching started), and the ones silent right now */
+  private heardAt = new Map<string, number>();
+  /** sequence rules: next step to match and when the first one matched */
+  private seqs = new Map<string, { next: number; start: number }>();
+  /** received telegram times per interface (last minute), and busload rules currently above their limit */
+  private busTimes = new Map<string, number[]>();
+  private busHigh = new Map<string, boolean>();
+  private moonPhase?: number; // at the last tick
+  private silentNow = new Set<string>();
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
 
@@ -373,6 +515,12 @@ export class RuleEngine {
         renewable: () => slotAt(this.ctx.renewables?.() ?? [], now.getTime())?.price,
         space: (f) => this.ctx.space?.(f),
         warnings: () => this.ctx.warnings?.(),
+        calendar: (n) => this.ctx.calendar?.(n),
+        variable: (n) => this.ctx.variable?.(n),
+        limited: () => this.ctx.limited?.(),
+        source: (k, n, f) => this.ctx.source?.(k, n, f),
+        publicHoliday: (d) => this.ctx.publicHoliday?.(d),
+        schoolHoliday: (d) => this.ctx.schoolHoliday?.(d),
       },
     );
   }
@@ -389,6 +537,7 @@ export class RuleEngine {
   carryOver(old: RuleEngine) {
     this.trace = old.trace;
     this.quakesSeen = old.quakesSeen;
+    this.moonPhase = old.moonPhase;
     const before = new Map(old.rules.map((r) => [r.name, j(r)]));
     for (const r of this.rules) {
       const runs = old.running.get(r.name);
@@ -406,6 +555,9 @@ export class RuleEngine {
       if (a) this.aircraftRuns.set(r.name, { ...a });
       const s = old.sunInside.get(r.name);
       if (s !== undefined) this.sunInside.set(r.name, s);
+      const h = old.heardAt.get(r.name);
+      if (h !== undefined) this.heardAt.set(r.name, h);
+      if (old.silentNow.has(r.name)) this.silentNow.add(r.name);
       const wr = old.warningRuns.get(r.name);
       if (wr) this.warningRuns.set(r.name, { ids: new Set(wr.ids), last: wr.last });
     }
@@ -445,9 +597,10 @@ export class RuleEngine {
    * One value for a rule's trigger source. Plain triggers: fire if it matches. `for`: start/cancel the
    * timer. `increase`: count. Returns the event to fire with, or null.
    */
-  private step(r: Rule, v: unknown, ev: TriggerEvent): TriggerEvent | null {
+  private step(r: Rule, v: unknown, ev: TriggerEvent, now = Date.now()): TriggerEvent | null {
     const w = r.when as ValueTrigger;
     if (w.increase !== undefined) return this.count(r, w.increase, v, ev);
+    if (isRate(w)) return this.rate(r, w, v, ev, now);
     if (w.for === undefined) {
       if (matchesValue(w, v)) return ev;
       this.note(r, `no match: value ${j(v)}`, ev);
@@ -506,10 +659,34 @@ export class RuleEngine {
     return { ...ev, increase: round(inc), baseline: t.baseline };
   }
 
-  /** After a rule with `increase` fired: the current value is the new starting point. */
+  /**
+   * rise/drop: fire when the value is at least `rise` above the lowest (or `drop` below the highest) value seen
+   * within `within`. The first value is the baseline; after firing, counting starts again from the current value.
+   */
+  private rate(r: Rule, w: ValueTrigger, v: unknown, ev: TriggerEvent, now: number): TriggerEvent | null {
+    if (typeof v !== "number") return null;
+    const t = this.track(r);
+    const win = parseDuration(w.within!)!;
+    const s = (t.samples ?? []).filter((x) => now - x.t <= win);
+    s.push({ t: now, v });
+    t.samples = s;
+    const vals = s.map((x) => x.v);
+    const from = w.rise !== undefined ? Math.min(...vals) : Math.max(...vals);
+    const change = round(v - from);
+    const need = w.rise ?? w.drop!;
+    if (Math.abs(change) < need || (w.rise !== undefined ? change < 0 : change > 0)) {
+      this.note(r, `${w.rise !== undefined ? "rise" : "drop"} ${round(Math.abs(change))} of ${need} within ${w.within}`, ev);
+      return null;
+    }
+    return { ...ev, change, fromValue: from };
+  }
+
+  /** After a rule with `increase` fired: the current value is the new starting point (rise/drop: the only sample). */
   private moveBaseline(r: Rule) {
     const t = this.tracks.get(r.name);
     if (t && t.last !== undefined) t.baseline = t.last;
+    const last = t?.samples?.at(-1);
+    if (t && last) t.samples = [last];
   }
 
   /** `since` telegrams reset the starting point of increase rules to the current meter value. */
@@ -535,7 +712,7 @@ export class RuleEngine {
       return false;
     }
     if (!this.acquire(r, now, ev)) return false;
-    if (isValueTrigger(r.when) && r.when.increase !== undefined) this.moveBaseline(r);
+    if (isValueTrigger(r.when) && (r.when.increase !== undefined || isRate(r.when))) this.moveBaseline(r);
     return true;
   }
 
@@ -566,9 +743,22 @@ export class RuleEngine {
   async onTelegram(msg: KnxTelegram, now = new Date()) {
     this.resetBaselines(msg);
     const runs: Promise<void>[] = [];
+    const times = this.busTimes.get(msg.interface) ?? [];
+    times.push(now.getTime());
+    while (times.length && times[0]! < now.getTime() - 60_000) times.shift();
+    this.busTimes.set(msg.interface, times);
+    for (const { r, ev } of this.busHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const r of this.active()) {
+      if (r.when.type === "sequence") {
+        const ev = this.advance(r, r.when, (s) => s.ga !== undefined && telegramSource(s, msg) && matchesValue(s, msg.value), now, msg);
+        if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+      }
+      if (r.when.type === "silent" && r.when.ga && telegramSource({ event: ["write", "response"], interface: r.when.interface, ga: r.when.ga }, msg)) {
+        const run = this.heard(r, now);
+        if (run) runs.push(run);
+      }
       if (r.when.type !== "telegram" || !telegramSource(r.when, msg)) continue;
-      const ev = this.step(r, msg.value, msg);
+      const ev = this.step(r, msg.value, msg, now.getTime());
       if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
@@ -578,10 +768,23 @@ export class RuleEngine {
   async onMqtt(msg: MqttMessage, now = new Date()) {
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
+      if (r.when.type === "sequence") {
+        const step = (s: SequenceStep) => {
+          if (s.topic === undefined || !topicMatches(s.topic, msg.topic)) return false;
+          const v = s.path === undefined ? msg.value : lookup(msg.value, s.path);
+          return v !== undefined && matchesValue(s, v);
+        };
+        const ev = this.advance(r, r.when, step, now, msg);
+        if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+      }
+      if (r.when.type === "silent" && r.when.topic && topicMatches(r.when.topic, msg.topic)) {
+        const run = this.heard(r, now);
+        if (run) runs.push(run);
+      }
       if (r.when.type !== "mqtt") continue;
       const v = mqttValue(r.when, msg);
       if (v === undefined) continue;
-      const ev = this.step(r, v, msg);
+      const ev = this.step(r, v, msg, now.getTime());
       if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
@@ -595,7 +798,119 @@ export class RuleEngine {
       if (r.when.type === "schedule" && resolveTime(r.when.at, now, this.location) === cur && this.hit(r, now, "schedule")) runs.push(this.fire(r));
     for (const { r, ev } of this.priceHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.sunHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.silentHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.busHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.moonHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.calendarHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     await Promise.all(runs);
+  }
+
+  /** Calendar rules: occurrences whose start (or end) + offset falls in this minute. */
+  private calendarHits(now: Date): { r: Rule; ev: CalendarEvent }[] {
+    const minute = Math.floor(now.getTime() / 60_000);
+    const out: { r: Rule; ev: CalendarEvent }[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "calendar") continue;
+      const w = r.when;
+      const event = w.event ?? "start";
+      const shift = w.offset ? parseOffset(w.offset)! : 0;
+      for (const o of matching(this.ctx.calendar?.(w.calendar) ?? [], w.match)) {
+        if (Math.floor(((event === "start" ? o.start : o.end) + shift) / 60_000) !== minute) continue;
+        out.push({
+          r,
+          ev: { kind: "calendar", calendar: w.calendar, event, summary: o.summary, start: iso(o.start), end: iso(o.end), allDay: o.allDay, ...(o.location && { location: o.location }) },
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Moon rules whose phase was passed since the last tick (the first tick is the baseline). */
+  private moonHits(now: Date): { r: Rule; ev: MoonEvent }[] {
+    const m = moonNow(now);
+    const before = this.moonPhase;
+    this.moonPhase = m.phase;
+    if (before === undefined) return [];
+    return this.active().flatMap((r) =>
+      r.when.type === "moon" && moonPassed(r.when.phase, before, m.phase) ? [{ r, ev: { kind: "moon" as const, phase: r.when.phase, illumination: m.illumination } }] : [],
+    );
+  }
+
+  /**
+   * Sequence: an event that matches the next step moves on (the first step starts the clock); one that matches the
+   * first step starts over. Other events are ignored. All steps within `within` of the first: fire with the last
+   * event (+ {{took}}), then start over.
+   */
+  private advance(r: Rule, w: SequenceTrigger, matches: (s: SequenceStep) => boolean, now: Date, ev: KnxTelegram | MqttMessage): TriggerEvent | null {
+    const t = now.getTime();
+    let st = this.seqs.get(r.name) ?? { next: 0, start: t };
+    if (st.next > 0 && t - st.start > parseDuration(w.within)!) {
+      this.note(r, `sequence timed out after step ${st.next} of ${w.steps.length}`, ev);
+      st = { next: 0, start: t };
+    }
+    if (matches(w.steps[st.next]!)) st = { next: st.next + 1, start: st.next === 0 ? t : st.start };
+    else if (st.next > 0 && matches(w.steps[0]!)) st = { next: 1, start: t };
+    else return null;
+    if (st.next < w.steps.length) {
+      this.seqs.set(r.name, st);
+      this.note(r, `sequence step ${st.next} of ${w.steps.length}`, ev);
+      return null;
+    }
+    this.seqs.delete(r.name);
+    return { ...ev, took: `${((t - st.start) / 1000).toFixed(1)}s` } as TriggerEvent;
+  }
+
+  /** Busload rules whose rate crossed the limit (checked on each telegram and each minute). */
+  private busHits(now: Date): { r: Rule; ev: BusLoadEvent }[] {
+    const t = now.getTime();
+    const out: { r: Rule; ev: BusLoadEvent }[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "busload") continue;
+      const iface = r.when.interface ?? this.ctx.defaultInterface;
+      const win = parseDuration(r.when.window ?? "10s")!;
+      const n = (this.busTimes.get(iface) ?? []).filter((x) => x > t - win).length;
+      const rate = Math.round((n / (win / 1000)) * 10) / 10;
+      const high = rate > r.when.above;
+      if (high === (this.busHigh.get(r.name) ?? false)) continue;
+      this.busHigh.set(r.name, high);
+      const ev: BusLoadEvent = { kind: "busload", event: high ? "start" : "end", interface: iface, rate };
+      if (high) log.warn(`bus load on ${iface}: ${rate} telegrams/s (rule "${r.name}")`);
+      if ((r.when.event ?? "start") === ev.event) out.push({ r, ev });
+    }
+    return out;
+  }
+
+  /** A silent rule's source sent something: remember when; a source that was silent is back. */
+  private heard(r: Rule, now: Date): Promise<void> | undefined {
+    const w = r.when as SilentTrigger;
+    const last = this.heardAt.get(r.name) ?? now.getTime();
+    this.heardAt.set(r.name, now.getTime());
+    if (!this.silentNow.delete(r.name)) return;
+    const ev: SilentEvent = { kind: "silent", event: "back", source: (w.ga ?? w.topic)!, since: iso(last), silentFor: fmtDuration(now.getTime() - last) };
+    log.info(`rule "${r.name}": ${ev.source} is back after ${ev.silentFor}`);
+    if ((w.event ?? "silent") !== "back") return void this.note(r, `${ev.source} back after ${ev.silentFor}`, ev);
+    if (this.hit(r, now, ev)) return this.fire(r, ev);
+  }
+
+  /** Silent rules whose source has been quiet for `after` (once per silence). Watching starts at the first tick. */
+  private silentHits(now: Date): { r: Rule; ev: SilentEvent }[] {
+    const t = now.getTime();
+    const out: { r: Rule; ev: SilentEvent }[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "silent") continue;
+      const last = this.heardAt.get(r.name);
+      if (last === undefined) {
+        this.heardAt.set(r.name, t);
+        continue;
+      }
+      if (this.silentNow.has(r.name) || t - last < parseDuration(r.when.after)!) continue;
+      this.silentNow.add(r.name);
+      const ev: SilentEvent = { kind: "silent", event: "silent", source: (r.when.ga ?? r.when.topic)!, since: iso(last), silentFor: fmtDuration(t - last) };
+      log.warn(`rule "${r.name}": nothing from ${ev.source} for ${ev.silentFor}`);
+      if ((r.when.event ?? "silent") === "silent") out.push({ r, ev });
+      else this.note(r, `${ev.source} silent for ${ev.silentFor}`, ev);
+    }
+    return out;
   }
 
   /**
@@ -734,6 +1049,58 @@ export class RuleEngine {
     await Promise.all(runs);
   }
 
+  /**
+   * The power limit started, ended or changed: its rules fire; start and end cancel each other's running actions
+   * (a staged "limit over" sequence stops when the limit comes back).
+   */
+  async onLimit(ev: LimitEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "limit") continue;
+      const want = r.when.event ?? "start";
+      if (want !== ev.event) {
+        if (ev.event !== "change" && want !== "change") this.cancel(r, `power limit ${ev.event}`);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /** A variable changed (set action): its rules fire. */
+  async onVariable(name: string, value: unknown, previous?: unknown, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    const ev: VariableEvent = { kind: "variable", name, value, ...(previous !== undefined && { previous }) };
+    for (const r of this.active()) {
+      if (r.when.type !== "variable" || r.when.name !== name) continue;
+      if (r.when.value !== undefined && r.when.value !== value) continue;
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /** Fresh values of a named source (a UPS): its rules fire on edges like poll triggers (first values = baseline). */
+  async onSource(kind: "ups" | "water", name: string, values: Record<string, unknown>, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      const w = r.when;
+      if (w.type !== kind || (w.type === "ups" ? w.ups : w.type === "water" ? w.gauge : undefined) !== name) continue;
+      const field = w.type === "ups" ? w.field : w.type === "water" ? (w.field ?? "level") : "";
+      const v = values[field];
+      if (v === undefined) continue;
+      const prev = this.weatherStates.get(r.name) ?? { known: false, matched: false };
+      const step = pollStep(w as unknown as WeatherTrigger, prev, v, now.getTime());
+      this.weatherStates.set(r.name, step.state);
+      const ev: SourceEvent = { kind, name, field, value: v };
+      if (!step.fire) {
+        if (!prev.known) this.note(r, `baseline ${j(v)}`, ev);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
   private async onValues(kind: "weather" | "space", values: Record<string, number>, now: Date) {
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
@@ -867,7 +1234,12 @@ export class RuleEngine {
     if (rule.enabled === false || !isPollTrigger(rule.when)) return;
     const w = rule.when;
     // pollStep did the edge/for logic; increase is counted here like for telegrams
-    const fireEv = w.increase !== undefined ? this.count(rule, w.increase, pollValue(w, ev.value), ev) : ev;
+    const fireEv =
+      w.increase !== undefined
+        ? this.count(rule, w.increase, pollValue(w, ev.value), ev)
+        : isRate(w)
+          ? this.rate(rule, w, pollValue(w, ev.value), ev, now.getTime())
+          : ev;
     if (fireEv && this.hit(rule, now, fireEv)) await this.fire(rule, fireEv);
   }
 

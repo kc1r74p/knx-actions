@@ -25,6 +25,10 @@ vars:
   inverter: &inverter { host: 192.168.1.70, unit: 3 }      # PV inverter, Modbus TCP (port 502)
 
 # KNX/IP interfaces to listen to and send through.
+# One interface covers all lines of an installation (indoor and outdoor lines behind line couplers) if it sits on
+# the main line or is an IP router: couplers only pass the group addresses in their filter tables, so an interface
+# on an indoor line misses outdoor GAs that no device on its own line uses. README: "Lines, couplers and more than
+# one interface".
 interfaces:
   - name: house
     host: 192.168.1.10                        # IP or hostname of the KNX/IP interface
@@ -34,6 +38,10 @@ interfaces:
     # secure:
     #   keyring: /secrets/knx/project.knxkeys
     #   keyringPassword: ${KNX_KEYRING_PASSWORD}
+  # A second interface only for a separate installation (own bus, not coupled), e.g. a garage or a second building.
+  # Pick it with "interface: garage" in triggers, if.state and actions (default: the first interface).
+  # - name: garage
+  #   host: 192.168.1.11
 
 # Optional MQTT broker: mqtt triggers, mqtt actions, and mirroring the bus to knx/<interface>/<ga>.
 mqtt:
@@ -106,6 +114,30 @@ warnings:
 # Optional: USGS earthquakes (worldwide, last hour) for "earthquake" triggers.
 earthquakes: {}
 
+# Optional: UPSes behind a NUT server (Synology/QNAP "network UPS server", upsd) for "ups" triggers / if.ups.
+ups:
+  rack: { host: 192.168.1.5, ups: ups }         # every: 5s; fields: onBattery, lowBattery, battery.charge, ...
+
+# Optional: the grid operator's power limit (§14a EnWG control box) for "limit" triggers / if.limited.
+# powerLimit:
+#   ga: 0/7/5                 # relay contact on a binary input (add it to groupAddresses); or mqtt: { topic, path, limitPath }
+#   limit: 4200               # W while limited; timeout: 10m = failsafe when the signal stops
+
+# Optional: variables (house mode, ...) for the "set" action, if.variable and "variable" triggers.
+# Saved to STATE_PATH (image: /data/state.json, mount /data to keep them across updates).
+variables:
+  mode: { values: [home, away, vacation, party, sleep], default: home }
+
+# Optional: river/lake gauges for "water" triggers / if.water (level in cm).
+water:
+  gauges:
+    rhine: { source: pegelonline, station: KÖLN }   # ea: England (station id), usgs: US (site number)
+
+# Optional: calendars (ICS links) for "calendar" triggers / if.calendar, and holidays for if.holiday / if.schoolHoliday.
+calendars:
+  bins: { url: "webcal://example-town.de/waste/12345.ics", every: 6h }   # Nextcloud: .../calendars/me/family/?export
+holidays: { country: DE, region: DE-BY }       # school: true adds school holidays (OpenHolidays API)
+
 # Optional: Kp index (aurora) and the ISS for "space" triggers / if.space.
 space: {}
 
@@ -141,6 +173,8 @@ groupAddresses:
   1/3/1:  { name: Doorbell,                   dpt: "1.001" }
   2/3/1:  { name: Roof window contact,        dpt: "1.019" }
   2/1/1:  { name: Living room temperature,    dpt: "9.001" }
+  2/1/5:  { name: Bedroom temperature,        dpt: "9.001" }
+  2/1/6:  { name: Bedroom heating enable,     dpt: "1.001" }
   3/1/1:  { name: Blinds living room,         dpt: "1.008" }
   3/2/1:  { name: Awning terrace,             dpt: "1.008" }
   4/1/1:  { name: Living room dimmer,         dpt: "5.001" }
@@ -279,10 +313,46 @@ rules:
     then:
       - { action: webhook, url: *ntfy, body: "Washing machine is done" }
 
+  - name: Bedroom 2 °C colder within 5 minutes - window open, heating off
+    when: { type: telegram, ga: 2/1/5, drop: 2, within: 5m }  # rise: the other way; {{change}} = the difference
+    then:
+      - { action: write, ga: 2/1/6, value: false }
+
   - name: PV power to KNX display             # without above/below: fires whenever the value changes
     when: { type: modbus, <<: *inverter, kind: input, register: 30775, format: int32, every: 1m }
     then:
       - { action: write, ga: 7/3/10, value: "{{value}}" }
+
+  # --- House mode (top-level "variables") ---
+
+  - name: Scene button 4 - mode party
+    when: { type: telegram, ga: 5/1/3, value: 3 }       # KNX scenes are 0-based: 3 = scene 4
+    then:
+      - { action: set, variable: mode, value: party }   # value may be "{{value}}" (e.g. from MQTT)
+
+  - name: Mode party - LED stripe on
+    when: { type: variable, name: mode, value: party }  # fires on a change; {{previous}} = the old value
+    if: { variable: { mode: party } }                   # if.variable: { name: value } or { name: { above, below } }
+    then:
+      - { action: write, ga: 5/1/1, value: true }
+
+  # --- Watchdogs and sequences ---------------------------------------------------------------
+
+  - name: Living room thermostat silent for an hour     # cyclic sending in ETS, e.g. every 10 minutes
+    when: { type: silent, ga: 2/1/1, after: 1h }        # event: back fires on the first telegram after it
+    then:
+      - { action: webhook, url: *ntfy, body: "No data from {{source}} for {{silentFor}}" }
+
+  - name: Telegram storm (rule loop, chattering device) - push
+    when: { type: busload, above: 20, window: 10s }      # telegrams per second on the interface
+    cooldown: 30m
+    then:
+      - { action: webhook, url: *ntfy, body: "Bus load {{rate}}/s on {{interface}}" }
+
+  - name: Double tap on the hallway button - garden light off  # steps in order, all within 800ms
+    when: { type: sequence, within: 800ms, steps: [{ ga: 1/1/1, value: true }, { ga: 1/1/1, value: true }] }
+    then:
+      - { action: write, ga: 1/1/2, value: false }
 
   # --- WLED LED stripe ------------------------------------------------------------------------
 
@@ -436,6 +506,37 @@ rules:
     when: { type: weather, field: pollen.birch, above: 100 }
     then:
       - { action: webhook, url: *ntfy, body: "Birch pollen {{value}} grains/m³" }
+
+  - name: Full moon - log it                            # new | first-quarter | full | last-quarter; no config needed
+    when: { type: moon, phase: full }                   # if.moon: { illumination: { above: 80 }, waxing: true }
+    then:
+      - { action: log, message: "full moon, {{illumination}} % lit" }
+
+  - name: UPS on battery for 1 minute - heating rod off
+    when: { type: ups, ups: rack, field: onBattery, value: true, for: 1m }
+    then:
+      - { action: write, ga: 7/3/1, value: false }
+
+  - name: Rhine above 7 m - push
+    when: { type: water, gauge: rhine, above: 700 }     # field: trend for -1/0/1
+    then:
+      - { action: webhook, url: *ntfy, body: "{{name}} at {{value}} cm" }
+
+  # --- Calendars and holidays (top-level "calendars" / "holidays") ---
+
+  - name: Bin goes out tomorrow - remind at 19:00       # all-day events start at midnight: -5h = 19:00 the day before
+    when: { type: calendar, calendar: bins, offset: "-5h" }
+    then:
+      - { action: webhook, url: *ntfy, body: "Tomorrow: {{summary}}" }
+
+  - name: Wake-up light on workdays only
+    when: { type: schedule, at: "06:30" }
+    if:                                                 # schoolHoliday needs holidays.school: true
+      days: [mon, tue, wed, thu, fri]
+      holiday: false
+      not: { calendar: { calendar: bins, match: "day off" } }  # not: the block must not hold; any: [block, block] = or
+    then:
+      - { action: write, ga: 4/1/1, value: 30 }
 
   # --- Aircraft / drones via ADS-B (top-level "aircraft") ---
 

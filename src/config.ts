@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
-import { checkTimeSpec, type Location } from "./sun";
+import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "./sun";
 import { isMac } from "./wol";
 import { FAMILIES, parsePoint, pointNames } from "./sunspec";
 import { regionNames, type GridLimits, type Region } from "./gridlimits";
@@ -69,7 +69,14 @@ export interface Tracking {
   increase?: number | IncreaseRange;
   since?: { ga: string; interface?: string; value?: unknown };
   for?: string;
+  /** Rate of change: fire when the value rose (rise) or fell (drop) by at least this much within `within`. */
+  rise?: number;
+  drop?: number;
+  within?: string;
 }
+
+/** rise/drop set on a trigger. */
+export const isRate = (t: Tracking) => t.rise !== undefined || t.drop !== undefined;
 
 /** Fires when a matching telegram arrives. All fields optional = match everything. */
 export interface TelegramTrigger extends Tracking {
@@ -240,7 +247,119 @@ export interface WarningTrigger {
   event?: "start" | "end"; // default start
 }
 
+/** No telegram (write/response) on `ga`, or no message on `topic`, for `after`: the device or the line is dead. */
+export interface SilentTrigger {
+  type: "silent";
+  ga?: string;
+  interface?: string;
+  topic?: string; // MQTT topic filter
+  after: string; // at least 1m
+  event?: "silent" | "back"; // default silent; back: the first telegram/message after it was silent
+}
+
+/** One step of a sequence: a telegram (ga) or an MQTT message (topic) that matches. */
+export interface SequenceStep {
+  ga?: string;
+  interface?: string;
+  event?: TelegramEvent | TelegramEvent[]; // default write
+  topic?: string;
+  path?: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** The steps happen in this order, all within `within` of the first one: "door, then hall motion", double-tap. */
+export interface SequenceTrigger {
+  type: "sequence";
+  steps: SequenceStep[];
+  within: string;
+}
+
+/** Telegrams per second on an interface (own telegrams not counted), averaged over `window`: a rule loop or a broken device. */
+export interface BusLoadTrigger {
+  type: "busload";
+  above: number; // telegrams per second
+  interface?: string; // default: the first interface
+  window?: string; // default "10s", 1s-60s
+  event?: "start" | "end"; // default start
+}
+
+/** The moon reaches a phase (computed, no location needed): fires in that minute. */
+export interface MoonTrigger {
+  type: "moon";
+  phase: MoonPhase;
+}
+
+/** An event of a calendar (top-level `calendars`) starts or ends, shifted by `offset` ("-12h": 12 hours before). */
+export interface CalendarTrigger {
+  type: "calendar";
+  calendar: string;
+  match?: string; // text in the summary, case-insensitive
+  event?: "start" | "end"; // default start
+  offset?: string; // "-1h", "+15m"
+}
+
+/** A value of a UPS (top-level `ups`, NUT): onBattery, lowBattery, online, battery.charge, ... Fires like a poll trigger. */
+export interface UpsTrigger extends Pick<Tracking, "for"> {
+  type: "ups";
+  ups: string;
+  field: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** A value of a named source for if.ups. */
+export interface UpsCondition {
+  ups: string;
+  field: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** A river/lake level (top-level `water`), cm: fires like a poll trigger. */
+export interface WaterTrigger extends Pick<Tracking, "for"> {
+  type: "water";
+  gauge: string;
+  field?: "level" | "trend"; // default level
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+export interface WaterCondition {
+  gauge: string;
+  field?: "level" | "trend";
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** A variable (top-level `variables`) changed, optionally to `value`. */
+export interface VariableTrigger {
+  type: "variable";
+  name: string;
+  value?: string | number | boolean;
+}
+
+/** The grid operator's power limit (top-level `powerLimit`, §14a EnWG) starts, ends or changes. */
+export interface LimitTrigger {
+  type: "limit";
+  event?: "start" | "end" | "change"; // default start
+}
+
 export type Trigger =
+  | LimitTrigger
+  | VariableTrigger
+  | WaterTrigger
+  | UpsTrigger
+  | CalendarTrigger
+  | MoonTrigger
+  | BusLoadTrigger
+  | SequenceTrigger
+  | SilentTrigger
   | SunTrigger
   | RenewableTrigger
   | EarthquakeTrigger
@@ -287,6 +406,16 @@ export interface Conditions {
   warning?: { severity?: Severity; match?: string; source?: string }; // any such official warning active now
   reachable?: string[]; // monitors (top-level `monitors`) that must all be up
   unreachable?: string[]; // monitors that must all be down
+  moon?: { illumination?: { above?: number; below?: number }; waxing?: boolean }; // lit part of the moon in %
+  calendar?: { calendar: string; match?: string }; // an event of that calendar is on now
+  ups?: UpsCondition[]; // UPS values (top-level `ups`)
+  water?: WaterCondition[]; // gauge levels (top-level `water`)
+  holiday?: boolean; // today is a public holiday (top-level `holidays`)
+  schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
+  limited?: boolean; // the grid operator's power limit is active (top-level `powerLimit`)
+  variable?: Record<string, string | number | boolean | { above?: number; below?: number }>; // { mode: away, guests: false }
+  any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
+  not?: Conditions; // this block does not hold (as a whole)
 }
 
 /** A weather value that must match (unknown never matches). */
@@ -368,6 +497,7 @@ export type Action =
   | { action: "repeat"; times: number; every?: string; then: Action[] } // run `then` times times, `every` apart (blink)
   | { action: "wol"; mac: string; address?: string; port?: number } // address: broadcast IP, default 255.255.255.255
   | ({ action: "modbus"; value: unknown } & ModbusTarget)
+  | { action: "set"; variable: string; value: unknown } // set a variable (top-level `variables`); value may be a {{placeholder}}
   | WledAction
   | HueAction;
 
@@ -432,6 +562,13 @@ export interface Rule {
 }
 
 const DURATION = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:(\d+)ms)?$/;
+
+/** "-12h" -> -43200000, "+15m" -> 900000; null if malformed. */
+export function parseOffset(s: string): number | null {
+  const m = typeof s === "string" ? /^([+-])(.+)$/.exec(s.trim()) : null;
+  const d = m ? parseDuration(m[2]!) : null;
+  return d === null ? null : m![1] === "-" ? -d : d;
+}
 
 /** "1h30m" -> milliseconds ("500ms" works too). Returns null if malformed. */
 export function parseDuration(s: string): number | null {
@@ -520,6 +657,59 @@ export interface AircraftConfig {
   center?: Location; // default: location
 }
 
+/** An iCalendar (ICS) feed: an export / "secret address" URL, fetched every `every`. */
+export interface CalendarConfig {
+  url: string; // https:// or webcal://
+  headers?: Record<string, string>; // e.g. { Authorization: "Basic ${CALDAV_AUTH}" }
+  every?: string; // default "15m"
+}
+
+/** Public holidays (Nager.Date) and optionally school holidays (OpenHolidays). */
+export interface HolidaysConfig {
+  country: string; // ISO code, "DE"
+  region?: string; // subdivision, "DE-BY": regional public holidays and school holidays of that state
+  school?: boolean; // also fetch school holidays (OpenHolidays API; mostly European countries)
+  every?: string; // default "1d"
+}
+
+/** A UPS behind a NUT server (upsd). */
+export interface UpsConfig {
+  host: string; // "192.168.1.5" or "192.168.1.5:3493"
+  ups?: string; // NUT name of the UPS, default "ups" (upsc -l lists them)
+  every?: string; // default "5s"
+}
+
+/** One gauge: pegelonline (station name or UUID), ea (England, station id), usgs (site number). */
+export interface WaterGauge {
+  source: "pegelonline" | "ea" | "usgs";
+  station: string;
+}
+
+export interface WaterConfig {
+  gauges: Record<string, WaterGauge>;
+  every?: string; // default "15m"
+}
+
+/** A variable: a value rules set and check, kept across restarts (STATE_PATH). */
+export interface VariableConfig {
+  values?: (string | number | boolean)[]; // allowed values, e.g. [home, away, vacation, party, sleep]
+  default?: string | number | boolean; // until the first set (and when the saved value isn't allowed anymore)
+}
+
+/**
+ * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
+ * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
+ */
+export interface PowerLimitConfig {
+  ga?: string; // binary input of the relay contact (must be in groupAddresses)
+  interface?: string;
+  mqtt?: { topic: string; path?: string; limitPath?: string }; // path: the on/off field, limitPath: the limit in W
+  invert?: boolean; // signal false = limited (e.g. a normally closed contact)
+  limit?: number; // W while limited, when the source doesn't say; default 4200
+  timeout?: string; // e.g. "2m"; the source must send at least this often (cyclic sending / heartbeat)
+  failsafe?: number; // W in failsafe, default: limit
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -544,6 +734,12 @@ export interface Config {
   space?: SpaceConfig;
   earthquakes?: EarthquakesConfig;
   warnings?: WarningsConfig;
+  calendars?: Record<string, CalendarConfig>;
+  holidays?: HolidaysConfig;
+  ups?: Record<string, UpsConfig>;
+  water?: WaterConfig;
+  variables?: Record<string, VariableConfig>;
+  powerLimit?: PowerLimitConfig;
   rules: Rule[];
 }
 
@@ -684,9 +880,16 @@ function checkIncrease(i: unknown, err: (m: string) => void) {
 
 function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => void) {
   const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
-  const tracked = t.increase !== undefined || t.for !== undefined;
-  if (tracked && t.type === "telegram" && !t.ga) err("increase/for need a single source: set ga");
-  if (tracked && t.type === "mqtt" && /[+#]/.test(t.topic ?? "")) err("increase/for need a single source: a topic without + or #");
+  const tracked = t.increase !== undefined || t.for !== undefined || isRate(t);
+  if (tracked && t.type === "telegram" && !t.ga) err("increase/for/rise/drop need a single source: set ga");
+  if (tracked && t.type === "mqtt" && /[+#]/.test(t.topic ?? "")) err("increase/for/rise/drop need a single source: a topic without + or #");
+  if (isRate(t)) {
+    if (t.rise !== undefined && t.drop !== undefined) err("give rise or drop, not both (two rules for both directions)");
+    for (const k of ["rise", "drop"] as const) if (t[k] !== undefined && !(typeof t[k] === "number" && t[k] > 0)) err(`${k} must be a number > 0, e.g. 2 (°C)`);
+    if (!((parseDuration(t.within ?? "") ?? 0) >= 1000)) err('rise/drop need "within", a duration like "5m"');
+    if (hasCond || t.increase !== undefined || t.for !== undefined) err("rise/drop can't be combined with value/above/below, increase or for");
+    if (t.type === "weather" || t.type === "space") err(`${t.type} triggers don't support rise/drop`);
+  } else if (t.within !== undefined) err("within only works together with rise or drop");
   if (t.increase !== undefined) {
     checkIncrease(t.increase, err);
     if (hasCond) err("increase can't be combined with value/above/below");
@@ -905,6 +1108,99 @@ export function validate(cfg: Config): Config {
     if (!((parseDuration(w?.every ?? "5m") ?? 0) >= 60_000)) errs.push('warnings.every must be a duration of at least 1m, like "5m"');
   }
 
+  const calendarNames = new Set<string>();
+  if (cfg.calendars !== undefined) {
+    if (!cfg.calendars || typeof cfg.calendars !== "object" || Array.isArray(cfg.calendars) || !Object.keys(cfg.calendars).length)
+      errs.push('calendars needs at least one calendar, like { family: { url: "https://cloud.example.com/remote.php/dav/calendars/me/family?export" } }');
+    else
+      for (const [name, c] of Object.entries(cfg.calendars)) {
+        calendarNames.add(name);
+        const where = `calendars.${name}`;
+        if (!c || typeof c.url !== "string" || !/^(https?|webcal):\/\//i.test(c.url)) errs.push(`${where}.url must be an https:// or webcal:// link to an .ics feed`);
+        if (c?.headers !== undefined && (typeof c.headers !== "object" || Array.isArray(c.headers))) errs.push(`${where}.headers must be a mapping`);
+        if (!((parseDuration(c?.every ?? "15m") ?? 0) >= 5 * 60_000)) errs.push(`${where}.every must be a duration of at least 5m, like "15m"`);
+      }
+  }
+  if (cfg.holidays !== undefined) {
+    const h = cfg.holidays;
+    if (!(typeof h?.country === "string" && /^[a-z]{2}$/i.test(h.country))) errs.push('holidays.country must be a two-letter country code, like "DE"');
+    if (h?.region !== undefined && !(typeof h.region === "string" && /^[a-z]{2}-[a-z0-9]{1,3}$/i.test(h.region))) errs.push('holidays.region must be a subdivision code like "DE-BY"');
+    if (h?.school !== undefined && typeof h.school !== "boolean") errs.push("holidays.school must be true or false");
+    if (!((parseDuration(h?.every ?? "1d") ?? 0) >= 3_600_000)) errs.push('holidays.every must be a duration of at least 1h, like "1d"');
+  }
+
+  const upsNames = new Set<string>();
+  if (cfg.ups !== undefined) {
+    if (!cfg.ups || typeof cfg.ups !== "object" || Array.isArray(cfg.ups) || !Object.keys(cfg.ups).length)
+      errs.push('ups needs at least one UPS, like { main: { host: "192.168.1.5", ups: "ups" } }');
+    else
+      for (const [name, u] of Object.entries(cfg.ups)) {
+        upsNames.add(name);
+        const where = `ups.${name}`;
+        if (!u || typeof u.host !== "string" || !/^[^\s:]+(:\d{1,5})?$/.test(u.host)) errs.push(`${where}.host must be the NUT server, host or host:port (default port 3493)`);
+        if (u?.ups !== undefined && !(typeof u.ups === "string" && /^[\w.-]+$/.test(u.ups))) errs.push(`${where}.ups must be the UPS name in NUT, like "ups" (upsc -l lists them)`);
+        if (!((parseDuration(u?.every ?? "5s") ?? 0) >= 1000)) errs.push(`${where}.every must be a duration of at least 1s, like "5s"`);
+      }
+  }
+
+  const gaugeNames = new Set<string>();
+  if (cfg.water !== undefined) {
+    const w = cfg.water;
+    if (!w?.gauges || typeof w.gauges !== "object" || Array.isArray(w.gauges) || !Object.keys(w.gauges).length)
+      errs.push('water.gauges needs at least one gauge, like { rhine: { source: pegelonline, station: "KÖLN" } }');
+    else
+      for (const [name, g] of Object.entries(w.gauges)) {
+        gaugeNames.add(name);
+        if (!g || !["pegelonline", "ea", "usgs"].includes(g.source)) errs.push(`water.gauges.${name}.source must be pegelonline, ea or usgs`);
+        if (!g || !(typeof g.station === "string" && g.station.trim())) errs.push(`water.gauges.${name}.station must be the station (PEGELONLINE name or UUID, EA station id, USGS site number)`);
+      }
+    if (!((parseDuration(w?.every ?? "15m") ?? 0) >= 5 * 60_000)) errs.push('water.every must be a duration of at least 5m, like "15m"');
+  }
+
+  const vars = (cfg.variables && typeof cfg.variables === "object" && !Array.isArray(cfg.variables) ? cfg.variables : {}) as Record<string, VariableConfig>;
+  const scalar = (v: unknown) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+  if (cfg.variables !== undefined) {
+    if (!Object.keys(vars).length) errs.push("variables needs at least one variable, like { mode: { values: [home, away, vacation], default: home } }");
+    for (const [name, d] of Object.entries(vars)) {
+      const where = `variables.${name}`;
+      if (!/^[\w-]+$/.test(name)) errs.push(`${where}: name may only use letters, digits, _ and -`);
+      if (d === null || d === undefined) continue; // { guests: } = any value, no default
+      if (typeof d !== "object" || Array.isArray(d)) {
+        errs.push(`${where} must be a mapping like { values: [home, away], default: home } (or empty)`);
+        continue;
+      }
+      if (d.values !== undefined && !(Array.isArray(d.values) && d.values.length && d.values.every(scalar))) errs.push(`${where}.values must be a list of text, numbers or true/false`);
+      if (d.default !== undefined && !scalar(d.default)) errs.push(`${where}.default must be text, a number or true/false`);
+      else if (d.default !== undefined && Array.isArray(d.values) && !d.values.includes(d.default)) errs.push(`${where}.default must be one of values`);
+    }
+  }
+  /** A literal value for a variable (placeholders are checked when the action runs). */
+  const checkVarValue = (name: string, v: unknown, where: string) => {
+    if (isPlaceholder(v)) return;
+    if (!scalar(v)) return errs.push(`${where}: variable ${name} value must be text, a number or true/false`);
+    const allowed = vars[name]?.values;
+    if (allowed && !allowed.includes(v as string)) errs.push(`${where}: ${JSON.stringify(v)} is not one of variables.${name}.values (${allowed.join(", ")})`);
+  };
+
+  if (cfg.powerLimit !== undefined) {
+    const p = cfg.powerLimit;
+    if (!p || (p.ga === undefined) === (p.mqtt === undefined)) errs.push("powerLimit needs ga (the control box's relay contact on a binary input) or mqtt (a bridge's topic), one of them");
+    else if (p.ga !== undefined) {
+      if (!knx) errs.push(`powerLimit: ${needsKnx("a ga")}`);
+      if (typeof p.ga !== "string" || !GROUP_ADDR.test(p.ga)) errs.push("powerLimit.ga must be a group address like 0/7/5");
+      else if (!cfg.groupAddresses?.[p.ga]) errs.push(`powerLimit.ga ${p.ga} must be listed in groupAddresses (its DPT decodes the value)`);
+      if (p.interface && !names.has(p.interface)) errs.push(`powerLimit: unknown interface "${p.interface}"`);
+    } else {
+      if (!cfg.mqtt) errs.push('powerLimit.mqtt needs the top-level "mqtt" config');
+      if (!p.mqtt || typeof p.mqtt.topic !== "string" || !p.mqtt.topic || /[+#]/.test(p.mqtt.topic)) errs.push("powerLimit.mqtt.topic must be a topic without wildcards");
+      for (const k of ["path", "limitPath"] as const)
+        if (p.mqtt?.[k] !== undefined && !(typeof p.mqtt[k] === "string" && /^[\w-]+(\.[\w-]+)*$/.test(p.mqtt[k]!))) errs.push(`powerLimit.mqtt.${k} must be a field or dotted path like "active"`);
+    }
+    if (p?.invert !== undefined && typeof p.invert !== "boolean") errs.push("powerLimit.invert must be true or false");
+    for (const k of ["limit", "failsafe"] as const) if (p?.[k] !== undefined && !(typeof p[k] === "number" && p[k]! >= 0)) errs.push(`powerLimit.${k} must be a number of watts, like 4200`);
+    if (p?.timeout !== undefined && !((parseDuration(p.timeout) ?? 0) >= 10_000)) errs.push('powerLimit.timeout must be a duration of at least 10s, like "2m"');
+  }
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -980,6 +1276,12 @@ export function validate(cfg: Config): Config {
       if (!Array.isArray(a.then) || !a.then.length) errs.push(`${where}: repeat needs "then", a list of actions`);
       else for (const x of a.then) checkAction(x, `${where} repeat`);
     }
+    if (a.action === "set") {
+      if (!cfg.variables) errs.push(`${where}: set action needs the top-level "variables" config`);
+      else if (!(a.variable in vars)) errs.push(`${where}: set: unknown variable "${a.variable}" (not in variables)`);
+      else checkVarValue(a.variable, a.value, where);
+      if (a.value === undefined) errs.push(`${where}: set action needs "value"`);
+    }
     if (a.action === "delay" && !parseDuration(a.for)) errs.push(`${where}: delay needs "for", a duration like "5m" or "500ms"`);
     if (a.action === "modbus") {
       checkModbus(a, true, (m) => errs.push(`${where}: ${m}`));
@@ -988,6 +1290,137 @@ export function validate(cfg: Config): Config {
     if (a.action === "mqtt") {
       if (!cfg.mqtt) errs.push(`${where}: mqtt action needs the top-level "mqtt" config`);
       if (!a.topic || /[+#]/.test(a.topic)) errs.push(`${where}: mqtt action needs a topic without wildcards`);
+    }
+  };
+
+  /** One `if` block; any / not nest more of them. */
+  const checkIf = (cond: Conditions | undefined, where: string): void => {
+    if (cond === undefined) return;
+    if (!cond || typeof cond !== "object" || Array.isArray(cond)) return void errs.push(`${where}: if must be a mapping of conditions`);
+    const timeErr = (t: string) => checkTimeSpec(t, !!cfg.location);
+    if (cond.any !== undefined) {
+      if (!Array.isArray(cond.any) || cond.any.length < 2) errs.push(`${where}: if.any needs a list of at least two condition blocks, like [{ home: [anna] }, { days: [sat, sun] }]`);
+      else cond.any.forEach((x, i) => checkIf(x, `${where} if.any[${i}]`));
+    }
+    if (cond.not !== undefined) checkIf(cond.not, `${where} if.not`);
+    if (cond.limited !== undefined) {
+      if (typeof cond.limited !== "boolean") errs.push(`${where}: if.limited must be true or false`);
+      if (!cfg.powerLimit) errs.push(`${where}: if.limited needs the top-level "powerLimit" config`);
+    }
+    if (cond.variable !== undefined) {
+      if (!cfg.variables) errs.push(`${where}: if.variable needs the top-level "variables" config`);
+      else if (!cond.variable || typeof cond.variable !== "object" || Array.isArray(cond.variable)) errs.push(`${where}: if.variable must be a mapping like { mode: away }`);
+      else
+        for (const [name, v] of Object.entries(cond.variable)) {
+          if (!(name in vars)) errs.push(`${where}: if.variable: unknown variable "${name}" (not in variables)`);
+          else if (v && typeof v === "object") {
+            if (v.above === undefined && v.below === undefined) errs.push(`${where}: if.variable ${name} needs a value or { above, below }`);
+            else checkMatch(v, `if.variable ${name}`, (m) => errs.push(`${where}: ${m}`));
+          } else checkVarValue(name, v, `${where}: if.variable`);
+        }
+    }
+    if (cond.state?.length && !knx) errs.push(`${where}: ${needsKnx("if.state")}`);
+    if (cond.sun !== undefined) {
+      if (!cfg.location) errs.push(`${where}: if.sun needs location: { latitude, longitude }`);
+      checkSun(cond.sun, (m) => errs.push(`${where}: if.${m}`));
+    }
+    if (cond.renewable !== undefined) {
+      const c = cond.renewable;
+      if (!cfg.renewables) errs.push(`${where}: if.renewable needs the top-level "renewables" config`);
+      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.renewable needs below or above, like { above: 60 }`);
+      else checkMatch(c, "if.renewable", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (cond.warning !== undefined) {
+      if (!cfg.warnings) errs.push(`${where}: if.warning needs the top-level "warnings" config`);
+      if (!cond.warning || typeof cond.warning !== "object") errs.push(`${where}: if.warning must be a mapping like { severity: severe }`);
+      else checkWarningFilter(cond.warning, cfg, (m) => errs.push(`${where}: if.${m}`));
+    }
+    if (cond.space !== undefined) checkValueList(cond.space, "space", cfg, where, errs);
+    if (cond.water !== undefined) {
+      if (!cfg.water) errs.push(`${where}: if.water needs the top-level "water" config`);
+      if (!Array.isArray(cond.water)) errs.push(`${where}: if.water must be a list like [{ gauge: rhine, above: 700 }]`);
+      else
+        for (const c of cond.water) {
+          if (!c || !gaugeNames.has(c.gauge)) errs.push(`${where}: if.water: unknown gauge "${c?.gauge}"`);
+          else if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.water ${c.gauge} needs value, above or below`);
+          if (c) checkMatch(c, `if.water ${c.gauge}`, (m) => errs.push(`${where}: ${m}`));
+        }
+    }
+    if (cond.ups !== undefined) {
+      if (!cfg.ups) errs.push(`${where}: if.ups needs the top-level "ups" config`);
+      if (!Array.isArray(cond.ups)) errs.push(`${where}: if.ups must be a list like [{ ups: main, field: onBattery, value: true }]`);
+      else
+        for (const c of cond.ups) {
+          if (!c || !upsNames.has(c.ups)) errs.push(`${where}: if.ups: unknown ups "${c?.ups}" (not in ups)`);
+          if (!c || !(typeof c.field === "string" && c.field)) errs.push(`${where}: if.ups needs "field"`);
+          else if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.ups ${c.field} needs value, above or below`);
+          if (c) checkMatch(c, `if.ups ${c.field}`, (m) => errs.push(`${where}: ${m}`));
+        }
+    }
+    if (cond.calendar !== undefined) {
+      const c = cond.calendar;
+      if (!cfg.calendars) errs.push(`${where}: if.calendar needs the top-level "calendars" config`);
+      else if (!c || !calendarNames.has(c.calendar)) errs.push(`${where}: if.calendar needs a calendar from calendars, like { calendar: family, match: vacation }`);
+    }
+    for (const k of ["holiday", "schoolHoliday"] as const) {
+      if (cond[k] === undefined) continue;
+      if (typeof cond[k] !== "boolean") errs.push(`${where}: if.${k} must be true or false`);
+      if (!cfg.holidays) errs.push(`${where}: if.${k} needs the top-level "holidays" config`);
+      else if (k === "schoolHoliday" && !cfg.holidays.school) errs.push(`${where}: if.schoolHoliday needs holidays.school: true`);
+    }
+    if (cond.moon !== undefined) {
+      const m = cond.moon;
+      if (!m || typeof m !== "object" || (m.illumination === undefined && m.waxing === undefined)) errs.push(`${where}: if.moon needs illumination and/or waxing, like { illumination: { above: 90 } }`);
+      else {
+        if (m.waxing !== undefined && typeof m.waxing !== "boolean") errs.push(`${where}: if.moon waxing must be true or false`);
+        const il = m.illumination;
+        if (il !== undefined && (!il || typeof il !== "object" || (il.above === undefined && il.below === undefined))) errs.push(`${where}: if.moon illumination needs above and/or below (%)`);
+        else if (il) for (const k of ["above", "below"] as const) if (il[k] !== undefined && !(typeof il[k] === "number" && il[k]! >= 0 && il[k]! <= 100)) errs.push(`${where}: if.moon illumination.${k} must be 0-100 (%)`);
+      }
+    }
+    for (const k of ["reachable", "unreachable"] as const) {
+      const list = cond[k];
+      if (list === undefined) continue;
+      if (!cfg.monitors) errs.push(`${where}: if.${k} needs the top-level "monitors" config`);
+      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of monitors, like [internet]`);
+      else for (const n of list) if (!monitorNames.has(n)) errs.push(`${where}: if.${k}: unknown monitor "${n}" (not in monitors)`);
+    }
+    if (cond.price !== undefined) {
+      const c = cond.price;
+      if (!cfg.prices) errs.push(`${where}: if.price needs the top-level "prices" config`);
+      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.price needs below or above, like { below: 0.15 }`);
+      else checkMatch(c, "if.price", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (cond.weather !== undefined) checkValueList(cond.weather, "weather", cfg, where, errs);
+    if (cond.grid !== undefined) {
+      if (!cfg.grid) errs.push(`${where}: if.grid needs the top-level "grid" config`);
+      if (!["up", "unstable", "down"].includes(cond.grid)) errs.push(`${where}: if.grid must be up, unstable or down`);
+    }
+    if (cond.state !== undefined && !Array.isArray(cond.state)) errs.push(`${where}: if.state must be a list like [{ ga: 2/1/1, value: true }]`);
+    else
+      for (const c of cond.state ?? []) {
+        if (!c || typeof c.ga !== "string" || !GROUP_ADDR.test(c.ga)) {
+          errs.push(`${where}: if.state needs a group address in "ga"`);
+          continue;
+        }
+        if (!cfg.groupAddresses?.[c.ga]) errs.push(`${where}: if.state ${c.ga} must be listed in groupAddresses (its DPT decodes the value)`);
+        if (c.interface && !names.has(c.interface)) errs.push(`${where}: if.state ${c.ga}: unknown interface "${c.interface}"`);
+        if (c.value === undefined && c.above === undefined && c.below === undefined)
+          errs.push(`${where}: if.state ${c.ga} needs value, above or below`);
+        checkMatch(c, `if.state ${c.ga}`, (m) => errs.push(`${where}: ${m}`));
+      }
+    for (const k of ["home", "away"] as const) {
+      const list = cond[k];
+      if (list === undefined) continue;
+      if (!cfg.presence) errs.push(`${where}: if.${k} needs the top-level "presence" config`);
+      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of people, like [anna, ben]`);
+      else for (const n of list) if (!people.has(n)) errs.push(`${where}: if.${k}: unknown person "${n}" (not in presence.people)`);
+    }
+    if (cond.between && !(Array.isArray(cond.between) && cond.between.length === 2))
+      errs.push(`${where}: between needs exactly two times`);
+    for (const t of cond.between ?? []) {
+      const e = timeErr(t);
+      if (e) errs.push(`${where}: between ${e}`);
     }
   };
 
@@ -1001,7 +1434,6 @@ export function validate(cfg: Config): Config {
     }
     if (r.when?.type === "telegram" && !knx) errs.push(`${where}: ${needsKnx("telegram trigger")}`);
     if (r.when && isValueTrigger(r.when) && r.when.since !== undefined && !knx) errs.push(`${where}: ${needsKnx("since")}`);
-    if (r.if?.state?.length && !knx) errs.push(`${where}: ${needsKnx("if.state")}`);
     if (r.when?.type === "telegram" && r.when.interface && !names.has(r.when.interface))
       errs.push(`${where}: unknown interface "${r.when.interface}"`);
     if (r.when?.type === "mqtt") {
@@ -1067,10 +1499,6 @@ export function validate(cfg: Config): Config {
       checkSun(r.when, (m) => errs.push(`${where}: ${m}`));
       if (r.when.event !== undefined && r.when.event !== "enter" && r.when.event !== "leave") errs.push(`${where}: sun event must be enter or leave`);
     }
-    if (r.if?.sun !== undefined) {
-      if (!cfg.location) errs.push(`${where}: if.sun needs location: { latitude, longitude }`);
-      checkSun(r.if.sun, (m) => errs.push(`${where}: if.${m}`));
-    }
     if (r.when?.type === "renewable") {
       const w = r.when;
       if (!cfg.renewables) errs.push(`${where}: renewable trigger needs the top-level "renewables" config`);
@@ -1088,12 +1516,6 @@ export function validate(cfg: Config): Config {
       }
       if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: renewable event must be start or end`);
     }
-    if (r.if?.renewable !== undefined) {
-      const c = r.if.renewable;
-      if (!cfg.renewables) errs.push(`${where}: if.renewable needs the top-level "renewables" config`);
-      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.renewable needs below or above, like { above: 60 }`);
-      else checkMatch(c, "if.renewable", (m) => errs.push(`${where}: ${m}`));
-    }
     if (r.when?.type === "earthquake") {
       const w = r.when;
       if (!cfg.earthquakes) errs.push(`${where}: earthquake trigger needs the top-level "earthquakes" config`);
@@ -1105,12 +1527,6 @@ export function validate(cfg: Config): Config {
       checkWarningFilter(r.when, cfg, (m) => errs.push(`${where}: ${m}`));
       if (r.when.event !== undefined && r.when.event !== "start" && r.when.event !== "end") errs.push(`${where}: warning event must be start or end`);
     }
-    if (r.if?.warning !== undefined) {
-      if (!cfg.warnings) errs.push(`${where}: if.warning needs the top-level "warnings" config`);
-      if (!r.if.warning || typeof r.if.warning !== "object") errs.push(`${where}: if.warning must be a mapping like { severity: severe }`);
-      else checkWarningFilter(r.if.warning, cfg, (m) => errs.push(`${where}: if.${m}`));
-    }
-    if (r.if?.space !== undefined) checkValueList(r.if.space, "space", cfg, where, errs);
     if (r.when?.type === "aircraft") {
       const w = r.when;
       if (!cfg.aircraft) errs.push(`${where}: aircraft trigger needs the top-level "aircraft" config`);
@@ -1121,58 +1537,101 @@ export function validate(cfg: Config): Config {
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
     }
+    if (r.when?.type === "limit") {
+      if (!cfg.powerLimit) errs.push(`${where}: limit trigger needs the top-level "powerLimit" config`);
+      if (r.when.event !== undefined && !["start", "end", "change"].includes(r.when.event)) errs.push(`${where}: limit event must be start, end or change`);
+    }
+    if (r.when?.type === "variable") {
+      if (!cfg.variables) errs.push(`${where}: variable trigger needs the top-level "variables" config`);
+      else if (!(r.when.name in vars)) errs.push(`${where}: unknown variable "${r.when.name}" (not in variables)`);
+      else if (r.when.value !== undefined) checkVarValue(r.when.name, r.when.value, where);
+    }
+    if (r.when?.type === "water") {
+      const w = r.when;
+      if (!cfg.water) errs.push(`${where}: water trigger needs the top-level "water" config`);
+      else if (!gaugeNames.has(w.gauge)) errs.push(`${where}: unknown gauge "${w.gauge}" (not in water.gauges)`);
+      if (w.field !== undefined && w.field !== "level" && w.field !== "trend") errs.push(`${where}: water field must be level or trend`);
+      checkMatch(w, "water", (m) => errs.push(`${where}: ${m}`));
+      if (w.for !== undefined) {
+        if (!parseDuration(w.for)) errs.push(`${where}: for must be a duration like "1h"`);
+        if (w.value === undefined && w.above === undefined && w.below === undefined) errs.push(`${where}: for needs value, above or below`);
+      }
+    }
+    if (r.when?.type === "ups") {
+      const w = r.when;
+      if (!cfg.ups) errs.push(`${where}: ups trigger needs the top-level "ups" config`);
+      else if (!upsNames.has(w.ups)) errs.push(`${where}: unknown ups "${w.ups}" (not in ups)`);
+      if (!(typeof w.field === "string" && w.field)) errs.push(`${where}: ups trigger needs "field", like onBattery or battery.charge`);
+      checkMatch(w, "ups", (m) => errs.push(`${where}: ${m}`));
+      if (w.for !== undefined) {
+        if (!parseDuration(w.for)) errs.push(`${where}: for must be a duration like "30s"`);
+        if (w.value === undefined && w.above === undefined && w.below === undefined) errs.push(`${where}: for needs value, above or below`);
+      }
+    }
+    if (r.when?.type === "calendar") {
+      const w = r.when;
+      if (!cfg.calendars) errs.push(`${where}: calendar trigger needs the top-level "calendars" config`);
+      else if (!calendarNames.has(w.calendar)) errs.push(`${where}: unknown calendar "${w.calendar}" (not in calendars)`);
+      if (w.match !== undefined && !(typeof w.match === "string" && w.match.trim())) errs.push(`${where}: calendar match must be text, like "vacation"`);
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: calendar event must be start or end`);
+      if (w.offset !== undefined && parseOffset(w.offset) === null) errs.push(`${where}: calendar offset must look like "-12h" (before) or "+15m" (after)`);
+    }
+    if (r.when?.type === "moon" && !MOON_PHASES.includes(r.when.phase)) errs.push(`${where}: moon phase must be one of: ${MOON_PHASES.join(", ")}`);
+    if (r.when?.type === "busload") {
+      const w = r.when;
+      if (!knx) errs.push(`${where}: ${needsKnx("busload trigger")}`);
+      if (!(typeof w.above === "number" && w.above > 0)) errs.push(`${where}: busload needs "above", telegrams per second like 20`);
+      if (w.interface && !names.has(w.interface)) errs.push(`${where}: unknown interface "${w.interface}"`);
+      const d = parseDuration(w.window ?? "10s");
+      if (!(d !== null && d >= 1000 && d <= 60_000)) errs.push(`${where}: busload window must be a duration from 1s to 60s, like "10s"`);
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: busload event must be start or end`);
+    }
+    if (r.when?.type === "sequence") {
+      const w = r.when;
+      if (!Array.isArray(w.steps) || w.steps.length < 2) errs.push(`${where}: sequence needs "steps", a list of at least two, like [{ ga: 1/1/1, value: true }, { ga: 8/1/1, value: true }]`);
+      else
+        w.steps.forEach((s, i) => {
+          const at = `${where}: sequence step ${i + 1}`;
+          if (!s || (s.ga === undefined) === (s.topic === undefined)) return errs.push(`${at}: give ga or topic (one of them)`);
+          if (s.ga !== undefined) {
+            if (!knx) errs.push(`${at}: ${needsKnx("a ga step")}`);
+            if (typeof s.ga !== "string" || !GROUP_ADDR.test(s.ga)) errs.push(`${at}: ga must be a group address like 1/2/3`);
+            if (s.interface && !names.has(s.interface)) errs.push(`${at}: unknown interface "${s.interface}"`);
+            if (s.path !== undefined) errs.push(`${at}: path is for topic steps`);
+          } else {
+            if (!cfg.mqtt) errs.push(`${at}: topic steps need the top-level "mqtt" config`);
+            if (s.event !== undefined) errs.push(`${at}: event is for ga steps`);
+          }
+          checkMatch(s, at, (m) => errs.push(m));
+        });
+      const d = parseDuration(w.within ?? "");
+      if (!(d !== null && d >= 100 && d <= 3_600_000)) errs.push(`${where}: sequence needs "within", a duration up to 1h like "10s" or "800ms"`);
+    }
+    if (r.when?.type === "silent") {
+      const w = r.when;
+      if ((w.ga === undefined) === (w.topic === undefined)) errs.push(`${where}: silent trigger needs ga or topic (one of them)`);
+      if (w.ga !== undefined) {
+        if (!knx) errs.push(`${where}: ${needsKnx("a silent ga")}`);
+        if (typeof w.ga !== "string" || !GROUP_ADDR.test(w.ga)) errs.push(`${where}: silent ga must be a group address like 1/2/3`);
+        if (w.interface && !names.has(w.interface)) errs.push(`${where}: unknown interface "${w.interface}"`);
+      }
+      if (w.topic !== undefined) {
+        if (!cfg.mqtt) errs.push(`${where}: silent topic needs the top-level "mqtt" config`);
+        if (typeof w.topic !== "string" || !w.topic) errs.push(`${where}: silent topic must be a topic like sensors/garden/temperature`);
+      }
+      if (!((parseDuration(w.after ?? "") ?? 0) >= 60_000)) errs.push(`${where}: silent trigger needs "after", a duration of at least 1m like "1h"`);
+      if (w.event !== undefined && w.event !== "silent" && w.event !== "back") errs.push(`${where}: silent event must be silent or back`);
+    }
     if (r.when?.type === "reachable") {
       if (!cfg.monitors) errs.push(`${where}: reachable trigger needs the top-level "monitors" config`);
       else if (!monitorNames.has(r.when.monitor)) errs.push(`${where}: unknown monitor "${r.when.monitor}" (not in monitors)`);
       if (r.when.event !== "down" && r.when.event !== "up") errs.push(`${where}: reachable trigger needs event: down or up`);
     }
-    for (const k of ["reachable", "unreachable"] as const) {
-      const list = r.if?.[k];
-      if (list === undefined) continue;
-      if (!cfg.monitors) errs.push(`${where}: if.${k} needs the top-level "monitors" config`);
-      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of monitors, like [internet]`);
-      else for (const n of list) if (!monitorNames.has(n)) errs.push(`${where}: if.${k}: unknown monitor "${n}" (not in monitors)`);
-    }
-    if (r.if?.price !== undefined) {
-      const c = r.if.price;
-      if (!cfg.prices) errs.push(`${where}: if.price needs the top-level "prices" config`);
-      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.price needs below or above, like { below: 0.15 }`);
-      else checkMatch(c, "if.price", (m) => errs.push(`${where}: ${m}`));
-    }
-    if (r.if?.weather !== undefined) checkValueList(r.if.weather, "weather", cfg, where, errs);
-    if (r.if?.grid !== undefined) {
-      if (!cfg.grid) errs.push(`${where}: if.grid needs the top-level "grid" config`);
-      if (!["up", "unstable", "down"].includes(r.if.grid)) errs.push(`${where}: if.grid must be up, unstable or down`);
-    }
     if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
-    if (r.if?.state !== undefined && !Array.isArray(r.if.state)) errs.push(`${where}: if.state must be a list like [{ ga: 2/1/1, value: true }]`);
-    else
-      for (const c of r.if?.state ?? []) {
-        if (!c || typeof c.ga !== "string" || !GROUP_ADDR.test(c.ga)) {
-          errs.push(`${where}: if.state needs a group address in "ga"`);
-          continue;
-        }
-        if (!cfg.groupAddresses?.[c.ga]) errs.push(`${where}: if.state ${c.ga} must be listed in groupAddresses (its DPT decodes the value)`);
-        if (c.interface && !names.has(c.interface)) errs.push(`${where}: if.state ${c.ga}: unknown interface "${c.interface}"`);
-        if (c.value === undefined && c.above === undefined && c.below === undefined)
-          errs.push(`${where}: if.state ${c.ga} needs value, above or below`);
-        checkMatch(c, `if.state ${c.ga}`, (m) => errs.push(`${where}: ${m}`));
-      }
-    for (const k of ["home", "away"] as const) {
-      const list = r.if?.[k];
-      if (list === undefined) continue;
-      if (!cfg.presence) errs.push(`${where}: if.${k} needs the top-level "presence" config`);
-      else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of people, like [anna, ben]`);
-      else for (const n of list) if (!people.has(n)) errs.push(`${where}: if.${k}: unknown person "${n}" (not in presence.people)`);
-    }
     if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
       errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);
-    if (r.if?.between && !(Array.isArray(r.if.between) && r.if.between.length === 2))
-      errs.push(`${where}: between needs exactly two times`);
-    for (const t of r.if?.between ?? []) {
-      const e = timeErr(t);
-      if (e) errs.push(`${where}: between ${e}`);
-    }
+    checkIf(r.if, where);
+    if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
     for (const a of r.then ?? []) checkAction(a, where);
   }
   if (errs.length) throw new Error("Invalid config:\n  - " + errs.join("\n  - "));

@@ -10,6 +10,7 @@ import { render, renderString } from "./template";
 import type { PublishOptions } from "./mqtt";
 import type { PriceSlot } from "./prices";
 import type { Warning } from "./warnings";
+import type { Occurrence } from "./calendar";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -39,8 +40,21 @@ export interface ActionContext {
   space?(field: string): number | undefined;
   /** Active official warnings (if.warning); undefined without `warnings`. */
   warnings?(): Warning[] | undefined;
+  /** Occurrences of a calendar (calendar triggers, if.calendar); undefined while unknown. */
+  calendar?(name: string): Occurrence[] | undefined;
+  /** A value of a named source (ups) for if.ups; undefined when unknown. */
+  source?(kind: "ups" | "water", name: string, field: string): unknown;
+  /** Public / school holiday name of a day (YYYY-MM-DD), "" when none, undefined when unknown. */
+  publicHoliday?(day: string): string | undefined;
+  schoolHoliday?(day: string): string | undefined;
   /** Reachability monitor state (for if.reachable / if.unreachable); undefined without such a monitor. */
   reachable?(monitor: string): boolean | undefined;
+  /** The grid operator's power limit is active (if.limited); undefined while unknown or not configured. */
+  limited?(): boolean | undefined;
+  /** Current value of a variable (if.variable); undefined when unset. */
+  variable?(name: string): unknown;
+  /** Set a variable (set action); throws when the value isn't allowed. */
+  setVariable?(name: string, value: unknown): void;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -70,6 +84,8 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
       return `modbus ${renderString(a.host, trigger)} unit ${a.unit ?? 1} ${a.kind ?? "holding"} ${a.register} = ${j(render(a.value, trigger))}`;
     case "wled":
       return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
+    case "set":
+      return `set ${a.variable} = ${j(render(a.value, trigger))}`;
     case "hue": {
       const { key: _key, action: _a, bridge, ...rest } = a;
       return `hue ${bridge} ${j(render(rest, trigger))}`;
@@ -146,6 +162,10 @@ export async function runAction(
     }
     case "hue":
       return sendHue(a, trigger);
+    case "set": {
+      if (!ctx.setVariable) throw new Error("variables not configured");
+      return ctx.setVariable(a.variable, render(a.value, trigger));
+    }
     case "read":
       return ctx.read(a.interface ?? fromIface ?? ctx.defaultInterface, a.ga);
     case "log":

@@ -8,6 +8,7 @@ import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime
 import { sunPosition, sunToday } from "./sun";
 import { gauge, metrics, renderMetrics } from "./metrics";
 import { log } from "./log";
+import { Variables } from "./variables";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -30,16 +31,25 @@ log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local t
 
 // hub/mqtt deliver events to the current runtime's engine; the engine acts through them (ctx)
 let rt: Runtime;
-const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics(config), (m) => void rt.engine.onMqtt(m)) : undefined;
+const onMqtt = (m: Parameters<Runtime["engine"]["onMqtt"]>[0]) => {
+  rt.powerLimit?.onMqtt(m);
+  void rt.engine.onMqtt(m);
+};
+const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics(config), onMqtt) : undefined;
 const hub = new KnxHub(
   config,
   (t) => {
     if (!rt.config.dryRun) mqtt?.publishTelegram(t, rt.config.groupAddresses?.[t.ga]?.name);
+    rt.powerLimit?.onTelegram(t);
     void rt.engine.onTelegram(t);
   },
   readOnConnectFor(config),
 );
-const shared: Shared = { hub, mqtt, current: () => rt.engine };
+// variables outlive reloads; STATE_PATH="" keeps them in memory only
+const statePath = process.env.STATE_PATH ?? "./data/state.json";
+const variables = new Variables(statePath || undefined, (name, value, previous) => void rt.engine.onVariable(name, value, previous));
+variables.configure(config.variables ?? {});
+const shared: Shared = { hub, mqtt, variables, current: () => rt.engine };
 
 const dryRunNotice = (cfg: Config) => {
   if (cfg.dryRun) log.warn("DRY RUN: actions that change something are logged, not sent (KNX writes, MQTT, webhooks, Modbus, WLED, Hue, WOL)");
@@ -74,6 +84,12 @@ gauge("kp_index", "Planetary K index (top-level space).", () => (rt.space?.value
 gauge("warnings_active", "Active official warnings by severity (top-level warnings).", () =>
   rt.warnings ? ["minor", "moderate", "severe", "extreme", "unknown"].map((severity) => [{ severity }, rt.warnings!.warnings.filter((w) => w.severity === severity).length]) : [],
 );
+gauge("ups_on_battery", "1 while the UPS runs on battery (top-level ups, NUT).", () =>
+  [...(rt.ups?.values ?? [])].flatMap(([ups, v]) => (typeof v.onBattery === "boolean" ? [[{ ups }, v.onBattery ? 1 : 0]] : [])),
+);
+gauge("power_limited", "1 while the grid operator's power limit is active (top-level powerLimit), incl. failsafe.", () =>
+  rt.powerLimit ? [[{}, rt.powerLimit.limited ? 1 : 0]] : [],
+);
 gauge("dry_run", "1 while dryRun is on (actions are logged, not sent).", () => [[{}, rt.config.dryRun ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(rt.engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
@@ -97,6 +113,7 @@ async function reload(why: string) {
     if (kept.length) log.warn(`config reload: changes to ${kept.join(", ")} need a restart; the running values stay in use`);
     const next: Config = { ...cfg, interfaces: config.interfaces, mqtt: config.mqtt, http: config.http };
     hub.reconfigure(next, readOnConnectFor(next));
+    variables.configure(next.variables ?? {});
     mqtt?.setTopics(mqttTopics(next));
     const prev = rt;
     rt = buildRuntime(next, shared, prev);
@@ -156,6 +173,11 @@ const server = Bun.serve({
         else if (typeof b?.monitor === "string" && (b.event === "down" || b.event === "up"))
           run = rt.engine.onMonitor({ monitor: b.monitor, event: b.event, reason: "simulated", downFor: b.event === "up" ? "0s" : undefined, since: new Date().toISOString() });
         else if (b?.space && typeof b.space === "object") run = rt.engine.onSpace(b.space);
+        else if (typeof b?.ups === "string" && b.values && typeof b.values === "object") run = rt.engine.onSource("ups", b.ups, b.values);
+        else if (typeof b?.limit === "boolean")
+          run = rt.engine.onLimit({ kind: "limit", event: b.limit ? "start" : "end", ...(b.limit && { limit: typeof b.watts === "number" ? b.watts : 4200 }), failsafe: false });
+        else if (typeof b?.variable === "string" && b.value !== undefined) run = rt.engine.onVariable(b.variable, b.value, variables.get(b.variable));
+        else if (typeof b?.gauge === "string" && typeof b.level === "number") run = rt.engine.onSource("water", b.gauge, { level: b.level });
         else if (Array.isArray(b?.warnings))
           run = rt.engine.onWarnings(b.warnings.map((w: any, i: number) => ({ id: `sim-${i}`, source: "nws", severity: "severe", event: "Simulated warning", headline: "Simulated warning", ...w })));
         else if (Array.isArray(b?.earthquakes))
@@ -166,7 +188,7 @@ const server = Bun.serve({
           return Response.json(
             {
               error:
-                'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)',
+                'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)',
             },
             { status: 400 },
           );
@@ -192,6 +214,12 @@ const server = Bun.serve({
         ...(rt.space && { space: rt.space.status() }),
         ...(rt.earthquakes && { earthquakes: rt.earthquakes.status() }),
         ...(rt.warnings && { warnings: rt.warnings.status() }),
+        ...(rt.calendars && { calendars: rt.calendars.status() }),
+        ...(rt.holidays && { holidays: rt.holidays.status() }),
+        ...(rt.ups && { ups: rt.ups.status() }),
+        ...(rt.water && { water: rt.water.status() }),
+        ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
+        ...(rt.config.variables && { variables: variables.status() }),
         ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
         ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: rt.config.rules.map((r) => ({
@@ -225,6 +253,11 @@ const shutdown = async () => {
   rt.space?.stop();
   rt.earthquakes?.stop();
   rt.warnings?.stop();
+  rt.calendars?.stop();
+  rt.holidays?.stop();
+  rt.ups?.stop();
+  rt.water?.stop();
+  rt.powerLimit?.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

@@ -99,6 +99,9 @@ Details and options: [cli/README.md](cli/README.md).
   IP routers offer tunnel slots too, so no special hardware is needed. (Routing via multicast is an alternative
   for IP routers, not a requirement.)
   - For **KNX Secure**: a secure-capable gateway and the keyring export (`.knxkeys`) from ETS.
+  - **Where it sits matters:** line couplers only pass the group addresses in their filter tables. Put the interface
+    on the main line (or use an IP router as coupler), so it sees the outdoor and other lines too. See
+    [lines and couplers](#lines-couplers-and-more-than-one-interface).
 - **A host that runs containers**, always on (rules only fire while it runs):
   - Docker with Compose (a mini PC, NAS or Raspberry Pi is plenty: the default limits are 256 MiB RAM and 10m CPU), or
   - a Kubernetes cluster with Helm 3 (exactly one replica, see [Deploy](#deploy)), or
@@ -135,17 +138,26 @@ What each piece can be used for:
 | --- | :---: | :---: | :---: | --- |
 | **KNX bus** ([bus state](#conditions-on-bus-state), [verified writes](#verified-writes)) | `telegram` | `state` | `write`, `read` | Button → garden light, only at night |
 | [Times](#times) | `schedule` | `between`, `days` | | Blinds up at sunrise, weekdays only |
+| [Calendars and holidays](#calendars-and-holidays) | `calendar` | `calendar`, `holiday`, `schoolHoliday` | | Bin goes out tomorrow → reminder at 19:00 |
+| [House mode](#house-mode-variables) | `variable` | `variable` | `set` | Mode "sleep" → all lights off, blinds down |
 | [Sun position](#sun-position-shading) | `sun` | `sun` | | Shade the south facade while the sun is on it |
 | [Presence](#presence-who-is-home) | | `home`, `away` | | Push alert on motion while nobody is home |
 | [Grid monitor](#grid-monitor-power-outages) | `grid` | `grid` | | Outage: emergency light on, NAS shut down |
+| [UPS](#ups-nut) | `ups` | `ups` | | On battery for a minute → heating rod off |
+| [Power limit (§14a)](#power-limit-14a) | `limit` | `limited` | | Grid operator limit → wallbox to minimum first |
 | [Electricity prices](#electricity-prices) | `price` | `price` | | Dishwasher in tonight's cheapest 3 hours |
 | [Renewable share](#renewable-share-green-hours) | `renewable` | `renewable` | | Charge the car in the greenest hours |
 | [Weather and forecast](#weather-and-forecast) | `weather` | `weather` | | Storm ahead → awnings up |
 | [Official warnings](#official-warnings) | `warning` | `warning` | | Thunderstorm warning → roof windows closed |
 | [Earthquakes](#earthquakes) | `earthquake` | | | Strong quake nearby → all lights on |
+| [River levels](#river-levels) | `water` | `water` | | Rhine above 7 m → basement pump on |
 | [Aurora and the ISS](#aurora-and-the-iss) | `space` | `space` | | Aurora possible → push and a green light |
+| [Moon](#aurora-and-the-iss) | `moon` | `moon` | | Bright moon → path lights dimmer |
 | [Reachability](#reachability-internet-servers) | `reachable` | `reachable`, `unreachable` | | Internet down → LED strip red |
 | [Aircraft](#aircraft-and-drones-ads-b) | `aircraft` | | | Drone approaching → landing pad lights on |
+| [Watchdog](#watchdogs-and-sequences) (KNX, MQTT) | `silent` | | | Weather station silent for 30 minutes → push |
+| [Sequences](#watchdogs-and-sequences) (KNX, MQTT) | `sequence` | | | Door, then hall motion → someone came in |
+| [Bus load](#watchdogs-and-sequences) | `busload` | | | Telegram storm (rule loop) → push |
 | [MQTT](#mqtt) | `mqtt` | | `mqtt` | Zigbee button → KNX hallway light |
 | [HTTP](#polling-http-apis) ([webhooks](#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
 | [Modbus TCP](#modbus-tcp) | `modbus` (poll) | | `modbus` | PV surplus → heating rod on |
@@ -157,8 +169,10 @@ What each piece can be used for:
 [`verify`](#verified-writes) checks a KNX actuator's status object after a `write` (retry, `onFail` actions). Other actions
 aren't verified: check their result yourself, e.g. with a trigger on the device's MQTT state topic.
 
-Something that's only a trigger (an MQTT topic, a Modbus register, an aircraft) can still gate a rule:
-mirror it to a KNX object and use `if.state`, or let it trigger and check the rest in `if`.
+Conditions combine with [`if.any` and `if.not`](#combining-conditions-any-not) (or, not). Something that's only
+a trigger (an MQTT topic, a Modbus register, an aircraft) can still gate a rule: let it `set` a
+[variable](#house-mode-variables) and check that with `if.variable`. Value triggers also take `for`, `increase`
+and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations)).
 
 **[Config](#config)**: the file, and the full reference table of every option
 
@@ -171,20 +185,26 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
 
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`)
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
-- [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
+- [Combining conditions](#combining-conditions-any-not): `if.any` (or) and `if.not`
+- [House mode (variables)](#house-mode-variables): `variables`, `set` action, `if.variable`, `variable` trigger (home, away, vacation, party, sleep)
+- [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
+- [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Repeat](#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
 
 **Triggers and conditions from the outside world**
 
 - *Home:* [Sun position](#sun-position-shading) (shade a facade while the sun is on it),
-  [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table)
+  [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table),
+  [Calendars and holidays](#calendars-and-holidays) (ICS calendars, waste pickup, vacation, public and school holidays)
 - *Energy:* [Grid monitor](#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
+  [UPS](#ups-nut) (on battery, battery low, from a NUT server),
+  [Power limit (§14a)](#power-limit-14a) (grid operator's control box, EEBus via a bridge),
   [Electricity prices](#electricity-prices) (cheapest hours: energy-charts, aWATTar, Tibber),
   [Renewable share](#renewable-share-green-hours) (greenest hours of the grid)
 - *Weather and nature:* [Weather and forecast](#weather-and-forecast) (storm, rain, PV forecast, air quality, pollen),
   [Official warnings](#official-warnings) (DWD, NINA, Meteoalarm, NWS), [Lightning](#lightning),
-  [Earthquakes](#earthquakes) (USGS), [Aurora and the ISS](#aurora-and-the-iss) (Kp index, visible passes)
+  [Earthquakes](#earthquakes) (USGS), [River levels](#river-levels) (PEGELONLINE, Environment Agency, USGS), [Aurora and the ISS](#aurora-and-the-iss) (Kp index, visible passes, moon phases)
 - *Network and sky:* [Reachability](#reachability-internet-servers) (internet or a server down / back),
   [Aircraft and drones](#aircraft-and-drones-ads-b) (ADS-B receiver, adsb.lol, OpenSky)
 
@@ -219,6 +239,7 @@ mirror it to a KNX object and use `if.state`, or let it trigger and check the re
 - [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, Prometheus `/metrics`
 - [Env](#env): environment variables
 - [Deploy](#deploy): Docker Compose, Helm, released images
+- [Lines, couplers and more than one interface](#lines-couplers-and-more-than-one-interface): indoor/outdoor lines, where the interface goes
 - [Proxies, port forwards and tunnels](#proxies-port-forwards-and-tunnels): reaching a gateway that isn't next door
 - [Caveats](#caveats-poc): known limits of this PoC
 - [Maintenance](#maintenance): dependency updates, releases, cleanup
@@ -293,7 +314,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `interfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
-| `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` ([energy counters and durations](#energy-counters-and-durations)) |
+| `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` / `rise` / `drop` + `within` ([energy counters and durations](#energy-counters-and-durations)) |
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
@@ -307,11 +328,26 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
+| `when` limit | `event`: `start` (default) | `end` | `change`. See [Power limit](#power-limit-14a). |
+| `when` variable | `name`, `value` (optional). See [House mode](#house-mode-variables). |
+| `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
+| `when` ups | `ups`, `field` (`onBattery`, `battery.charge`, ...), `value` / `above` / `below`, `for`. See [UPS](#ups-nut). |
+| `when` calendar | `calendar`, `match`, `event`: `start` (default) | `end`, `offset` (`"-12h"`). See [Calendars](#calendars-and-holidays). |
+| `when` moon | `phase`: `new` | `first-quarter` | `full` | `last-quarter`. See [the moon](#aurora-and-the-iss). |
+| `when` busload | `above` (telegrams per second), `interface`, `window` (`10s`, 1s-60s), `event`: `start` (default) | `end`. See [Watchdogs and sequences](#watchdogs-and-sequences). |
+| `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
+| `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)). All must hold. |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)) |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
+| `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
+| `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
+| `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
+| `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
+| `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
+| `holidays` | `country`, `region`, `school`, `every` (`1d`). See [Calendars and holidays](#calendars-and-holidays). |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
 | `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
@@ -397,11 +433,101 @@ when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact
 - `interface` picks the interface the state is tracked on (default: the first one).
 - `/status` lists the values known for these GAs (`state`).
 
+### Combining conditions (any, not)
+
+All conditions of an `if` must hold. For "or" and "not", nest blocks:
+
+```yaml
+- name: Motion at night -> hallway light, unless someone is asleep or it's bright
+  when: { type: telegram, ga: 8/1/1, value: true }
+  if:
+    between: [sunset, sunrise]
+    not:
+      any:                                                 # not (sleep mode OR bright enough)
+        - { state: [{ ga: 0/1/1, value: true }] }          # sleep scene active
+        - { state: [{ ga: 8/2/1, above: 200 }] }           # lux sensor
+  then:
+    - { action: write, ga: 1/5/2, value: true }
+
+- name: Garden pump on weekends, or on workdays after 17:00
+  when: { type: schedule, at: "08:00" }
+  if:
+    any:
+      - { days: [sat, sun] }
+      - { days: [mon, tue, wed, thu, fri], between: ["17:00", "23:00"] }
+  then:
+    - { action: write, ga: 6/2/1, value: true }
+```
+
+- `any: [block, block, ...]`: at least one block holds (at least two blocks). Each block is a normal `if`: all of
+  its conditions must hold.
+- `not: block`: the block as a whole does not hold, e.g. `not: { days: [sat, sun] }`.
+- Blocks nest (`any` inside `not` and the other way round), next to the other conditions of the same `if`.
+- Unknown values stay safe: a block that fails only because a value is unknown (a GA not read yet, a feed not
+  loaded) makes `not` fail too, so `not: { state: [window open] }` doesn't fire while the window is unknown.
+  `/trace` names the block that decided.
+
+### House mode (variables)
+
+Variables hold a state that rules set and check: a house mode (home, away, vacation, party, sleep), "guests
+over", "cleaning". They are kept across config reloads and restarts.
+
+```yaml
+variables:
+  mode:   { values: [home, away, vacation, party, sleep], default: home }
+  guests: { default: false }
+
+rules:
+  - name: Scene button "party" -> mode party
+    when: { type: telegram, ga: 1/7/1, value: 3 }           # scene number from a push button
+    then:
+      - { action: set, variable: mode, value: party }
+
+  - name: Everyone left -> mode away (unless on vacation)
+    when: { type: schedule, at: "08:30" }
+    if: { away: [anna, ben], not: { variable: { mode: vacation } } }
+    then:
+      - { action: set, variable: mode, value: away }
+
+  - name: Mode changes to sleep -> all lights off, blinds down
+    when: { type: variable, name: mode, value: sleep }
+    then:
+      - { action: write, ga: 1/0/0, value: false }
+      - { action: write, ga: 3/0/0, value: true }
+
+  - name: Motion -> push only in mode away
+    when: { type: telegram, ga: 8/1/1, value: true }
+    if: { variable: { mode: away } }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Motion while away" }
+
+  - name: Mode from MQTT (e.g. a Home Assistant select)
+    when: { type: mqtt, topic: home/mode/set }
+    then:
+      - { action: set, variable: mode, value: "{{value}}" }  # not one of values: the action fails, logged
+```
+
+| Part | Meaning |
+| --- | --- |
+| `variables.<name>` | `values` (allowed values; leave out for any text, number or true/false), `default` (until the first `set`) |
+| `set` action | `{ variable, value }`, `value` may be a `{{placeholder}}`. A value outside `values` fails the action. |
+| `if.variable` | `{ name: value, ... }` (all must match), or `{ name: { above?, below? } }` for numbers. Unset = unknown: doesn't hold. |
+| `when` variable | `name`, `value` (optional: only a change to this value). Fires when `set` changes the value; `{{name}}`, `{{value}}`, `{{previous}}`. |
+
+- Saved to `STATE_PATH` (default `./data/state.json`; in the image `/data/state.json`). Mount `/data` as a volume
+  (Compose: `./data:/data`, writable for uid 1000; Helm: `state.existingClaim`), otherwise the values are lost
+  with the container and come back as their `default`. A file that can't be written is logged; the values stay
+  in memory.
+- A `set` to the same value changes nothing and fires nothing. A saved value that `values` no longer allows
+  falls back to `default` on reload.
+- In a [dry run](#dry-run-and-trace), `set` is only logged (the variable keeps its value).
+- Publish the mode for other systems with an `mqtt` action in a `variable` rule (retained).
+
 ### Energy counters and durations
 
 Switch actuators with energy metering (MDT, Gira, ABB, Theben and others) send per channel the **power**
 (DPT 14.056, W), an **energy meter** (DPT 13.010 Wh / 13.013 kWh, a counter that only goes up) and often the
-current. `above`/`below` work on power right away. For the counter and for "how long", triggers have three options:
+current. `above`/`below` work on power right away. For the counter, for "how long" and for "how fast", triggers have these options:
 
 | Option | Fires |
 | --- | --- |
@@ -409,6 +535,7 @@ current. `above`/`below` work on power right away. For the counter and for "how 
 | `increase: { min: 500, max: 5000 }` | the same with a **plausibility limit**: a rise past `max` (a bogus value, a replaced meter) restarts counting from there instead of firing |
 | `since: { ga, value? }` | with `increase`: **restart counting** when this telegram arrives, e.g. the channel switching on |
 | `for: 3m` | with `value`/`above`/`below`: once the value has **stayed in the range** that long |
+| `drop: 2` + `within: 5m` | the value **fell by at least 2** within 5 minutes (from the highest value in that time); `rise` the other way |
 
 ```yaml
 - name: Every kWh of the heat pump -> log it
@@ -434,6 +561,16 @@ current. `above`/`below` work on power right away. For the counter and for "how 
   when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # channel power, W (DPT 14.056)
   then:
     - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washing machine is done" }
+
+- name: Bedroom 2 °C colder within 5 minutes -> window open, heating off
+  when: { type: telegram, ga: 2/1/5, drop: 2, within: 5m }  # room temperature (DPT 9.001)
+  then:
+    - { action: write, ga: 2/1/6, value: false }
+
+- name: Water meter running for an hour -> leak?
+  when: { type: mqtt, topic: watermeter/total, rise: 150, within: 1h }   # liters
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "{{change}} l in one hour: leak?" }
 ```
 
 For heaters, also set a **maximum on-time in the actuator channel** (most switch actuators have one): it
@@ -461,7 +598,16 @@ still switches off if the meter stops sending or knx-actions is down. See [safet
 - The actions see the latest value in the range as `{{value}}`.
 - Plain triggers without `for` keep firing on every matching telegram.
 
-**Both**
+**`rise` / `drop`**
+
+- Compares each new value with the lowest (`rise`) or highest (`drop`) value seen within `within`.
+  `{{change}}` is the difference (negative for `drop`), `{{fromValue}}` the value it is measured from.
+- The first value is the baseline. After firing, counting starts again from the current value; if conditions or a
+  cooldown stop the rule, the values stay, so it fires on the next one that passes them.
+- Can't be combined with `value`/`above`/`below`, `increase` or `for`. Values that come rarely (every
+  10 minutes) can't show a drop within 5 minutes: make the device send on change.
+
+**All of them**
 
 - Need a single source: a `ga` (telegram), a topic without wildcards (MQTT). They also work on `http` and
   `modbus` triggers, e.g. an energy meter read over Modbus, with `for` resolved at each poll.
@@ -469,6 +615,86 @@ still switches off if the meter stops sending or knx-actions is down. See [safet
   ETS. For `for`, send power on change (e.g. 2 W steps) or cyclically.
 - `/status` shows the counter (`tracking.baseline`, `tracking.last`) or a running `for` timer (`tracking.waitingFor`).
 - The state lives in memory: a restart starts counting anew.
+
+### Watchdogs and sequences
+
+**`silent`: a device stopped sending.** Sensors, weather stations and energy meters send cyclically; when one
+goes quiet, the device, its bus line or its power supply is gone. KNX itself never tells you.
+
+```yaml
+- name: Weather station silent for 30 minutes -> push
+  when: { type: silent, ga: 8/0/5, after: 30m }            # any write or response on 8/0/5 counts
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "No data from {{source}} for {{silentFor}}" }
+
+- name: Weather station back
+  when: { type: silent, ga: 8/0/5, after: 30m, event: back }
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "{{source}} is back after {{silentFor}}" }
+
+- name: Zigbee sensor quiet for 2 hours
+  when: { type: silent, topic: zigbee2mqtt/garden_sensor, after: 2h }
+  then:
+    - { action: log, message: "garden sensor silent since {{since}}" }
+```
+
+- `ga` (KNX: writes and responses count) or `topic` (MQTT, wildcards allowed: any matching message counts).
+- `after`: at least `1m`; checked once a minute. It fires once per silence; `event: back` fires on the first
+  telegram after it. `{{source}}`, `{{since}}` (the last telegram), `{{silentFor}}` (`1h5m`).
+- Watching starts with knx-actions: a device that is already dead at start fires `after` later.
+- The device must send on its own (cyclic sending in ETS, e.g. every 10 minutes); `after` should be a few
+  cycles long.
+
+**`sequence`: A, then B.** The steps must happen in this order, all within `within` of the first one. That
+tells "coming in" from "going out", and the same step twice is a double tap.
+
+```yaml
+- name: Door, then hall motion -> someone came in: hall light on
+  when:
+    type: sequence
+    within: 20s
+    steps:
+      - { ga: 1/5/1, value: true }                         # front door contact opens
+      - { ga: 8/1/1, value: true }                         # hall presence
+  then:
+    - { action: write, ga: 1/5/2, value: true }
+
+- name: Hall motion, then door -> someone left: push if nobody is home now
+  when: { type: sequence, within: 20s, steps: [{ ga: 8/1/1, value: true }, { ga: 1/5/1, value: true }] }
+  if: { away: [anna, ben] }
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Last one out: check the windows" }
+
+- name: Double tap on the hallway button -> all lights off
+  when: { type: sequence, within: 800ms, steps: [{ ga: 1/1/1, value: true }, { ga: 1/1/1, value: true }] }
+  then:
+    - { action: write, ga: 1/0/0, value: false }
+```
+
+- A step is a telegram (`ga`, `interface`, `event`, `value` / `above` / `below`) or an MQTT message (`topic`,
+  `path`, `value` / `above` / `below`); steps can mix both.
+- Events that match no step are ignored. One that matches the first step while waiting starts over.
+  `within` counts from the first step (`100ms` to `1h`); later, the sequence starts over.
+- The actions see the last step's event (`{{value}}`, `{{ga}}`, ...) and `{{took}}` (`5.0s`).
+- Double tap: a button set to toggle sends true, then false; leave `value` out of its steps. A normal rule on
+  the same button still fires on every single tap.
+
+**`busload`: too many telegrams.** A rule loop (two rules answering each other), a chattering sensor or a
+device with a broken configuration floods the bus. Measured per interface, averaged over `window`:
+
+```yaml
+- name: Telegram storm -> push
+  when: { type: busload, above: 20, window: 10s }          # telegrams per second
+  cooldown: 30m
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Bus load {{rate}}/s on {{interface}}" }
+```
+
+- Counts what arrives at knx-actions (writes, responses, reads; its own telegrams not). Through a tunnel that is
+  what the gateway forwards: with a filtering line coupler, only the lines it lets through.
+- `event: end` fires when the rate is back at or below `above` (checked with each telegram and once a minute).
+  `{{rate}}`, `{{interface}}`.
+- For scale: TP1 carries roughly 40-50 short telegrams per second at most; a calm home has well below 5.
 
 ### Delays and run mode
 
@@ -633,6 +859,56 @@ networks:
   `NetworkAttachmentDefinition` instead of `hostNetwork`.
 - Wake-on-LAN broadcasts also work over macvlan; KNX Multicast should too (not tested).
 
+### Calendars and holidays
+
+**Calendars** come from any iCalendar (ICS) link: Nextcloud/CalDAV export links, Google's "secret address in iCal
+format", a published Outlook calendar, or the waste collection calendar of your town.
+
+```yaml
+calendars:
+  family:  { url: "https://cloud.example.com/remote.php/dav/calendars/me/family/?export" , headers: { Authorization: "Basic ${CALDAV_AUTH}" } }
+  bins:    { url: "webcal://example-town.de/waste/12345.ics", every: 6h }
+
+holidays: { country: DE, region: DE-BY, school: true }
+
+rules:
+  - name: Bin goes out tomorrow -> remind at 19:00 the evening before
+    when: { type: calendar, calendar: bins, offset: "-5h" }       # all-day events start at midnight
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Tomorrow: {{summary}}" }
+
+  - name: Vacation starts -> heating to away mode
+    when: { type: calendar, calendar: family, match: vacation }
+    then:
+      - { action: write, ga: 2/0/1, value: 3 }                    # HVAC mode: building protection
+
+  - name: Wake-up light on workdays only
+    when: { type: schedule, at: "06:30" }
+    if: { days: [mon, tue, wed, thu, fri], holiday: false, schoolHoliday: false, not: { calendar: { calendar: family, match: vacation } } }
+    then:
+      - { action: write, ga: 1/6/1, value: 30 }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `calendars.<name>` | `url` (`https://` or `webcal://`), `headers` (e.g. basic auth from `${VAR}`), `every` (`15m`, at least `5m`) |
+| `when` calendar | `calendar`, `match` (text in the title, case-insensitive), `event`: `start` (default) | `end`, `offset` (`"-12h"` before, `"+15m"` after) |
+| `if.calendar` | `{ calendar, match? }`: an event of that calendar is on right now |
+| `holidays` | `country` (`DE`), `region` (`DE-BY`: regional public holidays and that state's school holidays), `school` (`true`: school holidays too), `every` (`1d`) |
+| `if.holiday` / `if.schoolHoliday` | `true` or `false`: today is (not) a public holiday / in the school holidays |
+
+- Calendar triggers fire in the minute of start (or end) + offset; `{{summary}}`, `{{start}}`, `{{end}}`,
+  `{{allDay}}`, `{{location}}`, `{{calendar}}`. Events are kept from 2 days back to 60 days ahead.
+- Supported: single and all-day events, time zones (`TZID`), recurring events (`RRULE` daily / weekly /
+  monthly / yearly with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY` like `2MO` or `-1FR`, `BYMONTHDAY`, `BYMONTH`),
+  excluded dates (`EXDATE`) and moved single dates (`RECURRENCE-ID`). Not supported: hourly rules,
+  `BYSETPOS`, `RDATE`; such events show up with their first date only (hourly rules: not at all).
+- Time zones from Outlook (`W. Europe Standard Time`) aren't IANA names and count as local time (`timezone`).
+- Public holidays: [Nager.Date](https://date.nager.at) (about 120 countries). School holidays:
+  [OpenHolidays API](https://www.openholidaysapi.org) (mostly European countries; check yours). Both are free and
+  need no key. While a list couldn't be loaded yet, `if.holiday` doesn't hold either way (unknown), like the other
+  feed conditions.
+
 ### Grid monitor (power outages)
 
 knx-actions, the network and the KNX power supply can run on a UPS. Then rules can react when **mains power
@@ -759,6 +1035,96 @@ value (`voltage: [360, 440]`). Measuring at the meter, voltage drop inside the h
   e.g. `12m 5s`, on the first event after an outage), `{{since}}`.
 - `/status` shows `grid`: state, since when, the reason, the limits in use, each check's last value and status
   (`ok` / `off` / `fail` / `unknown`), and while waiting to come back, `upInSeconds`.
+
+### UPS (NUT)
+
+A UPS that a NAS, a Raspberry Pi or Home Assistant already watches with [NUT](https://networkupstools.org)
+(Network UPS Tools) can drive rules too: knx-actions asks the NUT server (`upsd`, TCP 3493) for its values.
+
+```yaml
+ups:
+  rack: { host: 192.168.1.5, ups: ups, every: 5s }       # Synology: enable "network UPS server"; ups name: "ups"
+
+rules:
+  - name: On battery for 1 minute -> shed loads
+    when: { type: ups, ups: rack, field: onBattery, value: true, for: 1m }
+    then:
+      - { action: write, ga: 7/3/1, value: false }            # heating rod off
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "On battery, {{value}}" }
+
+  - name: Battery below 30 % while on battery -> NAS shutdown, push
+    when: { type: ups, ups: rack, field: battery.charge, below: 30 }
+    if: { ups: [{ ups: rack, field: onBattery, value: true }] }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "UPS at {{value}} %" }
+```
+
+- Fields: every NUT variable of the UPS (`battery.charge` %, `battery.runtime` s, `ups.load` %, `input.voltage`,
+  `ups.status`, ...; `upsc <ups>@<host>` lists them), plus `onBattery`, `online` and `lowBattery` (true/false
+  from `ups.status`). Numbers come as numbers.
+- The trigger works like a poll trigger: the first value is the baseline, it fires when the value enters the range
+  (or changes, without `value`/`above`/`below`); `for` waits until it held that long. `{{name}}`,
+  `{{field}}`, `{{value}}`.
+- `if.ups: [{ ups, field, value? | above? | below? }]`. A NUT server that doesn't answer makes the values unknown:
+  conditions on them don't hold, and the next answer is compared with the last known value.
+- Synology / QNAP: enable the network UPS server and allow knx-actions' IP. Most NUT setups allow reading
+  without a login; knx-actions only reads.
+- Next to the [grid monitor](#grid-monitor-power-outages): the UPS knows about an outage the moment it switches
+  over, and its battery state tells how long you have.
+
+### Power limit (§14a)
+
+In Germany, heat pumps, wallboxes and home batteries installed since 2024 are "controllable consumers" (§14a
+EnWG): in exchange for lower grid fees, the grid operator may limit their power for a while through a control box
+(FNN Steuerbox). A minimum stays guaranteed (4.2 kW per device, more for large heat pumps). knx-actions can
+follow that signal and decide *what* to turn down: wallbox first, heating rod off, heat pump to its lowest stage.
+
+```yaml
+groupAddresses:
+  0/7/5: { name: Control box relay, dpt: "1.001" }         # its contact on a KNX binary input
+
+powerLimit:
+  ga: 0/7/5                                                # or mqtt: { topic, path, limitPath } from an EEBus bridge
+  limit: 4200                                              # W while limited (when the source doesn't send a number)
+  timeout: 10m                                             # optional: no telegram for 10 min = failsafe (send cyclically)
+
+rules:
+  - name: Power limit -> wallbox to minimum, heating rod off
+    when: { type: limit }
+    then:
+      - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: minpv }
+      - { action: write, ga: 7/3/1, value: false }
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Grid operator limit: {{limit}} W" }
+
+  - name: Limit over -> back to normal
+    when: { type: limit, event: end }
+    then:
+      - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: pv }
+
+  - name: Cheap hour -> heating rod, but not while limited
+    when: { type: price, cheapest: 1h }
+    if: { limited: false }
+    then:
+      - { action: write, ga: 7/3/1, value: true }
+```
+
+| Part | Meaning |
+| --- | --- |
+| `powerLimit.ga` | the control box's relay contact on a binary input (true = limited; `invert: true` for the other way round); read after each connect |
+| `powerLimit.mqtt` | `topic`, `path` (the on/off field of a JSON payload), `limitPath` (the limit in W, if the bridge sends one) |
+| `limit` / `failsafe` | W while limited (default 4200) / in failsafe (default: `limit`) |
+| `timeout` | no signal for this long = failsafe, limited until the next signal (EEBus works the same way with its heartbeat) |
+| `when` limit | `event`: `start` (default) | `end` | `change` (a new limit while limited). `{{limit}}` (W), `{{failsafe}}`. `start` and `end` cancel each other's running actions. |
+| `if.limited` | `true` / `false`; unknown (no signal yet, no failsafe) doesn't hold either way |
+
+- Signal values: true/false, 1/0 and on/off/active/inactive text.
+- **EEBus:** newer control boxes and energy managers talk EEBus (SHIP + SPINE, use case "limitation of power
+  consumption"). SHIP needs TLS client certificates that knx-actions can't create without extra libraries, so it
+  doesn't speak EEBus itself. Use the relay contact (every box has one), or a bridge that speaks EEBus and
+  publishes the limit over MQTT, and point `powerLimit.mqtt` at it.
+- Wire and register the control box as your installer and grid operator require. knx-actions decides what turns down
+  first; it doesn't replace the wiring the grid operator expects, and the safety notes for
+  [heavy loads](#safety-with-heavy-loads) apply.
 
 ### Electricity prices
 
@@ -1009,6 +1375,33 @@ Placeholders: `{{magnitude}}`, `{{place}}`, `{{distance}}` (km), `{{depth}}` (km
 The feed lists quakes **minutes up to about 20 minutes after** they happened (worldwide from about M4.5,
 smaller ones mostly for the US). This is a notification, **not an early warning**.
 
+### River levels
+
+Official gauges for rivers and lakes: flood coming, basement pump on and a push, boat ramp closed.
+
+```yaml
+water:
+  gauges:
+    rhine:  { source: pegelonline, station: KÖLN }         # Germany: name or UUID from pegelonline.wsv.de
+    thames: { source: ea, station: 1491TH }                # England: Environment Agency flood monitoring
+    potomac: { source: usgs, station: "01646500" }         # US: USGS site number (quote leading zeros)
+  every: 15m
+
+rules:
+  - name: Rhine above 7 m -> basement pump on, push
+    when: { type: water, gauge: rhine, above: 700 }
+    then:
+      - { action: write, ga: 6/1/1, value: true }
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "{{name}} at {{value}} cm" }
+```
+
+- `level` is in cm for all sources (EA reports m, USGS ft: converted). `field: trend` is -1 / 0 / 1 (falling,
+  steady, rising; PEGELONLINE only).
+- Like a poll trigger: the first value is the baseline, it fires when the level enters the range; `for` waits.
+  `{{name}}` (gauge), `{{field}}`, `{{value}}`. `if.water: [{ gauge, field?, value? | above? | below? }]`.
+- Gauges update every 15 minutes (some hourly); a shorter `every` doesn't help. Flood warnings come as
+  [official warnings](#official-warnings) too.
+
 ### Aurora and the ISS
 
 The `space` feed adds the NOAA **planetary K index** (geomagnetic activity, 0-9) and the **ISS** position,
@@ -1053,6 +1446,28 @@ rules:
 - The ISS passes in a few minutes, so `iss.visible` is only as good as `every`. A pass is visible at dawn or
   dusk, when it's still in sunlight and your sky is dark. Data: [wheretheiss.at](https://wheretheiss.at)
   (free; keep `every` at 10 s or more).
+
+**The moon** is computed (suncalc), no feed and no config needed:
+
+```yaml
+- name: Full moon -> garden lights stay off tonight
+  when: { type: moon, phase: full }                        # new | first-quarter | full | last-quarter
+  then:
+    - { action: log, message: "full moon, {{illumination}} % lit" }
+
+- name: Path lights at dusk, dimmer when the moon is bright
+  when: { type: schedule, at: dusk }
+  if: { moon: { illumination: { above: 80 } } }
+  then:
+    - { action: write, ga: 1/4/1, value: 20 }
+```
+
+- `moon` trigger: fires in the minute the phase is reached (the same moment worldwide; it may be daytime
+  where you are). `{{phase}}`, `{{illumination}}` (lit part in %).
+- `if.moon`: `illumination: { above?, below? }` (%), `waxing: true | false`. It doesn't check whether the
+  moon is up.
+- A solar eclipse isn't offered: the moon's position from suncalc isn't precise enough to say whether and how much
+  of the sun it covers at your place.
 
 ### Reachability (internet, servers)
 
@@ -2338,6 +2753,7 @@ Helm adds `prometheus.io/scrape` pod annotations by default (`metrics.podAnnotat
 | `TZ` | container default | fallback when config has no `timezone` |
 | `KNX_LOGLEVEL` | `error` | knxultimate internal logs |
 | `DRY_RUN` | | `true`: [dry run](#dry-run-and-trace) regardless of the config |
+| `STATE_PATH` | `./data/state.json` (image: `/data/state.json`) | where [variables](#house-mode-variables) are saved; empty: memory only |
 | `CONFIG_WATCH` | `true` | `false`: don't watch the config file ([reload](#config-reload) with `SIGHUP` only) |
 
 ## Deploy
@@ -2382,6 +2798,31 @@ settings, or add an `imagePullSecret` to pull them.
 Keep a single replica: KNX interfaces have few tunnel slots, and two instances would double every action.
 There is no leader election or failover, so a restart or a failed node means no rules run until the pod is back.
 See the [scope note](#caveats-poc) before using it for anything critical.
+
+### Lines, couplers and more than one interface
+
+Most homes are one KNX installation with several lines: indoor lines and an outdoor line (garden, facade, weather
+station), each behind a line coupler on the main line. The outdoor line gets its own coupler so a bus cable in
+the garden isn't a way into the whole house. **One interface is enough** for all of them, if it sits in the right
+place:
+
+| Interface on | Sees |
+| --- | --- |
+| the main line, or an IP router working as line/area coupler | everything the couplers pass up to the main line: all lines, as linked in ETS |
+| an indoor line (e.g. 1.1) | its own line, plus only those group addresses that a device **on 1.1** also uses: a weather station GA that only knx-actions reads is blocked by the coupler of 1.1 |
+
+- **Symptom of a blocking coupler:** a rule on an outdoor GA never fires, `/trace` shows nothing for it, and the
+  value never shows up in `/status` (`state`). ETS's group monitor through the same interface shows the same gap.
+- **Fixes:** move the tunnel to the main line / an IP router; or in ETS let that coupler pass group telegrams
+  (its group telegram setting "route" / "transmit all" instead of "filter"; the name varies by vendor), or link the GA to an object of a device on that line so ETS puts it
+  in the filter table. Writes from knx-actions to outdoor actuators pass, because the actuator's line uses the GA.
+- **A second interface** only makes sense for a **separate installation**: a garage, barn or second building with its
+  own bus and no coupling to the main one. Add it under `interfaces` and pick it with `interface:` in triggers,
+  conditions and actions; telegram-triggered actions default to the interface the telegram came from, schedules
+  and other triggers to the first one.
+- **Don't** put an extra interface on the outdoor line just to get around its coupler: that interface (and its
+  network) would be reachable from the garden. For outdoor devices, use the coupler's filter and, where the
+  devices support it, KNX Data Secure ([KNX Secure](#knx-secure)).
 
 ### Proxies, port forwards and tunnels
 
