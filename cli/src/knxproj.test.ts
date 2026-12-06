@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseConfig, substituteEnv, validate } from "../../src/config";
+import { parseConfig, substituteEnv, validate } from "../../src/core/config";
 import { dptInfo } from "./dpt";
 import { etsZipPassword, formatGa, parseDpt, readProject } from "./project";
 import { makeZip } from "./testzip";

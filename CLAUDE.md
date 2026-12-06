@@ -14,30 +14,40 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 
 ## Layout
 
-- `src/config.ts` – config types, `parseConfig()` (YAML via built-in `Bun.YAML`, or JSON by extension), `validate()`, `parseDuration()`. All config errors are caught here at startup.
-- `src/rules.ts` – pure matching (`matchesTelegram`, `conditionsMet`), `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler.
-- `src/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`.
+One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/index.ts` is the entry point.
+
+- `core/` – config, rule engine, events, actions, runtime (reload), variables, template, trace, metrics, log.
+- `operators/` – pure matching and condition logic (`match.ts`, `conditions.ts`), time specs / sun / moon (`sun.ts`). No IO.
+- `integrations/` – devices and protocols: KNX, MQTT, Modbus/SunSpec, http/modbus polling, Hue, WLED, Wake-on-LAN, NUT (UPS).
+- `feeds/` – data from the internet: prices/renewables, weather, warnings, earthquakes, space, aircraft, calendars, holidays, water.
+- `monitors/` – local state machines with their own timers: grid, presence, reachability, power limit.
+
+- `src/core/config.ts` – config types, `parseConfig()` (YAML via built-in `Bun.YAML`, or JSON by extension), `validate()`, `parseDuration()`. All config errors are caught here at startup.
+- `src/core/engine.ts` – `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler. `src/core/events.ts` – event types
+  (`KnxTelegram`, `TriggerEvent`, ...). Pure logic in `src/operators/`: `match.ts` (`matchesTelegram`, `matchesValue`, `pollStep()`),
+  `conditions.ts` (`conditionFailure()`, `conditionsMet`).
+- `src/core/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`.
   `ctx.dryRun`: `dryRunText()` describes changing actions (secrets left out) and `runAction` returns that text instead of running them; log/delay/read still run.
-- `src/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, write/read/waitFor (index.ts wraps these into the `ActionContext`). `interfaces` is optional (`loadConfig` defaults it to `[]`): the hub then opens nothing, write/read throw, and `validate()` refuses KNX-only features (telegram trigger, write/read, `if.state`, `since`, ga grid checks).
-- `src/waiters.ts` – await "next telegram matching X" with timeout (used by verify).
-- `src/mqtt.ts` – `MqttBridge` (subscribe for triggers, publish for actions, mirror telegrams), `topicMatches()`.
-- `src/wled.ts` – WLED JSON API action (host inline, like a webhook url): `wledState()` maps friendly fields (on/brightness %/preset/color/effect/segment/transition) to `/json/state`, `sendWled()` POSTs it.
-- `src/hue.ts` – Philips Hue action via the bridge's local CLIP v2 API (HTTPS, self-signed cert accepted): names → ids looked up on the bridge and cached (refresh once on a miss), `hueBody()` maps friendly fields; `src/hue-cli.ts` (`bun run hue pair|list`) gets the app key and lists names.
-- `src/poll.ts` – `Pollers`: one loop per `http`/`modbus` trigger rule; edge detection is the pure `pollStep()` in `rules.ts` (first poll = baseline, fire on entering the value/above/below range, else on change).
-- `src/modbus.ts` – hand-written Modbus TCP client (FC1-6, FC16), one short connection per request, serialized per host; `modbusRead`/`modbusWrite` for trigger and action. Tests run against a fake device (`modbus.test.ts`).
-- `src/sunspec.ts` – pure SunSpec point tables (inverter 101-103/111-113, meter 201-204/211-214; float layouts derived from the int ones) + `decodePoint()`. Discovery (`SunS` at 40000/0/50000, model chain, cached per host+unit) and `sunspecRead()` live in `modbus.ts`; `modbus` trigger field `sunspec: W` / `meter.TotWhImp`.
+- `src/integrations/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, write/read/waitFor (index.ts wraps these into the `ActionContext`). `interfaces` is optional (`loadConfig` defaults it to `[]`): the hub then opens nothing, write/read throw, and `validate()` refuses KNX-only features (telegram trigger, write/read, `if.state`, `since`, ga grid checks).
+- `src/integrations/waiters.ts` – await "next telegram matching X" with timeout (used by verify).
+- `src/integrations/mqtt.ts` – `MqttBridge` (subscribe for triggers, publish for actions, mirror telegrams), `topicMatches()`.
+- `src/integrations/wled.ts` – WLED JSON API action (host inline, like a webhook url): `wledState()` maps friendly fields (on/brightness %/preset/color/effect/segment/transition) to `/json/state`, `sendWled()` POSTs it.
+- `src/integrations/hue.ts` – Philips Hue action via the bridge's local CLIP v2 API (HTTPS, self-signed cert accepted): names → ids looked up on the bridge and cached (refresh once on a miss), `hueBody()` maps friendly fields; `src/integrations/hue-cli.ts` (`bun run hue pair|list`) gets the app key and lists names.
+- `src/integrations/poll.ts` – `Pollers`: one loop per `http`/`modbus` trigger rule; edge detection is the pure `pollStep()` in `operators/match.ts` (first poll = baseline, fire on entering the value/above/below range, else on change).
+- `src/integrations/modbus.ts` – hand-written Modbus TCP client (FC1-6, FC16), one short connection per request, serialized per host; `modbusRead`/`modbusWrite` for trigger and action. Tests run against a fake device (`modbus.test.ts`).
+- `src/integrations/sunspec.ts` – pure SunSpec point tables (inverter 101-103/111-113, meter 201-204/211-214; float layouts derived from the int ones) + `decodePoint()`. Discovery (`SunS` at 40000/0/50000, model chain, cached per host+unit) and `sunspecRead()` live in `modbus.ts`; `modbus` trigger field `sunspec: W` / `meter.TotWhImp`.
 - `if.state` / `delay`: `KnxHub` keeps the last value per interface+GA (bus writes/responses + own writes) and reads `if.state` GAs after each connect; `RuleEngine` tracks runs per rule (`mode: restart` aborts the earlier run via `AbortSignal`, observed by `delay` and between actions).
 - `increase`/`since`/`for` on triggers: per-rule `Track` state in `RuleEngine` (`step()`, `count()`, `resetBaselines()`); polls do `for` in `pollStep()` and hand every new value to the engine for `increase`. First value = baseline everywhere (no firing after a restart).
-- `src/wol.ts` – Wake-on-LAN action: `magicPacket()` + UDP broadcast via `node:dgram` (needs host networking).
-- `src/presence.ts` – `Presence`: `if.home`/`if.away` from `/proc/net/arp` (probe last known IPs via UDP, sweep the local subnet every 5 min while a device is missing). Home = any device seen within `awayAfter`; everyone home for `awayAfter` after start; unreadable table → away. IO injected (`PresenceIO`) for tests.
-- `src/grid.ts` – `GridMonitor`: polls `grid.checks` (modbus/SunSpec values or GAs via `hub.stateAt`; `maxAge` on GA checks: stale = failing, read at half), states up/unstable/down: a failing check for `downAfter` → down, a `measure` check outside the region range (`src/gridlimits.ts`, pure: eu/uk/au/na/nz/cn/in/kr/jp, `limits` overrides) for `unstableAfter` → unstable, all normal for `upAfter` → up (wait restarts on fail/off); assumed up at start. `RuleEngine.onGrid()` fires `type: grid` rules (`for` = staged timer, `from` filter on up) and cancels pending timers + running actions of the other events; `if.grid` via `ActionContext.grid`. IO injected (`GridIO`) for tests.
-- `src/prices.ts` – day-ahead prices (energy-charts, aWATTar, Tibber parsers; per kWh), pure `bestBlock()` (cheapest/expensive stretch at slot boundaries, full coverage) and `windowAt()` (daily window, wraps midnight); `PriceFeed` fetches hourly. `RuleEngine.priceHits()` (in `onTick`): a block is fixed once it starts (`PriceRun`), below/above fire on a slot's first minute.
-- `src/weather.ts` – Open-Meteo feed for `location`: `parseOpenMeteo()` flattens to `WEATHER_FIELDS` (`gusts`, `nextHour.rain`, `today.pv`, ...); `WeatherFeed` → `RuleEngine.onWeather()`, edges via `pollStep()` (state in the engine).
-- `src/monitor.ts` – reachability `Monitors` (top-level `monitors`): TCP connect / HTTP 2xx-3xx probes, a round is ok when any target answers; down after `downAfter`, up after `upAfter` (assumed up at start, like grid). `RuleEngine.onMonitor()` fires `reachable` rules and cancels the other event's runs; `if.reachable`/`if.unreachable` via `ctx.reachable`. No ICMP (raw sockets). IO injected (`MonitorIO`) for tests.
-- `src/aircraft.ts` – ADS-B `AircraftFeed` (top-level `aircraft`): `parseAircraft()` reads readsb/tar1090 (`aircraft`), adsb.lol/adsb.fi (`ac`) and OpenSky (`states`) JSON, adds the haversine distance from the center; stale positions (`lostAfter`) dropped, a dead receiver empties the list once. `RuleEngine.onAircraft()`: per-rule inside/outside, `enter`/`leave` on change, first list = baseline.
-- `src/warnings.ts` – official warnings normalized to `Warning` (id, source, event, severity, headline): `nws`, `dwd` (Bright Sky), `nina` (BBK dashboard by ARS), `meteoalarm` (country feed, area filter). `WarningFeed` drops expired ones, a failing source keeps its last list. `RuleEngine.onWarnings()`: `start` per new matching id, `end` when none match; `matchingWarnings()` also backs `if.warning`.
-- `src/quakes.ts` – USGS `all_hour` GeoJSON → `Quake` with distance; `RuleEngine.onQuakes()` fires per new id (first list = baseline).
-- `src/space.ts` – `SpaceFeed`: NOAA Kp (`kp`) and wheretheiss.at ISS (`iss.elevation/distance/sunlit/visible`, elevation from ground distance + altitude). `space` triggers share the weather path (`RuleEngine.onValues()`).
+- `src/integrations/wol.ts` – Wake-on-LAN action: `magicPacket()` + UDP broadcast via `node:dgram` (needs host networking).
+- `src/monitors/presence.ts` – `Presence`: `if.home`/`if.away` from `/proc/net/arp` (probe last known IPs via UDP, sweep the local subnet every 5 min while a device is missing). Home = any device seen within `awayAfter`; everyone home for `awayAfter` after start; unreadable table → away. IO injected (`PresenceIO`) for tests.
+- `src/monitors/grid.ts` – `GridMonitor`: polls `grid.checks` (modbus/SunSpec values or GAs via `hub.stateAt`; `maxAge` on GA checks: stale = failing, read at half), states up/unstable/down: a failing check for `downAfter` → down, a `measure` check outside the region range (`src/monitors/gridlimits.ts`, pure: eu/uk/au/na/nz/cn/in/kr/jp, `limits` overrides) for `unstableAfter` → unstable, all normal for `upAfter` → up (wait restarts on fail/off); assumed up at start. `RuleEngine.onGrid()` fires `type: grid` rules (`for` = staged timer, `from` filter on up) and cancels pending timers + running actions of the other events; `if.grid` via `ActionContext.grid`. IO injected (`GridIO`) for tests.
+- `src/feeds/prices.ts` – day-ahead prices (energy-charts, aWATTar, Tibber parsers; per kWh), pure `bestBlock()` (cheapest/expensive stretch at slot boundaries, full coverage) and `windowAt()` (daily window, wraps midnight); `PriceFeed` fetches hourly. `RuleEngine.priceHits()` (in `onTick`): a block is fixed once it starts (`PriceRun`), below/above fire on a slot's first minute.
+- `src/feeds/weather.ts` – Open-Meteo feed for `location`: `parseOpenMeteo()` flattens to `WEATHER_FIELDS` (`gusts`, `nextHour.rain`, `today.pv`, ...); `WeatherFeed` → `RuleEngine.onWeather()`, edges via `pollStep()` (state in the engine).
+- `src/monitors/reachability.ts` – reachability `Monitors` (top-level `monitors`): TCP connect / HTTP 2xx-3xx probes, a round is ok when any target answers; down after `downAfter`, up after `upAfter` (assumed up at start, like grid). `RuleEngine.onMonitor()` fires `reachable` rules and cancels the other event's runs; `if.reachable`/`if.unreachable` via `ctx.reachable`. No ICMP (raw sockets). IO injected (`MonitorIO`) for tests.
+- `src/feeds/aircraft.ts` – ADS-B `AircraftFeed` (top-level `aircraft`): `parseAircraft()` reads readsb/tar1090 (`aircraft`), adsb.lol/adsb.fi (`ac`) and OpenSky (`states`) JSON, adds the haversine distance from the center; stale positions (`lostAfter`) dropped, a dead receiver empties the list once. `RuleEngine.onAircraft()`: per-rule inside/outside, `enter`/`leave` on change, first list = baseline.
+- `src/feeds/warnings.ts` – official warnings normalized to `Warning` (id, source, event, severity, headline): `nws`, `dwd` (Bright Sky), `nina` (BBK dashboard by ARS), `meteoalarm` (country feed, area filter). `WarningFeed` drops expired ones, a failing source keeps its last list. `RuleEngine.onWarnings()`: `start` per new matching id, `end` when none match; `matchingWarnings()` also backs `if.warning`.
+- `src/feeds/quakes.ts` – USGS `all_hour` GeoJSON → `Quake` with distance; `RuleEngine.onQuakes()` fires per new id (first list = baseline).
+- `src/feeds/space.ts` – `SpaceFeed`: NOAA Kp (`kp`) and wheretheiss.at ISS (`iss.elevation/distance/sunlit/visible`, elevation from ground distance + altitude). `space` triggers share the weather path (`RuleEngine.onValues()`).
 - Renewable share: `RenewableFeed` in `prices.ts` (energy-charts `/signal`, share as the slot value, on the shared `SlotFeed`); `renewable` triggers go through `priceHits()` (`greenest` = the max block).
 - Sun position: `sunPosition()`/`sunMatches()` in `sun.ts` (suncalc 2, compass degrees); `sun` triggers via `RuleEngine.sunHits()` in `onTick`, `if.sun` in `conditionFailure()`. `repeat` action in `actions.ts` (nested actions validated recursively).
 - Engine-only triggers (no feed): `silent` (`heardAt`/`silentNow`, checked in `onTick`), `sequence` (`advance()`),
@@ -45,19 +55,19 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
   in `sun.ts`), `rise`/`drop` on value triggers (`rate()`, samples in `Track`). New event kinds carry `kind` (generic trace line).
 - `if.any`/`if.not`: recursive in `conditionFailure()` (a block failing only on "unknown" makes `not` fail) and in
   `checkIf()` inside `validate()`; `readOnConnectFor()` walks nested `state`.
-- `src/calendar.ts` – ICS parser (TZID via `Intl`, all-day, RRULE subset, EXDATE, RECURRENCE-ID) + `expand()`; `CalendarFeed`.
-  `src/holidays.ts` – Nager.Date public + OpenHolidays school holidays (`HolidayFeed`).
-- `src/ups.ts` – NUT client (`LIST VAR`, `node:net`), `UpsMonitor`; `src/water.ts` – PEGELONLINE/EA/USGS gauges (cm),
+- `src/feeds/calendar.ts` – ICS parser (TZID via `Intl`, all-day, RRULE subset, EXDATE, RECURRENCE-ID) + `expand()`; `CalendarFeed`.
+  `src/feeds/holidays.ts` – Nager.Date public + OpenHolidays school holidays (`HolidayFeed`).
+- `src/integrations/ups.ts` – NUT client (`LIST VAR`, `node:net`), `UpsMonitor`; `src/feeds/water.ts` – PEGELONLINE/EA/USGS gauges (cm),
   `WaterFeed`. Both deliver to `RuleEngine.onSource()` (edges via `pollStep()`, `if.ups`/`if.water` via `ctx.source`).
-- `src/variables.ts` – `Variables` (house mode etc.): owned by index.ts (outlives reloads, `Shared.variables`), saved
+- `src/core/variables.ts` – `Variables` (house mode etc.): owned by index.ts (outlives reloads, `Shared.variables`), saved
   atomically to `STATE_PATH`; `set` action, `if.variable`, `RuleEngine.onVariable()`.
-- `src/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT
+- `src/monitors/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT
   before the engine; `RuleEngine.onLimit()` (start/end cancel each other), `if.limited`. No EEBus (SHIP needs client certs).
-- `src/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `rules.ts` (`conditionsMet` = no failure).
-- `src/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence, grid, feeds). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http` changes need a restart (`restartNeeded()`).
-- `src/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
-- `src/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behavior that can fail should get a counter.
-- `src/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
+- `src/core/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `operators/conditions.ts` (`conditionsMet` = no failure).
+- `src/core/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence, grid, feeds). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http` changes need a restart (`restartNeeded()`).
+- `src/operators/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
+- `src/core/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behavior that can fail should get a counter.
+- `src/core/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
 - `src/index.ts` – wiring (hub, mqtt, current runtime), config reload (folder watch + `SIGHUP`, serialized, invalid file keeps the running config) + HTTP (`/healthz`, `/status`, `/trace`, `POST /simulate` (dry run only), `/metrics`).
 - `cli/` – standalone `.knxproj` → YAML importer (own package.json, not in the Docker image; `cd cli && bun test`).
   Own ZIP reader (ZipCrypto + WinZip AES) and XML reader, DPT hints from knxultimate's `dptlib`. Its test checks the
@@ -71,7 +81,7 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - The project is MIT: new dependencies must be permissively licensed (MIT/ISC/BSD/Apache-2.0/...). No GPL/LGPL/AGPL/SSPL. Check with `bun run licenses`.
 - New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in README, update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
 - New config fields must be validated in `validate()` and documented in the README tables.
-- Rule engine and actions must stay testable without KNX: inject behavior via `ActionContext`; test with stubs/fakes (see `src/verify.test.ts`).
+- Rule engine and actions must stay testable without KNX: inject behavior via `ActionContext`; test with stubs/fakes (see `src/core/verify.test.ts`).
 - Config is YAML, maintained by humans: keep `config.example.yaml` commented. Docs/examples use YAML; quote `{{placeholders}}`, `${VAR}` inside `{ }`, colors (`"#ff0000"`) and DPTs (`"1.001"`). `parseConfig()` rejects unquoted `{{...}}` (YAML turns it into a `[object Object]` key).
 - `${VAR}` in any config string is replaced from the environment at load (`substituteEnv`). Never put real secrets in examples; use `${VAR}`.
 - Durations in config are strings like `"5s"`, `"30m"`, `"1h30m"` → `parseDuration()`.
@@ -83,11 +93,11 @@ Full notes: `node_modules/knxultimate/AGENTS.md`. The important ones:
 
 - Ignore `echoed` indications (our own telegrams), otherwise rules can loop.
 - DPTs can't be read from the bus; they come from `groupAddresses` in the config.
-- `ipAddr` must be an IP literal (the lib does integer math on it): hostnames are resolved in `resolveHost()` (`src/knx.ts`) first.
+- `ipAddr` must be an IP literal (the lib does integer math on it): hostnames are resolved in `resolveHost()` (`src/integrations/knx.ts`) first.
 - UDP tunnelling uses NAT mode (NULL HPAI), so it works through port forwards; only Multicast needs host networking.
 - Don't pass `undefined` option values to `KNXClient` (e.g. `physAddr`): it breaks the library defaults.
 - `strictDatapoints: true` is set on purpose: invalid values throw instead of being sent as garbage.
-- KNX Secure only over `TunnelTCP`/`Multicast`; our `secure` config is mapped to the lib's `secureTunnelConfig` in `clientOptions()` (`src/knx.ts`). A public test keyring for local checks: KNXUltimate repo `examples/Secure Test.knxkeys`, password `passwordprogetto` (never commit keyrings).
+- KNX Secure only over `TunnelTCP`/`Multicast`; our `secure` config is mapped to the lib's `secureTunnelConfig` in `clientOptions()` (`src/integrations/knx.ts`). A public test keyring for local checks: KNXUltimate repo `examples/Secure Test.knxkeys`, password `passwordprogetto` (never commit keyrings).
 - Never send test telegrams to a real bus with made-up group addresses: writes switch real devices.
 
 ## Commits and PRs
