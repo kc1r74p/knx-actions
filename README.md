@@ -406,6 +406,7 @@ current. `above`/`below` work on power right away. For the counter and for "how 
 | Option | Fires |
 | --- | --- |
 | `increase: 100` | each time the value has **risen by at least 100** since its starting point (the first value seen, then the value at each fire): it fires on the first value at or past the step, no exact hit needed |
+| `increase: { min: 500, max: 5000 }` | the same with a **plausibility limit**: a rise past `max` (a bogus value, a replaced meter) restarts counting from there instead of firing |
 | `since: { ga, value? }` | with `increase`: **restart counting** when this telegram arrives, e.g. the channel switching on |
 | `for: 3m` | with `value`/`above`/`below`: once the value has **stayed in the range** that long |
 
@@ -443,6 +444,8 @@ still switches off if the meter stops sending or knx-actions is down. See [safet
 - `{{increase}}` is how much it rose (can overshoot: the actuator sends in steps), `{{baseline}}` where it
   counted from. After firing, the current value is the new starting point.
 - A value lower than the starting point (meter reset or replaced) restarts counting instead of firing.
+- With `{ min, max }`, so does a rise past `max`: set it well above what one step can really bring
+  (e.g. ten times `min`), so only glitches are dropped. `/trace` shows the skipped jump.
 - If conditions or a cooldown stop the rule, the starting point stays, so it fires on the next value that
   passes them.
 - `since` takes the meter's last known value at that moment (knx-actions tracks every group address it sees and

@@ -50,12 +50,23 @@ export type TelegramEvent = "write" | "response" | "read";
 
 /**
  * Optional on telegram, mqtt, http and modbus triggers (one source: a single ga / topic).
- * increase: fire each time a growing value (energy meter) rose by this much since its starting point.
+ * increase: fire each time a growing value (energy meter) rose by at least this much since its starting point.
+ *   As { min, max }: a rise past max (a bogus value, a replaced meter) restarts counting instead of firing.
  * since: reset that starting point when this telegram arrives (e.g. the channel switching on).
  * for: value/above/below must hold this long; fires once per time the value enters the range.
  */
+export interface IncreaseRange {
+  min: number;
+  max?: number;
+}
+
+/** `increase` in its range form; a plain number is { min: n }. */
+export function increaseRange(i: number | IncreaseRange): IncreaseRange {
+  return typeof i === "number" ? { min: i } : i;
+}
+
 export interface Tracking {
-  increase?: number;
+  increase?: number | IncreaseRange;
   since?: { ga: string; interface?: string; value?: unknown };
   for?: string;
 }
@@ -658,13 +669,26 @@ function checkModbusSource(w: ModbusSource, err: (m: string) => void) {
   }
 }
 
+function checkIncrease(i: unknown, err: (m: string) => void) {
+  if (typeof i === "number") {
+    if (!(i > 0)) err("increase must be a number > 0, e.g. 100 (Wh), or { min, max }");
+    return;
+  }
+  if (!i || typeof i !== "object" || Array.isArray(i)) return err("increase must be a number > 0, e.g. 100 (Wh), or { min, max }");
+  const r = i as Record<string, unknown>;
+  const extra = Object.keys(r).filter((k) => k !== "min" && k !== "max");
+  if (extra.length) err(`increase: unknown field ${extra.join(", ")} (use min, max)`);
+  if (!(typeof r.min === "number" && r.min > 0)) err("increase.min must be a number > 0, e.g. 500 (Wh)");
+  if (r.max !== undefined && !(typeof r.max === "number" && typeof r.min === "number" && r.max > r.min)) err("increase.max must be a number above increase.min");
+}
+
 function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => void) {
   const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
   const tracked = t.increase !== undefined || t.for !== undefined;
   if (tracked && t.type === "telegram" && !t.ga) err("increase/for need a single source: set ga");
   if (tracked && t.type === "mqtt" && /[+#]/.test(t.topic ?? "")) err("increase/for need a single source: a topic without + or #");
   if (t.increase !== undefined) {
-    if (!(typeof t.increase === "number" && t.increase > 0)) err("increase must be a number > 0, e.g. 100 (Wh)");
+    checkIncrease(t.increase, err);
     if (hasCond) err("increase can't be combined with value/above/below");
     if (t.for !== undefined) err("increase can't be combined with for");
   }

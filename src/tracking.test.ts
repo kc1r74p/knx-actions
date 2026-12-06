@@ -35,6 +35,19 @@ describe("increase", () => {
     expect(writes).toEqual(["1000+130", "1130+110"]); // overshoot counts, the next 100 start from 1130
   });
 
+  test("{ min, max }: fires from min on, a jump past max restarts counting instead of firing", async () => {
+    const { engine, writes } = setup([rule({ type: "telegram", ga: "7/4/2", increase: { min: 500, max: 2000 } })]);
+    // 1000 -> 1600 fires (+600); 1600 -> 9000 is a bogus jump (+7400): new start 9000; 9000 -> 9550 fires
+    for (const v of [1000, 1400, 1600, 9000, 9300, 9550]) await engine.onTelegram(tg("7/4/2", v));
+    expect(writes).toEqual([600, 550]);
+  });
+
+  test("{ min } alone behaves like a plain number", async () => {
+    const { engine, writes } = setup([rule({ type: "telegram", ga: "7/4/2", increase: { min: 100 } })]);
+    for (const v of [0, 50, 120, 99999]) await engine.onTelegram(tg("7/4/2", v));
+    expect(writes).toEqual([120, 99879]);
+  });
+
   test("a falling counter (meter reset) restarts counting instead of firing", async () => {
     const { engine, writes } = setup([rule({ type: "telegram", ga: "7/4/2", increase: 100 })]);
     for (const v of [5000, 5080, 3, 90, 103]) await engine.onTelegram(tg("7/4/2", v));
@@ -157,6 +170,12 @@ describe("validation", () => {
     expect(() => validate(cfg({ type: "mqtt", topic: "a/+/b", increase: 1 }))).toThrow(/single source/);
     expect(() => validate(cfg({ type: "telegram", increase: 1 }))).toThrow(/single source: set ga/);
     expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: 0 }))).toThrow(/increase must be a number > 0/);
+    expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: { min: 500, max: 2000 } }))).not.toThrow();
+    expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: { min: 500 } }))).not.toThrow();
+    expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: { max: 500 } as never }))).toThrow(/increase.min must be/);
+    expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: { min: 500, max: 400 } }))).toThrow(/increase.max must be a number above/);
+    expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: { min: 5, step: 1 } as never }))).toThrow(/unknown field step/);
+    expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: "100" as never }))).toThrow(/or { min, max }/);
     expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: 5, above: 1 }))).toThrow(/can't be combined with value/);
     expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", since: { ga: "7/4/1" } }))).toThrow(/since only works together with increase/);
     expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: 5, since: { ga: "x" } }))).toThrow(/since needs a group address/);

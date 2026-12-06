@@ -267,7 +267,8 @@ rules:
     when:
       type: telegram
       ga: 7/4/2                               # energy meter of the channel (counts up)
-      increase: 500                           # fires when it rose by 500 Wh ...
+      increase: 500                           # fires once it rose by 500 Wh or more ...
+                                              # (or { min: 500, max: 5000 }: a jump past 5000 is a glitch, recount)
       since: { ga: 7/4/1, value: true }       # ... counted from the moment the heater switched on
     then:
       - { action: write, ga: 7/4/1, value: false, verify: { ga: 7/4/3, onFail: [{ action: webhook, url: *ntfy, body: "Bathroom heater did NOT switch off: {{error}}" }] } }
