@@ -40,7 +40,7 @@ def frame(t: float) -> Image.Image: # t in [0, DURATION), returns a 1280x720 RGB
     return img
 ```
 
-`render.py` adds `EXTRA` (3 s) to every scene: half of it slows the scene down evenly, half holds its last frame,
+`render.py` adds `EXTRA` (3 s, or the scene's own `EXTRA`) to every scene: half of it slows the scene down evenly, half holds its last frame,
 so viewers have time to read. Write `DURATION` and the beats at normal speed; previews (`--preview`) use scene time.
 
 Use the palette and helpers from `style.py` (caption, bubble, burst, rule_card, person, lamp, window, ...) so

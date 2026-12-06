@@ -3,6 +3,7 @@
 from style import *
 
 DURATION = 2.0
+EXTRA = 1.0       # a title card needs little reading time
 
 RAY = lerp_color(RED, ORANGE, 0.45)
 
