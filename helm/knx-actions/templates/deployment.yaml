@@ -54,6 +54,7 @@ spec:
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - { name: config, mountPath: /config, readOnly: true }
+            - { name: state, mountPath: /data }
             {{- if .Values.knxKeyring.secretName }}
             - { name: knx-keyring, mountPath: {{ .Values.knxKeyring.mountPath }}, readOnly: true }
             {{- end }}
@@ -61,6 +62,13 @@ spec:
         - name: config
           configMap:
             name: {{ include "knx-actions.fullname" . }}
+        - name: state
+          {{- if .Values.state.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.state.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
         {{- if .Values.knxKeyring.secretName }}
         - name: knx-keyring
           secret:

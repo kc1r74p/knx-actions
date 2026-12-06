@@ -20,6 +20,7 @@ import { CalendarFeed } from "./calendar";
 import { HolidayFeed } from "./holidays";
 import { UpsMonitor } from "./ups";
 import { WaterFeed } from "./water";
+import type { Variables } from "./variables";
 
 export interface Runtime {
   config: Config;
@@ -47,6 +48,8 @@ export interface Runtime {
 export interface Shared {
   hub: Pick<KnxHub, "defaultInterface" | "write" | "read" | "waitFor" | "state" | "stateAt">;
   mqtt?: Pick<MqttBridge, "publish">;
+  /** Variables outlive reloads (and restarts, via STATE_PATH). */
+  variables?: Pick<Variables, "get" | "set">;
   /** The engine of the runtime in use: long-lived parts (grid, weather) deliver there, also after a reload. */
   current(): RuleEngine;
 }
@@ -168,6 +171,11 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     space: (field) => space?.values[field],
     warnings: () => warnings?.warnings,
     calendar: (name) => calendars?.occurrences.get(name),
+    variable: (name) => shared.variables?.get(name),
+    setVariable: (name, value) => {
+      if (!shared.variables) throw new Error("variables not configured");
+      shared.variables.set(name, value);
+    },
     source: (kind, name, field) => (kind === "ups" ? ups?.values.get(name)?.[field] : water?.readings.get(name)?.[field as "level"]),
     publicHoliday: (day) => holidays?.publicHoliday(day),
     schoolHoliday: (day) => holidays?.schoolHoliday(day),

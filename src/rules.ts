@@ -163,6 +163,14 @@ export interface SourceEvent {
   value: unknown;
 }
 
+/** A variable changed. */
+export interface VariableEvent {
+  kind: "variable";
+  name: string;
+  value: unknown;
+  previous?: unknown;
+}
+
 /** A weather trigger fired. */
 export interface WeatherEvent {
   field: string;
@@ -172,7 +180,7 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -232,6 +240,7 @@ export interface FeedLookups {
   space?: (field: string) => number | undefined;
   warnings?: () => Warning[] | undefined;
   calendar?: (name: string) => Occurrence[] | undefined;
+  variable?: (name: string) => unknown;
   /** A value of a named source (a UPS); undefined when unknown. */
   source?: (kind: "ups" | "water", name: string, field: string) => unknown;
   /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
@@ -334,6 +343,12 @@ export function conditionFailure(
     const m = moonNow(now);
     if (c.moon.illumination && !matchesValue(c.moon.illumination, m.illumination)) return `moon ${m.illumination} % lit (want ${want(c.moon.illumination)})`;
     if (c.moon.waxing !== undefined && m.waxing !== c.moon.waxing) return `moon is ${m.waxing ? "waxing" : "waning"}`;
+  }
+  for (const [name, want_] of Object.entries(c.variable ?? {})) {
+    const v = feeds?.variable?.(name);
+    if (v === undefined) return `variable ${name} unknown`;
+    const m = want_ !== null && typeof want_ === "object" ? want_ : { value: want_ };
+    if (!matchesValue(m, v)) return `variable ${name} is ${JSON.stringify(v)} (want ${want(m)})`;
   }
   for (const u of c.ups ?? []) {
     const v = feeds?.source?.("ups", u.ups, u.field);
@@ -494,6 +509,7 @@ export class RuleEngine {
         space: (f) => this.ctx.space?.(f),
         warnings: () => this.ctx.warnings?.(),
         calendar: (n) => this.ctx.calendar?.(n),
+        variable: (n) => this.ctx.variable?.(n),
         source: (k, n, f) => this.ctx.source?.(k, n, f),
         publicHoliday: (d) => this.ctx.publicHoliday?.(d),
         schoolHoliday: (d) => this.ctx.schoolHoliday?.(d),
@@ -1021,6 +1037,18 @@ export class RuleEngine {
       } else if (st.ids.size && !hits.length && st.last) {
         if (this.hit(r, now, ev(st.last, "end"))) runs.push(this.fire(r, ev(st.last, "end")));
       }
+    }
+    await Promise.all(runs);
+  }
+
+  /** A variable changed (set action): its rules fire. */
+  async onVariable(name: string, value: unknown, previous?: unknown, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    const ev: VariableEvent = { kind: "variable", name, value, ...(previous !== undefined && { previous }) };
+    for (const r of this.active()) {
+      if (r.when.type !== "variable" || r.when.name !== name) continue;
+      if (r.when.value !== undefined && r.when.value !== value) continue;
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
   }

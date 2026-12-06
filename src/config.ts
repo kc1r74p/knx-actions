@@ -337,7 +337,15 @@ export interface WaterCondition {
   below?: number;
 }
 
+/** A variable (top-level `variables`) changed, optionally to `value`. */
+export interface VariableTrigger {
+  type: "variable";
+  name: string;
+  value?: string | number | boolean;
+}
+
 export type Trigger =
+  | VariableTrigger
   | WaterTrigger
   | UpsTrigger
   | CalendarTrigger
@@ -397,6 +405,7 @@ export interface Conditions {
   water?: WaterCondition[]; // gauge levels (top-level `water`)
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
+  variable?: Record<string, string | number | boolean | { above?: number; below?: number }>; // { mode: away, guests: false }
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
   not?: Conditions; // this block does not hold (as a whole)
 }
@@ -480,6 +489,7 @@ export type Action =
   | { action: "repeat"; times: number; every?: string; then: Action[] } // run `then` times times, `every` apart (blink)
   | { action: "wol"; mac: string; address?: string; port?: number } // address: broadcast IP, default 255.255.255.255
   | ({ action: "modbus"; value: unknown } & ModbusTarget)
+  | { action: "set"; variable: string; value: unknown } // set a variable (top-level `variables`); value may be a {{placeholder}}
   | WledAction
   | HueAction;
 
@@ -672,6 +682,12 @@ export interface WaterConfig {
   every?: string; // default "15m"
 }
 
+/** A variable: a value rules set and check, kept across restarts (STATE_PATH). */
+export interface VariableConfig {
+  values?: (string | number | boolean)[]; // allowed values, e.g. [home, away, vacation, party, sleep]
+  default?: string | number | boolean; // until the first set (and when the saved value isn't allowed anymore)
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -700,6 +716,7 @@ export interface Config {
   holidays?: HolidaysConfig;
   ups?: Record<string, UpsConfig>;
   water?: WaterConfig;
+  variables?: Record<string, VariableConfig>;
   rules: Rule[];
 }
 
@@ -1117,6 +1134,31 @@ export function validate(cfg: Config): Config {
     if (!((parseDuration(w?.every ?? "15m") ?? 0) >= 5 * 60_000)) errs.push('water.every must be a duration of at least 5m, like "15m"');
   }
 
+  const vars = (cfg.variables && typeof cfg.variables === "object" && !Array.isArray(cfg.variables) ? cfg.variables : {}) as Record<string, VariableConfig>;
+  const scalar = (v: unknown) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+  if (cfg.variables !== undefined) {
+    if (!Object.keys(vars).length) errs.push("variables needs at least one variable, like { mode: { values: [home, away, vacation], default: home } }");
+    for (const [name, d] of Object.entries(vars)) {
+      const where = `variables.${name}`;
+      if (!/^[\w-]+$/.test(name)) errs.push(`${where}: name may only use letters, digits, _ and -`);
+      if (d === null || d === undefined) continue; // { guests: } = any value, no default
+      if (typeof d !== "object" || Array.isArray(d)) {
+        errs.push(`${where} must be a mapping like { values: [home, away], default: home } (or empty)`);
+        continue;
+      }
+      if (d.values !== undefined && !(Array.isArray(d.values) && d.values.length && d.values.every(scalar))) errs.push(`${where}.values must be a list of text, numbers or true/false`);
+      if (d.default !== undefined && !scalar(d.default)) errs.push(`${where}.default must be text, a number or true/false`);
+      else if (d.default !== undefined && Array.isArray(d.values) && !d.values.includes(d.default)) errs.push(`${where}.default must be one of values`);
+    }
+  }
+  /** A literal value for a variable (placeholders are checked when the action runs). */
+  const checkVarValue = (name: string, v: unknown, where: string) => {
+    if (isPlaceholder(v)) return;
+    if (!scalar(v)) return errs.push(`${where}: variable ${name} value must be text, a number or true/false`);
+    const allowed = vars[name]?.values;
+    if (allowed && !allowed.includes(v as string)) errs.push(`${where}: ${JSON.stringify(v)} is not one of variables.${name}.values (${allowed.join(", ")})`);
+  };
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -1192,6 +1234,12 @@ export function validate(cfg: Config): Config {
       if (!Array.isArray(a.then) || !a.then.length) errs.push(`${where}: repeat needs "then", a list of actions`);
       else for (const x of a.then) checkAction(x, `${where} repeat`);
     }
+    if (a.action === "set") {
+      if (!cfg.variables) errs.push(`${where}: set action needs the top-level "variables" config`);
+      else if (!(a.variable in vars)) errs.push(`${where}: set: unknown variable "${a.variable}" (not in variables)`);
+      else checkVarValue(a.variable, a.value, where);
+      if (a.value === undefined) errs.push(`${where}: set action needs "value"`);
+    }
     if (a.action === "delay" && !parseDuration(a.for)) errs.push(`${where}: delay needs "for", a duration like "5m" or "500ms"`);
     if (a.action === "modbus") {
       checkModbus(a, true, (m) => errs.push(`${where}: ${m}`));
@@ -1213,6 +1261,18 @@ export function validate(cfg: Config): Config {
       else cond.any.forEach((x, i) => checkIf(x, `${where} if.any[${i}]`));
     }
     if (cond.not !== undefined) checkIf(cond.not, `${where} if.not`);
+    if (cond.variable !== undefined) {
+      if (!cfg.variables) errs.push(`${where}: if.variable needs the top-level "variables" config`);
+      else if (!cond.variable || typeof cond.variable !== "object" || Array.isArray(cond.variable)) errs.push(`${where}: if.variable must be a mapping like { mode: away }`);
+      else
+        for (const [name, v] of Object.entries(cond.variable)) {
+          if (!(name in vars)) errs.push(`${where}: if.variable: unknown variable "${name}" (not in variables)`);
+          else if (v && typeof v === "object") {
+            if (v.above === undefined && v.below === undefined) errs.push(`${where}: if.variable ${name} needs a value or { above, below }`);
+            else checkMatch(v, `if.variable ${name}`, (m) => errs.push(`${where}: ${m}`));
+          } else checkVarValue(name, v, `${where}: if.variable`);
+        }
+    }
     if (cond.state?.length && !knx) errs.push(`${where}: ${needsKnx("if.state")}`);
     if (cond.sun !== undefined) {
       if (!cfg.location) errs.push(`${where}: if.sun needs location: { latitude, longitude }`);
@@ -1430,6 +1490,11 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "variable") {
+      if (!cfg.variables) errs.push(`${where}: variable trigger needs the top-level "variables" config`);
+      else if (!(r.when.name in vars)) errs.push(`${where}: unknown variable "${r.when.name}" (not in variables)`);
+      else if (r.when.value !== undefined) checkVarValue(r.when.name, r.when.value, where);
     }
     if (r.when?.type === "water") {
       const w = r.when;

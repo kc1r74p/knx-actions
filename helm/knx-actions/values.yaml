@@ -34,6 +34,11 @@ knxKeyring:
   secretName: ""
   mountPath: /secrets/knx
 
+# Variables (house mode, ...) are saved to /data/state.json. Default: an emptyDir (kept while the pod lives).
+# Give an existing PVC to keep them across pod restarts and upgrades.
+state:
+  existingClaim: ""
+
 metrics:
   # prometheus.io/scrape annotations on the pod (plain Prometheus kubernetes_sd)
   podAnnotations: true

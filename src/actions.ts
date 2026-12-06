@@ -49,6 +49,10 @@ export interface ActionContext {
   schoolHoliday?(day: string): string | undefined;
   /** Reachability monitor state (for if.reachable / if.unreachable); undefined without such a monitor. */
   reachable?(monitor: string): boolean | undefined;
+  /** Current value of a variable (if.variable); undefined when unset. */
+  variable?(name: string): unknown;
+  /** Set a variable (set action); throws when the value isn't allowed. */
+  setVariable?(name: string, value: unknown): void;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -78,6 +82,8 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
       return `modbus ${renderString(a.host, trigger)} unit ${a.unit ?? 1} ${a.kind ?? "holding"} ${a.register} = ${j(render(a.value, trigger))}`;
     case "wled":
       return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
+    case "set":
+      return `set ${a.variable} = ${j(render(a.value, trigger))}`;
     case "hue": {
       const { key: _key, action: _a, bridge, ...rest } = a;
       return `hue ${bridge} ${j(render(rest, trigger))}`;
@@ -154,6 +160,10 @@ export async function runAction(
     }
     case "hue":
       return sendHue(a, trigger);
+    case "set": {
+      if (!ctx.setVariable) throw new Error("variables not configured");
+      return ctx.setVariable(a.variable, render(a.value, trigger));
+    }
     case "read":
       return ctx.read(a.interface ?? fromIface ?? ctx.defaultInterface, a.ga);
     case "log":

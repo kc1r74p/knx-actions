@@ -69,7 +69,7 @@ describe("shipped examples", () => {
     const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k" });
     expect(() => validate(cfg)).not.toThrow();
     const types = new Set(cfg.rules.map((r) => r.when.type));
-    expect([...types].sort()).toEqual(["aircraft", "busload", "calendar", "earthquake", "grid", "http", "modbus", "moon", "mqtt", "price", "reachable", "renewable", "schedule", "sequence", "silent", "space", "sun", "telegram", "ups", "warning", "water", "weather"]);
+    expect([...types].sort()).toEqual(["aircraft", "busload", "calendar", "earthquake", "grid", "http", "modbus", "moon", "mqtt", "price", "reachable", "renewable", "schedule", "sequence", "silent", "space", "sun", "telegram", "ups", "variable", "warning", "water", "weather"]);
   });
 });
 
