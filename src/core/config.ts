@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../operators/sun";
+import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
 import { isMac } from "../integrations/wol";
 import { FAMILIES, parsePoint, pointNames } from "../integrations/sunspec";
 import { regionNames, type GridLimits, type Region } from "../monitors/gridlimits";
@@ -394,6 +395,9 @@ export interface StateCondition {
 export interface Conditions {
   between?: [string, string]; // ["22:00", "06:00"] or ["sunset", "sunrise"] — wraps over midnight
   days?: Day[];
+  months?: string[]; // ["dec", "jan"] or ranges ["nov..mar"] (wrap the year)
+  date?: [string, string]; // ["12-01", "01-06"]: month-day range, inclusive, wraps New Year
+  seasons?: Season[]; // meteorological: winter Dec-Feb (north; flipped when location.latitude < 0)
   state?: StateCondition[];
   home?: string[]; // presence: at least one of these people is home
   away?: string[]; // presence: all of these people are away
@@ -1303,6 +1307,14 @@ export function validate(cfg: Config): Config {
       else cond.any.forEach((x, i) => checkIf(x, `${where} if.any[${i}]`));
     }
     if (cond.not !== undefined) checkIf(cond.not, `${where} if.not`);
+    if (cond.months !== undefined) {
+      if (!Array.isArray(cond.months) || !cond.months.length) errs.push(`${where}: if.months must be a list like [dec, jan] or [nov..mar]`);
+      else for (const m of cond.months) if (!parseMonths(m)) errs.push(`${where}: if.months: "${m}" is not a month (jan..dec) or a range like nov..mar`);
+    }
+    if (cond.date !== undefined && !(Array.isArray(cond.date) && cond.date.length === 2 && cond.date.every((d) => parseMonthDay(d) !== null)))
+      errs.push(`${where}: if.date must be two month-days, like ["12-01", "01-06"] (quote them)`);
+    if (cond.seasons !== undefined && !(Array.isArray(cond.seasons) && cond.seasons.length && cond.seasons.every((s) => SEASONS.includes(s))))
+      errs.push(`${where}: if.seasons must be a list of ${SEASONS.join(", ")}`);
     if (cond.limited !== undefined) {
       if (typeof cond.limited !== "boolean") errs.push(`${where}: if.limited must be true or false`);
       if (!cfg.powerLimit) errs.push(`${where}: if.limited needs the top-level "powerLimit" config`);

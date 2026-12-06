@@ -6,6 +6,7 @@ import type { Conditions, Day, StateCondition } from "../core/config";
 import { matching, type Occurrence } from "../feeds/calendar";
 import { localDay } from "../feeds/holidays";
 import { matchesValue, matchingWarnings } from "./match";
+import { inDateRange, MONTHS, parseMonths, seasonOf } from "./dates";
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -155,6 +156,12 @@ export function conditionFailure(
     const name = (k === "holiday" ? feeds?.publicHoliday : feeds?.schoolHoliday)?.(localDay(now));
     if (name === undefined) return `${k === "holiday" ? "holidays" : "school holidays"} unknown`;
     if (!!name !== c[k]) return name ? `today is ${k === "holiday" ? "a holiday" : "in the school holidays"} (${name})` : `today is no ${k === "holiday" ? "holiday" : "school holiday"}`;
+  }
+  if (c.months && !c.months.some((m) => parseMonths(m)?.includes(now.getMonth() + 1))) return `it's ${MONTHS[now.getMonth()]} (want ${c.months.join(", ")})`;
+  if (c.date && !inDateRange(c.date, now)) return `outside ${c.date[0]} to ${c.date[1]}`;
+  if (c.seasons) {
+    const s = seasonOf(now, loc?.latitude);
+    if (!c.seasons.includes(s)) return `it's ${s} (want ${c.seasons.join(", ")})`;
   }
   if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return `today is ${DAYS[now.getDay()]} (want ${c.days.join(", ")})`;
   if (c.between) {

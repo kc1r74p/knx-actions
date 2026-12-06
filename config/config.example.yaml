@@ -203,6 +203,12 @@ rules:
       - { action: write, ga: 1/1/2, value: true }
       - { action: log, message: "{{src}} pressed {{ga}} -> garden light on" }
 
+  - name: Garden light as Christmas lights at 17:00
+    when: { type: schedule, at: "17:00" }
+    if: { date: ["12-01", "01-06"] }                    # month-days, wraps New Year; also months: [nov..mar], seasons: [winter]
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
   - name: Staircase light for 3 minutes
     when: { type: telegram, ga: 1/2/1, value: true }
     # mode: restart (default) - pressing again during the delay starts the 3 minutes over

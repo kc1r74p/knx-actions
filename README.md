@@ -137,7 +137,7 @@ What each piece can be used for:
 | Source | `when` trigger | `if` condition | `then` action | Example |
 | --- | :---: | :---: | :---: | --- |
 | **KNX bus** ([bus state](#conditions-on-bus-state), [verified writes](#verified-writes)) | `telegram` | `state` | `write`, `read` | Button → garden light, only at night |
-| [Times](#times) | `schedule` | `between`, `days` | | Blinds up at sunrise, weekdays only |
+| [Times](#times) | `schedule` | `between`, `days`, `months`, `date`, `seasons` | | Blinds up at sunrise, weekdays only |
 | [Calendars and holidays](#calendars-and-holidays) | `calendar` | `calendar`, `holiday`, `schoolHoliday` | | Bin goes out tomorrow → reminder at 19:00 |
 | [House mode](#house-mode-variables) | `variable` | `variable` | `set` | Mode "sleep" → all lights off, blinds down |
 | [Sun position](#sun-position-shading) | `sun` | `sun` | | Shade the south facade while the sun is on it |
@@ -183,7 +183,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 
 **Rule building blocks**
 
-- [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`)
+- [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`), dates, months and seasons
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
 - [Toggle a KNX light](#toggle-a-knx-light): one button, on and off, from the actuator's status object
 - [Combining conditions](#combining-conditions-any-not): `if.any` (or) and `if.not`
@@ -339,7 +339,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -403,6 +403,28 @@ Sun times need `location` and follow the seasons; they're computed for each day 
 (via [suncalc](https://github.com/mourner/suncalc)) and fire in the minute the event falls in.
 `/status` shows today's values. Near the poles a sun event may not happen on some days: a schedule then
 doesn't fire, and a `between` using it counts as not met.
+
+**Dates and seasons** narrow a rule to part of the year:
+
+```yaml
+- name: Christmas lights at dusk
+  when: { type: schedule, at: dusk }
+  if: { date: ["12-01", "01-06"] }                         # inclusive, wraps New Year
+  then:
+    - { action: write, ga: 1/9/1, value: true }
+
+- name: Frost protection check, only in the cold months
+  when: { type: telegram, ga: 2/1/9, below: 3 }            # outdoor temperature
+  if: { months: [nov..mar] }                               # or a list: [dec, jan, feb]
+  then:
+    - { action: write, ga: 6/3/1, value: true }            # pipe heating on
+```
+
+| Condition | Holds |
+| --- | --- |
+| `months: [dec, jan]` / `[nov..mar]` | in one of these months; ranges wrap the year |
+| `date: ["12-01", "01-06"]` | from the first to the second month-day, both included; wraps New Year. Quote them. |
+| `seasons: [winter, summer]` | meteorological seasons: winter Dec-Feb, spring Mar-May, summer Jun-Aug, autumn Sep-Nov; flipped in the southern hemisphere (negative `location.latitude`) |
 
 ### Conditions on bus state
 
