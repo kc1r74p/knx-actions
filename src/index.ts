@@ -64,6 +64,7 @@ gauge("price_current", "Current electricity price per kWh (top-level prices).", 
 gauge("monitor_up", "1 if the reachability monitor is up (a target answers), 0 when down.", () =>
   Object.entries(rt.monitors?.status() ?? {}).map(([monitor, m]) => [{ monitor }, m.state === "up" ? 1 : 0]),
 );
+gauge("aircraft_seen", "Aircraft with a current position in the ADS-B feed.", () => (rt.aircraft ? [[{}, rt.aircraft.aircraft.length]] : []));
 gauge("dry_run", "1 while dryRun is on (actions are logged, not sent).", () => [[{}, rt.config.dryRun ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(rt.engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
@@ -145,9 +146,14 @@ const server = Bun.serve({
         } else if (b?.weather && typeof b.weather === "object") run = rt.engine.onWeather(b.weather);
         else if (typeof b?.monitor === "string" && (b.event === "down" || b.event === "up"))
           run = rt.engine.onMonitor({ monitor: b.monitor, event: b.event, reason: "simulated", downFor: b.event === "up" ? "0s" : undefined, since: new Date().toISOString() });
-        else
+        else if (Array.isArray(b?.aircraft) && rt.aircraft) {
+          run = rt.engine.onAircraft(rt.aircraft.ingest({ aircraft: b.aircraft }, false)); // readsb fields: hex, flight, lat, lon, alt_geom (ft)
+        } else
           return Response.json(
-            { error: 'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } } or { "monitor": "internet", "event": "down" }' },
+            {
+              error:
+                'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)',
+            },
             { status: 400 },
           );
         await Promise.race([run, Bun.sleep(2000)]); // delays keep running; the trace shows what happened so far
@@ -167,6 +173,7 @@ const server = Bun.serve({
         ...(rt.prices && { prices: rt.prices.status() }),
         ...(rt.weather && { weather: rt.weather.status() }),
         ...(rt.monitors && { monitors: rt.monitors.status() }),
+        ...(rt.aircraft && { aircraft: rt.aircraft.status() }),
         ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
         rules: rt.config.rules.map((r) => ({
           name: r.name,
@@ -194,6 +201,7 @@ const shutdown = async () => {
   rt.prices?.stop();
   rt.weather?.stop();
   rt.monitors?.stop();
+  rt.aircraft?.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

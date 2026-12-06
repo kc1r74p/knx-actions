@@ -72,6 +72,7 @@ export const metrics = {
   weatherFetches: reg(new Counter(`${P}_weather_fetches_total`, "Open-Meteo weather fetches by result (ok|error).")),
   monitorChecks: reg(new Counter(`${P}_monitor_checks_total`, "Reachability monitor rounds by monitor and result (ok|fail).")),
   monitorEvents: reg(new Counter(`${P}_monitor_events_total`, "Reachability monitor state changes by monitor and event (down|up).")),
+  aircraftFetches: reg(new Counter(`${P}_aircraft_fetches_total`, "ADS-B aircraft list fetches by result (ok|error).")),
   configReloads: reg(new Counter(`${P}_config_reloads_total`, "Config reloads by result (ok|error).")),
 };
 

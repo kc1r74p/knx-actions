@@ -8,8 +8,8 @@ with its own vendor-specific parameters in ETS, its own app, and often its own l
 it's hot, but only if the window is closed and nobody is home"? That's usually another device, another vendor's
 feature list, or another visit from the integrator.
 
-**knx-actions** moves that logic into software. One small open-source container (MIT) listens to your bus and does
-what you write in one text file. The sensors and actuators you already have stay where they are; rules,
+**knx-actions** moves that logic into software. One small open-source container listens to your bus and does
+what you write in one file. The sensors and actuators you already have stay where they are; rules,
 conditions, delays, schedules and connections to everything else (MQTT, webhooks, Modbus, WLED, Hue,
 Wake-on-LAN, ...) come on top. The goal: **open up KNX so you can fulfill almost every wish for next to
 nothing**, with as little vendor lock-in and cost as possible. All it takes is a KNX/IP interface you probably
@@ -138,6 +138,7 @@ Details and options: [cli/README.md](cli/README.md).
 - [Electricity prices](#electricity-prices): `price` trigger and `if.price`, the cheapest hours from energy-charts, aWATTar or Tibber
 - [Weather and forecast](#weather-and-forecast): `weather` trigger and `if.weather`, storm, rain, PV forecast from Open-Meteo
 - [Reachability](#reachability-internet-servers): `reachable` trigger and `if.reachable`, internet or a server down / back
+- [Aircraft and drones](#aircraft-and-drones-ads-b): `aircraft` trigger, an aircraft within a distance (ADS-B receiver, adsb.lol, OpenSky)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
 - [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
@@ -232,6 +233,7 @@ rules:
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
 | `when` price | `cheapest` / `expensive` (a duration, `15m`-`24h`) + `within` (`[time, time]`, default the whole day), or `below` / `above` (per kWh); `event`: `start` (default) \| `end`. See [Electricity prices](#electricity-prices). |
 | `when` weather | `field` (e.g. `gusts`, `nextHour.rainChance`, `today.pv`), `value` / `above` / `below`, `for`. See [Weather and forecast](#weather-and-forecast). |
+| `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
 | `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)). All must hold. |
@@ -239,6 +241,7 @@ rules:
 | `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
 | `weather` | `every` (`15m`), `pv` (`kwp`, `factor` `0.8`), `url`. Needs `location`. See [Weather and forecast](#weather-and-forecast). |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
+| `aircraft` | `url` (readsb/tar1090 `aircraft.json`, adsb.lol, OpenSky), `every` (`2s`), `lostAfter` (`30s`), `center` (default `location`). See [Aircraft](#aircraft-and-drones-ads-b). |
 | `monitors` | name → `targets` (`host:port` or `http(s)://` URLs), `every` (`30s`), `timeout` (`5s`), `downAfter` (`1m`), `upAfter` (`30s`). See [Reachability](#reachability-internet-servers). |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
@@ -683,6 +686,69 @@ rules:
   `knx_actions_monitor_up`, `knx_actions_monitor_checks_total`, `knx_actions_monitor_events_total`.
 - Test the reaction without pulling the cable, in [dry run](#dry-run-and-trace):
   `curl -s localhost:8080/simulate -d '{"monitor": "internet", "event": "down"}'`.
+
+### Aircraft and drones (ADS-B)
+
+React to aircraft nearby: landing pad lights for a drone that broadcasts ADS-B, a light for low-flying
+helicopters, or just planespotting. Positions come from ADS-B, the signal aircraft broadcast on 1090 MHz:
+
+| Source | `url` | Notes |
+| --- | --- | --- |
+| **Your own receiver**: an RTL-SDR stick (about 30 €) with [readsb](https://github.com/wiedehopf/readsb) + [tar1090](https://github.com/wiedehopf/tar1090) | `http://<receiver>/tar1090/data/aircraft.json` (or `http://<receiver>:8080/data/aircraft.json`) | Local, about 1 s fresh, no rate limits. Best for short distances like a landing pad. |
+| [adsb.lol](https://api.adsb.lol) / [adsb.fi](https://adsb.fi) | `https://api.adsb.lol/v2/point/52.52/13.405/10` (lat / lon / radius in nautical miles) | Free community data, same JSON as readsb. Seconds old; mind their rate limits (`every: 10s` or more). |
+| [OpenSky Network](https://opensky-network.org) | `https://opensky-network.org/api/states/all?lamin=52.4&lomin=13.2&lamax=52.6&lomax=13.6` | Free with daily limits, 10+ s old. For "something within a few km", not for meters. |
+
+```yaml
+aircraft:
+  url: http://192.168.1.30/tar1090/data/aircraft.json
+  every: 1s                       # default 2s
+  center: { latitude: 52.5201, longitude: 13.4049 }   # the pad; default: location
+
+rules:
+  - name: Drone approaching -> landing pad lights on
+    when: { type: aircraft, hex: "a1b2c3", within: 100m }          # event: enter (default)
+    then:
+      - { action: write, ga: 9/1/1, value: true }
+
+  - name: Drone gone -> landing pad lights off
+    when: { type: aircraft, hex: "a1b2c3", within: 150m, event: leave }   # larger radius: no flicker at 100 m
+    then:
+      - { action: write, ga: 9/1/1, value: false }
+
+  - name: Low aircraft overhead -> yard light blinks
+    when: { type: aircraft, within: 2km, below: 500m }             # any aircraft
+    then:
+      - { action: wled, host: 192.168.1.50, on: true, color: "#ffffff", effect: 1 }
+      - { action: log, message: "{{flight}} ({{hex}}) at {{distance}} m, {{altitude}} m high" }
+```
+
+- **Match:** `hex` (the 24-bit ICAO address, shown in tar1090 and on the transponder's data plate) or
+  `callsign` (e.g. `DLH4AB`, case-insensitive). With neither, any aircraft matches.
+- **`within`**: horizontal distance from the center (`100m`, `2km`). **`below`**: altitude above sea level as
+  the aircraft reports it, in meters (GNSS altitude if sent, else barometric; `0` on the ground). Add your
+  ground elevation: a pad at 40 m above sea level and "below 120 m above ground" is `below: 160m`. Aircraft
+  that report no altitude don't match a `below` rule.
+- **enter / leave:** a rule is "inside" while any matching aircraft is within its radius (and below). `enter`
+  fires when that starts, `leave` when it ends. An aircraft also counts as gone when its position is older than
+  `lostAfter` (`30s`), or when the receiver hasn't answered for that long. Use a larger radius for `leave` than
+  for `enter` so the lights don't flicker at the edge.
+- **The first list after start is the baseline**, like poll triggers: an aircraft that is already inside doesn't
+  fire `enter` until it left and came back.
+- Placeholders: `{{hex}}`, `{{flight}}`, `{{distance}}` (m), `{{altitude}}` (m), `{{count}}` (matching aircraft
+  inside), `{{event}}`. On `leave` they describe the last aircraft that was inside.
+- `/status` shows the aircraft count and the 5 nearest (`aircraft`); metrics `knx_actions_aircraft_seen`,
+  `knx_actions_aircraft_fetches_total`. Test without flying, in [dry run](#dry-run-and-trace):
+  `curl -s localhost:8080/simulate -d '{"aircraft": [{"hex": "a1b2c3", "lat": 52.5205, "lon": 13.4049, "alt_geom": 300}]}'`
+  (readsb fields; `alt_geom` in feet).
+
+**Drones:** most drones don't transmit ADS-B. DJI "AirSense" only *receives* it. In the US, small drones
+generally may not transmit ADS-B Out (14 CFR 107.53), and in the EU drones broadcast **Remote ID** over Wi-Fi
+or Bluetooth instead, which an ADS-B receiver doesn't see. Check the rules for your drone and country. For your
+own drone, its telemetry (ArduPilot/PX4 MAVLink, a dock or ground station publishing the position to MQTT) is
+often the better source.
+
+**Not for safety:** ADS-B positions can be ~10 m off or drop out, and polling adds up to `every` of delay.
+Landing lights and notifications are fine; collision avoidance or anything airspace-related is not.
 
 ### Delays and run mode
 
@@ -1864,6 +1930,7 @@ curl -s localhost:8080/simulate -d '{"ga": "1/1/1", "value": true}'          # +
 curl -s localhost:8080/simulate -d '{"topic": "zigbee/button", "payload": {"action": "single"}}'
 curl -s localhost:8080/simulate -d '{"weather": {"gusts": 70}}'
 curl -s localhost:8080/simulate -d '{"monitor": "internet", "event": "down"}'
+curl -s localhost:8080/simulate -d '{"aircraft": [{"hex": "a1b2c3", "lat": 52.5205, "lon": 13.4049}]}'
 ```
 
 ```json
@@ -1904,11 +1971,11 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `dryRun`, loaded rules (incl.
   remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
-- `POST /simulate` – feed a made-up telegram, MQTT message, weather values or monitor event to the rules; dry run only ([simulate](#dry-run-and-trace))
+- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event or aircraft list to the rules; dry run only ([simulate](#dry-run-and-trace))
 - `GET /metrics` – Prometheus metrics:
 
 | Metric | Labels | |
@@ -1938,6 +2005,8 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_monitor_up` | `monitor` | gauge, 1 while a target answers, 0 when down (only with `monitors`) |
 | `knx_actions_monitor_checks_total` | `monitor`, `result` | monitor rounds, `result="ok"\|"fail"` |
 | `knx_actions_monitor_events_total` | `monitor`, `event` | monitor state changes, `down` / `up` |
+| `knx_actions_aircraft_seen` | | gauge, aircraft with a current position (only with `aircraft`) |
+| `knx_actions_aircraft_fetches_total` | `result` | aircraft list fetches, `result="ok"\|"error"` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_start_time_seconds` | | gauge |

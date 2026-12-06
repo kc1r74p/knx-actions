@@ -99,11 +99,20 @@ monitors:
     # downAfter: 1m
     # upAfter: 30s
 
+# Optional: aircraft positions from ADS-B for "aircraft" triggers: your own receiver (RTL-SDR + readsb/tar1090),
+# or https://api.adsb.lol/v2/point/<lat>/<lon>/<radius nm> / OpenSky (then every: 10s or more).
+aircraft:
+  url: http://192.168.1.30/tar1090/data/aircraft.json
+  every: 1s
+  center: { latitude: 52.5201, longitude: 13.4049 }   # e.g. a drone landing pad; default: location
+  # lostAfter: 30s     # a position older than this = gone
+
 # Datapoint types per group address (from your ETS project). Needed to decode values and to write.
 groupAddresses:
   0/7/1:  { name: Grid relay (binary input),  dpt: "1.001" }
   0/7/2:  { name: L1 voltage (actuator),      dpt: "14.027" }
   1/9/1:  { name: Emergency lighting,         dpt: "1.001" }
+  1/9/5:  { name: Landing pad lights,         dpt: "1.001" }
   1/1/1:  { name: Hallway button,             dpt: "1.001" }
   1/1/2:  { name: Garden light,               dpt: "1.001" }
   1/1/12: { name: Garden light status,        dpt: "1.001" }
@@ -359,6 +368,18 @@ rules:
     if: { weather: [{ field: today.pv, below: 30 }], grid: up }
     then:
       - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }
+
+  # --- Aircraft / drones via ADS-B (top-level "aircraft") ---
+
+  - name: Drone within 100 m - landing pad lights on
+    when: { type: aircraft, hex: "a1b2c3", within: 100m }            # hex = ICAO address the drone sends
+    then:
+      - { action: write, ga: 1/9/5, value: true }
+
+  - name: Drone beyond 150 m or lost - landing pad lights off
+    when: { type: aircraft, hex: "a1b2c3", within: 150m, event: leave }   # larger radius: no flicker
+    then:
+      - { action: write, ga: 1/9/5, value: false }
 
   # --- Reachability (top-level "monitors") ---
 

@@ -12,6 +12,7 @@ import { GridMonitor } from "./grid";
 import { PriceFeed } from "./prices";
 import { WeatherFeed } from "./weather";
 import { Monitors } from "./monitor";
+import { AircraftFeed } from "./aircraft";
 
 export interface Runtime {
   config: Config;
@@ -23,6 +24,7 @@ export interface Runtime {
   prices?: PriceFeed;
   weather?: WeatherFeed;
   monitors?: Monitors;
+  aircraft?: AircraftFeed;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
 }
@@ -97,6 +99,10 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     new Monitors(cfg.monitors!, (ev) => void shared.current().onMonitor(ev)),
   );
 
+  const aircraft = keepOrMake(prev?.aircraft, !!cfg.aircraft, same("aircraft", "location"), () =>
+    new AircraftFeed(cfg.aircraft!, cfg.location, (list) => void shared.current().onAircraft(list)),
+  );
+
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
     write: (...a) => hub.write(...a),
@@ -127,5 +133,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, fresh };
 }
