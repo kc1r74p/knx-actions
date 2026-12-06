@@ -1,0 +1,124 @@
+// Everything a config reload can swap: rule engine, pollers, presence, grid monitor, price and weather feeds.
+// The KNX hub and the MQTT bridge live longer (tunnel slots, broker session); a reload reconfigures them.
+
+import type { Config } from "./config";
+import type { ActionContext } from "./actions";
+import type { KnxHub } from "./knx";
+import type { MqttBridge } from "./mqtt";
+import { RuleEngine } from "./rules";
+import { Pollers } from "./poll";
+import { Presence } from "./presence";
+import { GridMonitor } from "./grid";
+import { PriceFeed } from "./prices";
+import { WeatherFeed } from "./weather";
+
+export interface Runtime {
+  config: Config;
+  ctx: ActionContext;
+  engine: RuleEngine;
+  pollers: Pollers;
+  presence?: Presence;
+  grid?: GridMonitor;
+  prices?: PriceFeed;
+  weather?: WeatherFeed;
+  /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
+  fresh: { start(): void }[];
+}
+
+export interface Shared {
+  hub: Pick<KnxHub, "defaultInterface" | "write" | "read" | "waitFor" | "state" | "stateAt">;
+  mqtt?: Pick<MqttBridge, "publish">;
+  /** The engine of the runtime in use: long-lived parts (grid, weather) deliver there, also after a reload. */
+  current(): RuleEngine;
+}
+
+const j = (v: unknown) => JSON.stringify(v);
+
+/** Top-level fields a reload can't apply (the connections would have to be rebuilt): they need a restart. */
+export const RESTART_FIELDS = ["interfaces", "mqtt", "http"] as const;
+
+export function restartNeeded(before: Config, after: Config): string[] {
+  return RESTART_FIELDS.filter((k) => j(before[k]) !== j(after[k]));
+}
+
+/** Topics of enabled mqtt triggers. */
+export function mqttTopics(cfg: Config): string[] {
+  return [...new Set(cfg.rules.flatMap((r) => (r.when.type === "mqtt" && r.enabled !== false ? [r.when.topic] : [])))];
+}
+
+/** GAs to read after each connect, per interface: if.state, `since` meters and grid checks need their value early. */
+export function readOnConnectFor(cfg: Config): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const add = (iface: string | undefined, ga: string) => {
+    const gas = (out[iface ?? cfg.interfaces[0]!.name] ??= []);
+    if (!gas.includes(ga)) gas.push(ga);
+  };
+  for (const r of cfg.rules) {
+    if (r.enabled === false) continue;
+    for (const c of r.if?.state ?? []) add(c.interface, c.ga);
+    // `since` starts counting at the meter's last known value: know it before the first switch-on
+    if (r.when.type === "telegram" && r.when.since && r.when.ga) add(r.when.interface, r.when.ga);
+  }
+  for (const c of cfg.grid?.checks ?? []) if (c.ga) add(c.interface, c.ga);
+  return out;
+}
+
+/**
+ * Build a runtime for `cfg`. With `prev` (a reload): presence, grid, prices and weather are kept when their config
+ * didn't change (no "everyone home" / "assumed up" restart, no refetch), the rest is stopped; the new engine takes
+ * over cooldowns and other state of unchanged rules. Nothing new is started: call `fresh[].start()` after.
+ */
+export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runtime {
+  const { hub, mqtt } = shared;
+  const same = (...keys: (keyof Config)[]) => !!prev && keys.every((k) => j(prev.config[k]) === j(cfg[k]));
+  const fresh: { start(): void }[] = [];
+  const keepOrMake = <T extends { stop(): void; start(): void }>(old: T | undefined, want: boolean, keep: boolean, make: () => T) => {
+    const next = want ? (keep && old ? old : make()) : undefined;
+    if (old && old !== next) old.stop();
+    if (next && next !== old) fresh.push(next);
+    return next;
+  };
+
+  const presence = keepOrMake(prev?.presence, !!cfg.presence, same("presence"), () => new Presence(cfg.presence!));
+  const grid = keepOrMake(prev?.grid, !!cfg.grid, same("grid"), () =>
+    new GridMonitor(cfg.grid!, (ev) => void shared.current().onGrid(ev), {
+      state: (iface, ga) => hub.stateAt(iface ?? hub.defaultInterface, ga),
+      read: (iface, ga) => hub.read(iface, ga),
+    }),
+  );
+  const prices = keepOrMake(prev?.prices, !!cfg.prices, same("prices"), () => new PriceFeed(cfg.prices!));
+  const weather = keepOrMake(prev?.weather, !!cfg.weather, same("weather", "location"), () =>
+    new WeatherFeed(cfg.weather!, cfg.location!, (values) => void shared.current().onWeather(values)),
+  );
+
+  const ctx: ActionContext = {
+    defaultInterface: hub.defaultInterface,
+    write: (...a) => hub.write(...a),
+    read: (...a) => hub.read(...a),
+    waitFor: (...a) => hub.waitFor(...a),
+    publish: async (...a) => {
+      if (!mqtt) throw new Error("mqtt not configured");
+      return mqtt.publish(...a);
+    },
+    state: (iface, ga) => hub.state(iface, ga),
+    home: (person) => presence?.isHome(person),
+    grid: () => grid?.state,
+    prices: () => prices?.slots,
+    weather: (field) => weather?.values[field],
+    dryRun: cfg.dryRun === true,
+  };
+
+  const engine = new RuleEngine(cfg.rules, ctx, cfg.location);
+  if (prev) {
+    engine.carryOver(prev.engine);
+    prev.engine.stop();
+    prev.pollers.stop();
+  }
+  // pollers deliver to their own engine: a poll still in flight after a reload can't fire a rule in the new one
+  const pollers = new Pollers(cfg.rules, (r, ev) => void engine.onPoll(r, ev));
+  fresh.push(pollers);
+  // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
+  if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
+    fresh.push({ start: () => void engine.onWeather(weather.values) });
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, fresh };
+}

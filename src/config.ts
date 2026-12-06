@@ -4,6 +4,7 @@ import { checkTimeSpec, type Location } from "./sun";
 import { isMac } from "./wol";
 import { FAMILIES, parsePoint, pointNames } from "./sunspec";
 import { regionNames, type GridLimits, type Region } from "./gridlimits";
+import { WEATHER_FIELDS } from "./weather";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
@@ -143,10 +144,34 @@ export interface GridTrigger {
   for?: string;
 }
 
-export type Trigger = TelegramTrigger | ScheduleTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | GridTrigger;
-/** Triggers that look at a value (all but schedule and grid): value/above/below, increase, for. */
-export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger;
-export const isValueTrigger = (t: Trigger): t is ValueTrigger => t.type !== "schedule" && t.type !== "grid";
+/**
+ * Electricity prices (top-level `prices`). A block (cheapest / expensive: a duration) fires at the start or end
+ * of the cheapest / most expensive stretch of that length inside `within` (default: the whole day). below / above
+ * fire when a price slot starts that enters (start) or leaves (end) the range.
+ */
+export interface PriceTrigger {
+  type: "price";
+  cheapest?: string; // "3h": the cheapest 3 hours in a row
+  expensive?: string;
+  within?: [string, string]; // ["18:00", "07:00"], wraps midnight; default the whole day
+  below?: number; // per kWh, in the source's unit (EUR for energy-charts/aWATTar, your currency for Tibber)
+  above?: number;
+  event?: "start" | "end"; // default start
+}
+
+/** A value from the weather feed (top-level `weather`), like a poll trigger: fires on entering the range / on change. */
+export interface WeatherTrigger extends Tracking {
+  type: "weather";
+  field: string; // "gusts", "rain", "nextHour.rainChance", "today.pv", ...
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+export type Trigger = TelegramTrigger | ScheduleTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | GridTrigger | PriceTrigger | WeatherTrigger;
+/** Triggers that look at a value (all but schedule, grid and price): value/above/below, increase, for. */
+export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | WeatherTrigger;
+export const isValueTrigger = (t: Trigger): t is ValueTrigger => t.type !== "schedule" && t.type !== "grid" && t.type !== "price";
 export type PollTrigger = HttpTrigger | ModbusTrigger;
 export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus";
 
@@ -167,6 +192,16 @@ export interface Conditions {
   home?: string[]; // presence: at least one of these people is home
   away?: string[]; // presence: all of these people are away
   grid?: "up" | "unstable" | "down"; // state of the grid monitor
+  price?: { below?: number; above?: number }; // current electricity price (top-level `prices`)
+  weather?: WeatherCondition[]; // values from the weather feed (top-level `weather`)
+}
+
+/** A weather value that must match (unknown never matches). */
+export interface WeatherCondition {
+  field: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
 }
 
 /** Where a Modbus value comes from: a register, or a named SunSpec point (then no register/kind/format/...). */
@@ -323,7 +358,25 @@ export interface PresenceConfig {
   people: Record<string, string[]>; // name -> MACs of the devices they carry (phones, watches, ...)
 }
 
+/** Day-ahead electricity prices, fetched every `every`. */
+export interface PricesConfig {
+  source: "energy-charts" | "awattar" | "tibber";
+  zone?: string; // energy-charts: bidding zone like "DE-LU", "AT", "FR", "NL"; awattar: de (default) or at
+  token?: string; // tibber: API token, use ${TIBBER_TOKEN}
+  every?: string; // default "1h"
+}
+
+/** Weather and forecast from Open-Meteo for config.location, fetched every `every`. */
+export interface WeatherConfig {
+  every?: string; // default "15m"
+  url?: string; // default https://api.open-meteo.com/v1/forecast (or a self-hosted Open-Meteo)
+  /** Rough PV yield for today.pv / tomorrow.pv: daily irradiation (kWh/m²) x kwp x factor. */
+  pv?: { kwp: number; factor?: number };
+}
+
 export interface Config {
+  /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
+  dryRun?: boolean;
   /** Free-form, ignored by the server: a place for YAML anchors (&name) to reuse values, e.g. WLED hosts. */
   vars?: unknown;
   /** IANA zone, e.g. "Europe/Berlin". Used by schedules and `between`. Falls back to TZ env / system. */
@@ -336,6 +389,8 @@ export interface Config {
   mqtt?: MqttConfig;
   presence?: PresenceConfig;
   grid?: GridConfig;
+  prices?: PricesConfig;
+  weather?: WeatherConfig;
   rules: Rule[];
 }
 
@@ -476,14 +531,24 @@ function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => 
     if (!t.since || typeof t.since.ga !== "string" || !GROUP_ADDR.test(t.since.ga)) err('since needs a group address, e.g. { ga: 7/4/1, value: true }');
     else if (t.since.interface && !names.has(t.since.interface)) err(`since: unknown interface "${t.since.interface}"`);
   }
+  if (t.type === "weather" && (t.increase !== undefined || t.since !== undefined)) err("weather triggers don't support increase/since");
   if (t.for !== undefined) {
     if (!parseDuration(t.for)) err('for must be a duration like "3m"');
     if (!hasCond) err("for needs value, above or below (what has to hold that long)");
   }
 }
 
+/** A weather field name; today.pv / tomorrow.pv need weather.pv. */
+function checkWeatherField(f: unknown, cfg: Config, err: (m: string) => void) {
+  if (typeof f !== "string" || !WEATHER_FIELDS.includes(f)) return err(`unknown weather field "${f}"; fields: ${WEATHER_FIELDS.join(", ")}`);
+  if (f.endsWith(".pv") && !cfg.weather?.pv) err(`weather field ${f} needs weather.pv: { kwp: <your peak power> }`);
+}
+
+const PRICE_SOURCES = ["energy-charts", "awattar", "tibber"];
+
 export function validate(cfg: Config): Config {
   const errs: string[] = [];
+  if (cfg.dryRun !== undefined && typeof cfg.dryRun !== "boolean") errs.push("dryRun must be true or false");
   if (cfg.timezone !== undefined) {
     try {
       new Intl.DateTimeFormat("en", { timeZone: cfg.timezone });
@@ -576,6 +641,32 @@ export function validate(cfg: Config): Config {
       });
   }
 
+  if (cfg.prices !== undefined) {
+    const p = cfg.prices;
+    if (!p || !PRICE_SOURCES.includes(p.source)) errs.push(`prices.source must be one of: ${PRICE_SOURCES.join(", ")}`);
+    else {
+      if (p.source === "energy-charts" && !(typeof p.zone === "string" && /^[A-Z0-9-]+$/i.test(p.zone)))
+        errs.push('prices.zone is required for energy-charts: a bidding zone like "DE-LU", "AT", "FR", "NL", "BE", "CH", "DK1"');
+      if (p.source === "awattar" && p.zone !== undefined && !["de", "at"].includes(String(p.zone).toLowerCase())) errs.push("prices.zone for awattar must be de or at");
+      if (p.source === "tibber" && !(typeof p.token === "string" && p.token.trim())) errs.push('prices.token is required for tibber: token: "${TIBBER_TOKEN}"');
+    }
+    if (!((parseDuration(p?.every ?? "1h") ?? 0) >= 5 * 60_000)) errs.push('prices.every must be a duration of at least 5m, like "1h"');
+  }
+  if (cfg.weather !== undefined) {
+    const w = cfg.weather;
+    if (!cfg.location) errs.push("weather needs location: { latitude, longitude }");
+    if (!w || typeof w !== "object") errs.push("weather must be a mapping, like { every: 15m }");
+    else {
+      if (!((parseDuration(w.every ?? "15m") ?? 0) >= 5 * 60_000)) errs.push('weather.every must be a duration of at least 5m, like "15m"');
+      if (w.url !== undefined && !/^https?:\/\//.test(w.url)) errs.push("weather.url must start with http:// or https://");
+      if (w.pv !== undefined) {
+        if (!(typeof w.pv?.kwp === "number" && w.pv.kwp > 0)) errs.push("weather.pv.kwp must be a number > 0 (peak power in kW)");
+        if (w.pv?.factor !== undefined && !(typeof w.pv.factor === "number" && w.pv.factor > 0 && w.pv.factor <= 1.5))
+          errs.push("weather.pv.factor must be a number between 0 and 1.5 (default 0.8)");
+      }
+    }
+  }
+
   const checkAction = (a: Action, where: string) => {
     if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
       errs.push(`${where}: unknown interface "${a.interface}"`);
@@ -655,6 +746,49 @@ export function validate(cfg: Config): Config {
         if (r.when.from !== "down" && r.when.from !== "unstable") errs.push(`${where}: grid from must be down or unstable`);
       }
       if (r.when.for !== undefined && !parseDuration(r.when.for)) errs.push(`${where}: grid for must be a duration like "15m"`);
+    }
+    if (r.when?.type === "price") {
+      const w = r.when;
+      if (!cfg.prices) errs.push(`${where}: price trigger needs the top-level "prices" config`);
+      const blocks = (["cheapest", "expensive"] as const).filter((k) => w[k] !== undefined);
+      const range = w.below !== undefined || w.above !== undefined;
+      if (blocks.length + (range ? 1 : 0) !== 1) errs.push(`${where}: price trigger needs one of: cheapest, expensive (a duration) or below/above (a price)`);
+      for (const k of blocks) {
+        const d = parseDuration(w[k]!);
+        if (!(d !== null && d >= 15 * 60_000 && d <= 24 * 3_600_000)) errs.push(`${where}: price ${k} must be a duration from 15m to 24h, like "3h"`);
+      }
+      checkMatch(w, "price", (m) => errs.push(`${where}: ${m}`));
+      if (w.within !== undefined) {
+        if (!blocks.length) errs.push(`${where}: price within only works with cheapest/expensive`);
+        if (!(Array.isArray(w.within) && w.within.length === 2)) errs.push(`${where}: price within needs exactly two times, like ["18:00", "07:00"]`);
+        else
+          for (const t of w.within) {
+            const e = timeErr(t);
+            if (e) errs.push(`${where}: price within ${e}`);
+          }
+      }
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: price event must be start or end`);
+    }
+    if (r.when?.type === "weather") {
+      if (!cfg.weather) errs.push(`${where}: weather trigger needs the top-level "weather" config`);
+      checkWeatherField(r.when.field, cfg, (m) => errs.push(`${where}: ${m}`));
+      checkMatch(r.when, "weather", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.if?.price !== undefined) {
+      const c = r.if.price;
+      if (!cfg.prices) errs.push(`${where}: if.price needs the top-level "prices" config`);
+      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.price needs below or above, like { below: 0.15 }`);
+      else checkMatch(c, "if.price", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.if?.weather !== undefined) {
+      if (!cfg.weather) errs.push(`${where}: if.weather needs the top-level "weather" config`);
+      if (!Array.isArray(r.if.weather)) errs.push(`${where}: if.weather must be a list like [{ field: gusts, below: 40 }]`);
+      else
+        for (const c of r.if.weather) {
+          checkWeatherField(c?.field, cfg, (m) => errs.push(`${where}: if.weather: ${m}`));
+          if (c && c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.weather ${c.field} needs value, above or below`);
+          if (c) checkMatch(c, `if.weather ${c.field}`, (m) => errs.push(`${where}: ${m}`));
+        }
     }
     if (r.if?.grid !== undefined) {
       if (!cfg.grid) errs.push(`${where}: if.grid needs the top-level "grid" config`);

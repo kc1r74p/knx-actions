@@ -13,7 +13,9 @@ spec:
     metadata:
       labels: {{- include "knx-actions.labels" . | nindent 8 }}
       annotations:
+        {{- if .Values.restartOnConfigChange }}
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- end }}
         {{- if .Values.metrics.podAnnotations }}
         prometheus.io/scrape: "true"
         prometheus.io/port: {{ .Values.port | quote }}

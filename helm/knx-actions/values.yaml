@@ -10,6 +10,11 @@ imagePullSecrets: []
 # (not yet verified on hardware) - see README "Networking note".
 hostNetwork: true
 
+# true: a changed config (helm upgrade) rolls the pod. false: the pod keeps running and reloads the config itself
+# once the kubelet updated the mounted ConfigMap (up to about a minute); an invalid config is then logged and
+# skipped instead of crash-looping a new pod. Changes to interfaces/mqtt/http still need a restart.
+restartOnConfigChange: true
+
 timezone: Europe/Berlin   # TZ env fallback; config.timezone (below) wins if set
 port: 8080
 knxLogLevel: error

@@ -13,7 +13,9 @@ services:
     # secrets referenced as ${VAR} in config.yaml (e.g. MQTT_PASSWORD, NTFY_TOKEN)
     # env_file: .env
     volumes:
-      - ./config/config.yaml:/config/config.yaml:ro
+      # the folder, not the file: editors replace config.yaml on save, and a single-file mount would keep
+      # showing the old one (the config is reloaded on change, see README "Config reload")
+      - ./config:/config:ro
       # KNX Secure keyring (ETS export); in config.yaml: keyring: /secrets/knx/project.knxkeys
       # - ./secrets/project.knxkeys:/secrets/knx/project.knxkeys:ro
 

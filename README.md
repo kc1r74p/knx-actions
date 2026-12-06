@@ -135,6 +135,8 @@ Details and options: [cli/README.md](cli/README.md).
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
 - [Presence](#presence-who-is-home): `if.home` / `if.away`, who is home, from the LAN's ARP table
 - [Grid monitor](#grid-monitor-power-outages): `grid` trigger and `if.grid`, power outages, out-of-spec voltage/frequency per region, a stable return
+- [Electricity prices](#electricity-prices): `price` trigger and `if.price`, the cheapest hours from energy-charts, aWATTar or Tibber
+- [Weather and forecast](#weather-and-forecast): `weather` trigger and `if.weather`, storm, rain, PV forecast from Open-Meteo
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes)
 - [Placeholders](#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
@@ -154,6 +156,7 @@ Details and options: [cli/README.md](cli/README.md).
 - [Wake-on-LAN](#wake-on-lan): wake PCs, NAS and media players
 - [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota): recipes, no extra integration needed
 - [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp
+- [Sonos](#recipes-sonos): volume, play and pause over the local network, no extra integration needed
 - [DALI](#dali): DALI lighting behind a KNX-DALI gateway
 
 **KNX**
@@ -163,7 +166,9 @@ Details and options: [cli/README.md](cli/README.md).
 
 **Running it**
 
-- [HTTP](#http): `/healthz`, `/status`, Prometheus `/metrics`
+- [Dry run and trace](#dry-run-and-trace): try a config without switching anything, simulate events, see why a rule did or didn't fire
+- [Config reload](#config-reload): changes apply on save, no restart
+- [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, Prometheus `/metrics`
 - [Env](#env): environment variables
 - [Deploy](#deploy): Docker Compose, Helm, released images
 - [Proxies, port forwards and tunnels](#proxies-port-forwards-and-tunnels): reaching a gateway that isn't next door
@@ -224,9 +229,14 @@ rules:
 | `when` schedule | `at`: a [time](#times), daily, in `timezone` |
 | `when` grid | `event`: `down` \| `unstable` \| `up`, `from` (up only: `down` \| `unstable`), `for` (only after the state lasted that long; staged reconnect). See [Grid monitor](#grid-monitor-power-outages). |
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
+| `when` price | `cheapest` / `expensive` (a duration, `15m`-`24h`) + `within` (`[time, time]`, default the whole day), or `below` / `above` (per kWh); `event`: `start` (default) \| `end`. See [Electricity prices](#electricity-prices). |
+| `when` weather | `field` (e.g. `gusts`, `nextHour.rainChance`, `today.pv`), `value` / `above` / `below`, `for`. See [Weather and forecast](#weather-and-forecast). |
 | `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)). All must hold. |
 | `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
+| `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
+| `weather` | `every` (`15m`), `pv` (`kwp`, `factor` `0.8`), `url`. Needs `location`. See [Weather and forecast](#weather-and-forecast). |
+| `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -493,6 +503,128 @@ value (`voltage: [360, 440]`). Measuring at the meter, voltage drop inside the h
 - `/status` shows `grid`: state, since when, the reason, the limits in use, each check's last value and status
   (`ok` / `off` / `fail` / `unknown`), and while waiting to come back, `upInSeconds`.
 
+### Electricity prices
+
+Run the dishwasher, a heat pump boost or the wallbox in the **cheapest hours** of the day, and keep big loads
+off in the expensive ones. Day-ahead prices for the next day are published around 13:00 CET, so evening and
+night windows are known well in advance.
+
+```yaml
+prices:
+  source: energy-charts   # free, no key, many European bidding zones
+  zone: DE-LU
+```
+
+| Source | Prices | Config |
+| --- | --- | --- |
+| `energy-charts` | Wholesale day-ahead prices from Fraunhofer ISE's [Energy-Charts](https://energy-charts.info), EUR/kWh, no key, usually 15-minute slots | `zone`: bidding zone, e.g. `DE-LU`, `AT`, `CH`, `FR`, `NL`, `BE`, `DK1`, `DK2`, `PL` (codes as in their [API](https://api.energy-charts.info)) |
+| `awattar` | Wholesale day-ahead prices from [aWATTar](https://www.awattar.de), EUR/kWh, no key | `zone`: `de` (default) or `at` |
+| `tibber` | Your [Tibber](https://tibber.com) tariff **including fees and VAT**, per kWh in its currency | `token: "${TIBBER_TOKEN}"` ([developer.tibber.com](https://developer.tibber.com)); the account's first home |
+
+Wholesale prices aren't what you pay: taxes, fees and grid charges come on top. These are mostly a fixed amount
+per kWh, though, so the cheapest hours stay the cheapest. Give `below`/`above` in the source's terms.
+
+```yaml
+- name: Dishwasher in the cheapest 3 hours tonight
+  when: { type: price, cheapest: 3h, within: ["20:00", "07:00"] }
+  if: { state: [{ ga: 6/1/2, value: true }] }      # the dishwasher reports "ready to start"
+  then:
+    - { action: write, ga: 6/1/1, value: true }    # remote start
+
+# a start and an end rule with the same cheapest/within pick the same block
+- name: Heat pump boost (SG Ready) in the cheapest 2 hours
+  when: { type: price, cheapest: 2h }
+  if: { grid: up }
+  then:
+    - { action: write, ga: 7/1/1, value: true, verify: { ga: 7/1/11 } }
+- name: Heat pump boost off after the cheap block
+  when: { type: price, cheapest: 2h, event: end }
+  then:
+    - { action: write, ga: 7/1/1, value: false, verify: { ga: 7/1/11 } }
+
+- name: Negative prices -> heating rod on
+  when: { type: price, below: 0 }
+  then:
+    - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/11 } }
+- name: Prices back above zero -> heating rod off
+  when: { type: price, below: 0, event: end }
+  then:
+    - { action: write, ga: 7/3/1, value: false, verify: { ga: 7/3/11 } }
+
+- name: Expensive evening peak -> no charging
+  when: { type: price, expensive: 3h, within: ["16:00", "22:00"] }
+  then:
+    - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: "off" }
+```
+
+Heavy loads still follow [Safety with heavy loads](#safety-with-heavy-loads): a cheap hour is no reason to skip
+`verify`, delays between big consumers or your connection's limits.
+
+- **`cheapest` / `expensive`** (a duration from `15m` to `24h`): the stretch of that length in a row, inside
+  `within` (a daily window that may wrap midnight; default: the whole calendar day). The rule fires at its
+  **start** (`event: start`, default) or **end** (`event: end`), once per window. If the service (re)starts in
+  the middle of the block, `start` fires right away.
+- The block is picked from the prices known at that moment and fixed once it starts. If the window's prices
+  aren't all known yet (a window that starts before 13:00 the day before), it's picked among the known ones.
+- **`below` / `above`**: fires when a price slot starts that enters the range (`end`: that leaves it).
+- **`if.price: { below: 0.10 }`**: the current slot's price, in any rule. Unknown prices never match.
+- Placeholders: `{{price}}` (the slot's price or the block's average), `{{start}}`, `{{end}}` (ISO times), `{{event}}`.
+- Checked once a minute like schedules, so a block that started and ended while the service was down is missed.
+- Prices are fetched at start and every `every` (`1h`, at least `5m`), retried after 5 minutes on errors.
+  `/status` shows the current price and how far ahead prices are known (`prices`), and the picked block per
+  rule (`tracking.priceBlock`).
+
+### Weather and forecast
+
+Current weather and a two-day forecast from [Open-Meteo](https://open-meteo.com) (free, no key) for your
+`location`, fetched every `every` (`15m`, at least `5m`) and shared by all rules:
+
+```yaml
+location: { latitude: 52.52, longitude: 13.405 }
+weather:
+  pv: { kwp: 9.8 }   # optional: rough PV yield for today.pv / tomorrow.pv
+```
+
+| Field | Unit | |
+| --- | --- | --- |
+| `temperature`, `humidity` | °C, % | now |
+| `wind`, `gusts` | km/h | now, 10 m above ground |
+| `rain` | mm | precipitation in the last hour (rain, showers, snow as water) |
+| `cloud` | % | cloud cover now |
+| `code`, `isDay` | | [WMO weather code](https://open-meteo.com/en/docs#weather_variable_documentation), 1 by day / 0 at night |
+| `nextHour.rain`, `nextHour.rainChance` | mm, % | expected in the next hour |
+| `today.*`, `tomorrow.*` | | `tempMax`, `tempMin` (°C), `rain` (mm), `rainChance` (%), `sunHours` (h), `gustsMax` (km/h), `radiation` (kWh/m²), `pv` (kWh, needs `weather.pv`) |
+
+```yaml
+- name: Storm -> awnings up
+  when: { type: weather, field: gusts, above: 55 }
+  then:
+    - { action: write, ga: 3/2/1, value: false }
+
+- name: Rain within the hour and the roof window is open
+  when: { type: weather, field: nextHour.rainChance, above: 70 }
+  if: { state: [{ ga: 2/1/1, value: true }] }
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-house", body: "Rain coming ({{value}} %), roof window open" }
+
+- name: Cloudy day ahead -> heat pump boost from the grid tonight
+  when: { type: schedule, at: "21:00" }
+  if: { weather: [{ field: tomorrow.pv, below: 15 }] }
+  then:
+    - { action: write, ga: 7/1/1, value: true, verify: { ga: 7/1/11 } }
+```
+
+- The trigger works like a [polled value](#polling-http-apis): the first fetch after start only sets the
+  baseline; with `value`/`above`/`below` it fires when the value enters the range, without them on every change.
+  `for` (must hold this long) is checked at each fetch, so use multiples of `every`.
+- **`if.weather: [{ field, value? | above? | below? }]`**: all entries must hold; unknown values never match.
+- Placeholders: `{{field}}`, `{{value}}`.
+- **The PV estimate is rough**: the day's irradiation on flat ground × `kwp` × `factor` (default `0.8`). It
+  ignores tilt, orientation, shading and snow on the panels. It's good for "sunny day or not" decisions, not
+  for planning to the kWh. Tune `factor` against what your inverter reports.
+- Open-Meteo's free API is for non-commercial use (see their terms); `url` points to a self-hosted instance
+  or a paid plan. `/status` shows the latest values (`weather`).
+
 ### Delays and run mode
 
 `delay` waits before the next action, e.g. a staircase light that switches itself off:
@@ -658,6 +790,8 @@ prices or a device's REST API can drive KNX:
   and the last value is kept.
 - `method`, `headers` and `body` work as for webhooks (e.g. a POST to a GraphQL API with `Authorization: "Bearer ${TOKEN}"`).
 - Each rule polls on its own. Mind the API's rate limits; minutes, not seconds, are usually right.
+- Weather and electricity prices have built-ins that share one fetch for all rules: [Weather and forecast](#weather-and-forecast),
+  [Electricity prices](#electricity-prices).
 - `/status` shows the last polled value and error per rule (`poll`).
 
 ### WLED
@@ -1463,6 +1597,74 @@ works with a `GET` (register your number there for an API key; keep the text URL
   url: "https://api.callmebot.com/whatsapp.php?phone=${WA_PHONE}&apikey=${WA_APIKEY}&text=Water+alarm+in+the+basement"
 ```
 
+### Recipes: Sonos
+
+Sonos speakers take UPnP commands on port 1400 of the local network: plain HTTP POSTs with an XML body. The
+[webhook](#webhooks) action sends them as they are; headers you set replace its default JSON `content-type`.
+Give each speaker a fixed IP (DHCP reservation). The Sonos app shows the IPs under *Settings → System →
+About My System*.
+
+```yaml
+vars:
+  sonos-volume: &sonos-volume
+    content-type: 'text/xml; charset="utf-8"'
+    soapaction: '"urn:schemas-upnp-org:service:RenderingControl:1#SetVolume"'
+  sonos-play: &sonos-play
+    content-type: 'text/xml; charset="utf-8"'
+    soapaction: '"urn:schemas-upnp-org:service:AVTransport:1#Play"'
+  sonos-pause: &sonos-pause
+    content-type: 'text/xml; charset="utf-8"'
+    soapaction: '"urn:schemas-upnp-org:service:AVTransport:1#Pause"'
+
+rules:
+  - name: KNX dimmer object -> kitchen Sonos volume (0-100 %, DPT 5.001)
+    when: { type: telegram, ga: 6/2/1 }
+    then:
+      - action: webhook
+        url: http://192.168.1.60:1400/MediaRenderer/RenderingControl/Control
+        headers: *sonos-volume
+        body: |
+          <?xml version="1.0" encoding="utf-8"?>
+          <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>
+          <u:SetVolume xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>{{value}}</DesiredVolume></u:SetVolume>
+          </s:Body></s:Envelope>
+
+  - name: KNX button -> kitchen Sonos play
+    when: { type: telegram, ga: 6/2/2, value: true }
+    then:
+      - action: webhook
+        url: http://192.168.1.60:1400/MediaRenderer/AVTransport/Control
+        headers: *sonos-play
+        body: |
+          <?xml version="1.0" encoding="utf-8"?>
+          <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>
+          <u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><Speed>1</Speed></u:Play>
+          </s:Body></s:Envelope>
+
+  - name: Everyone left -> pause the living room Sonos
+    when: { type: telegram, ga: 8/1/9, value: false }   # e.g. "house occupied" from an alarm system
+    then:
+      - action: webhook
+        url: http://192.168.1.61:1400/MediaRenderer/AVTransport/Control
+        headers: *sonos-pause
+        body: |
+          <?xml version="1.0" encoding="utf-8"?>
+          <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>
+          <u:Pause xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:Pause>
+          </s:Body></s:Envelope>
+```
+
+A play/pause switch on one GA is two rules: `value: true` with Play, `value: false` with Pause.
+
+- **Groups:** play, pause and track commands go to the group's **coordinator** (the speaker the group was
+  started from). Volume works per speaker.
+- A command that doesn't fit the speaker's state (pause while nothing plays) answers HTTP 500. The action then
+  logs an error, which is harmless.
+- Playing an announcement and then resuming the music needs a saved state and more calls than a webhook
+  can do. For that, run a Sonos HTTP bridge such as
+  [node-sonos-http-api](https://github.com/jishi/node-sonos-http-api) next to knx-actions and call its
+  endpoints with `method: GET`, or use Home Assistant ([Home Assistant](#home-assistant)).
+
 ### DALI
 
 DALI lighting in a KNX building usually sits behind a **KNX-DALI gateway** (MDT, ABB, Siemens, Gira, ...). The
@@ -1577,12 +1779,76 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 - **Helm:** `kubectl create secret generic knx-keyring --from-file=project.knxkeys`, set
   `knxKeyring.secretName: knx-keyring` (mounted read-only at `/secrets/knx`), and pass the password with `envFrom`.
 
+## Dry run and trace
+
+**Dry run** tries out a config on the real bus without switching anything. Set `dryRun: true` in the
+config, or the env `DRY_RUN=true`. Rules run as usual on real telegrams, MQTT messages, polls, schedules and
+feeds, but actions that would change something are only logged and traced:
+
+```
+2026-12-07T19:02:11Z INFO  dry run: write house 1/1/2 = true (verify via 1/1/12)
+2026-12-07T19:02:11Z INFO  dry run: webhook POST https://ntfy.sh/my-house
+```
+
+- Skipped: KNX writes (so no verify), MQTT publishes, webhooks, Modbus writes, WLED, Hue, Wake-on-LAN, and
+  mirroring the bus to MQTT. Hue keys and webhook headers stay out of the log.
+- Still running: `log`, `delay` and `read` (reads switch nothing and keep `if.state` values current), and
+  everything that only listens.
+- A dry-run instance sends no writes, so it can run next to the live one for a while (it uses one more
+  tunnel slot). `/status` shows `dryRun: true`, and so does the `knx_actions_dry_run` gauge.
+
+**Simulate** (dry run only) feeds a made-up event to the rules, and the response shows what happened in the
+first 2 seconds:
+
+```sh
+curl -s localhost:8080/simulate -d '{"ga": "1/1/1", "value": true}'          # + interface, event, src
+curl -s localhost:8080/simulate -d '{"topic": "zigbee/button", "payload": {"action": "single"}}'
+curl -s localhost:8080/simulate -d '{"weather": {"gusts": 70}}'
+```
+
+```json
+{ "trace": { "Hallway button -> garden light at night": [
+  { "at": "2026-12-07T13:05:00.120Z", "trigger": "telegram 1/1/1 write true from 0.0.0", "result": "skipped: outside 18:00-06:00" } ] } }
+```
+
+**Trace** (`GET /trace`, `GET /trace?rule=<name>`, with or without dry run) answers "why didn't my rule
+fire?". It holds the last 20 decisions per rule:
+
+- the value didn't match (`no match: value 21.5`)
+- a condition failed, and which one (`skipped: state 2/1/1 is false (want = true)`, `skipped: not away: anna`)
+- a cooldown was active
+- the rule is waiting on a `for` or counting toward an `increase`
+- the rule fired, plus the actions dry run skipped
+- an action failed, or a run was canceled
+
+The trace lives in memory and survives a [config reload](#config-reload).
+
+## Config reload
+
+The config file is watched: save it and the change is live in about a second. `kill -HUP <pid>` reloads too.
+An **invalid file changes nothing**: the error is logged, the running config stays in use, and
+`knx_actions_config_reloads_total{result="error"}` counts it.
+
+- **Applied live:** rules, `groupAddresses`, `location`/`timezone`, `presence`, `grid`, `prices`, `weather`, `dryRun`.
+- **Need a restart:** `interfaces`, `mqtt` and `http`. A reload logs that and keeps the old values.
+- **Kept:** the KNX and MQTT connections and the known bus values. Presence, the grid monitor and the
+  price/weather feeds are kept when their section didn't change; a changed one starts fresh (grid assumed up,
+  everyone home for `awayAfter`). Rules that didn't change keep their cooldown, `increase` starting point and
+  price block. Runs in progress continue, and `mode: restart` still cancels them.
+- **Start over:** pending `for` waits and poll baselines (the first poll after a reload only sets the baseline).
+- Docker Compose mounts the `config/` folder, not the file, because editors replace the file on save and
+  a single-file mount would keep showing the old one. Helm rolls the pod on a config change by default; set
+  `restartOnConfigChange: false` to reload in place once the kubelet updated the ConfigMap (up to about a minute).
+- `CONFIG_WATCH=false` turns watching off (reload with `SIGHUP` only).
+
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), `dryRun`, loaded rules (incl.
   remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
+- `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
+- `POST /simulate` – feed a made-up telegram, MQTT message or weather values to the rules; dry run only ([simulate](#dry-run-and-trace))
 - `GET /metrics` – Prometheus metrics:
 
 | Metric | Labels | |
@@ -1604,6 +1870,12 @@ out of git (`*.knxkeys` and `secrets/` are gitignored).
 | `knx_actions_grid_state` | `state` | gauge, 1 for the current state (`up` / `unstable` / `down`) |
 | `knx_actions_grid_events_total` | `event` | grid state changes, `down` / `unstable` / `up` |
 | `knx_actions_grid_recovery_restarts_total` | | recovery interrupted before `upAfter` (wait restarted) |
+| `knx_actions_price_current` | `source` | gauge, current price per kWh (only with `prices`) |
+| `knx_actions_price_fetches_total` | `result` | price fetches, `result="ok"\|"error"` |
+| `knx_actions_weather_fetches_total` | `result` | Open-Meteo fetches, `result="ok"\|"error"` |
+| `knx_actions_dry_run` | | gauge, 1 while `dryRun` is on |
+| `knx_actions_dry_run_actions_total` | `action` | actions only logged because of `dryRun` |
+| `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_start_time_seconds` | | gauge |
 
@@ -1621,6 +1893,8 @@ Helm adds `prometheus.io/scrape` pod annotations by default (`metrics.podAnnotat
 | `PORT` | `8080` (or `http.port`) | |
 | `TZ` | container default | fallback when config has no `timezone` |
 | `KNX_LOGLEVEL` | `error` | knxultimate internal logs |
+| `DRY_RUN` | | `true`: [dry run](#dry-run-and-trace) regardless of the config |
+| `CONFIG_WATCH` | `true` | `false`: don't watch the config file ([reload](#config-reload) with `SIGHUP` only) |
 
 ## Deploy
 
@@ -1708,7 +1982,7 @@ not tested**: there's no high availability, no multi-site setup, and no load tes
   A wrong keyring password is logged and retried every 5s (auto-reconnect); watch `knx_actions_interface_connected`.
 - Cooldowns, running delays, `if.state` values, presence, the grid state, poll baselines and `increase`/`for` state are kept in memory: a restart clears them
   (a light waiting in a `delay` to switch off stays on).
-- Config is read once at startup; restart to reload (Helm does this automatically on config change).
+- Config changes apply on save ([Config reload](#config-reload)); `interfaces`, `mqtt` and `http` need a restart.
 
 ## Maintenance
 

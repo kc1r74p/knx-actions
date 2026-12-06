@@ -12,7 +12,10 @@ timezone: Europe/Berlin                       # schedules and "between" use this
 location: { latitude: 52.52, longitude: 13.405 }  # needed for sunrise/sunset/dawn/dusk
 
 http:
-  port: 8080                                  # /healthz, /status, /metrics
+  port: 8080                                  # /healthz, /status, /trace, /metrics
+
+# dryRun: true    # try a config on the real bus: changing actions are only logged (see /trace, POST /simulate)
+# The file is watched: saved changes apply within a second (interfaces, mqtt and http need a restart).
 
 # Ignored by the server: a place to define reusable values with YAML anchors.
 vars:
@@ -68,6 +71,23 @@ grid:
     # RMS voltage from a switch actuator with energy measurement (e.g. MDT), DPT 14.027. maxAge: a value older
     # than that counts as failing (the actuator may stop sending in an outage); set it to send cyclically.
     - { name: L1 actuator, ga: 0/7/2, measure: voltage, maxAge: 3m }
+
+# Optional: day-ahead electricity prices for "price" triggers and if.price (per kWh).
+prices:
+  source: energy-charts   # free, no key; zone = bidding zone (DE-LU, AT, CH, FR, NL, BE, DK1, ...)
+  zone: DE-LU
+  # source: awattar       # zone: de | at
+  # source: tibber        # your tariff incl. fees and VAT
+  # token: "${TIBBER_TOKEN}"
+  # every: 1h
+
+# Optional: weather + 2-day forecast from Open-Meteo (free, non-commercial) for "location", for "weather"
+# triggers and if.weather. Fields: temperature, humidity, wind, gusts, rain, cloud, code, isDay,
+# nextHour.rain, nextHour.rainChance, today.* / tomorrow.* (tempMax, tempMin, rain, rainChance, sunHours,
+# gustsMax, radiation, pv).
+weather:
+  pv: { kwp: 9.8 }        # rough PV yield for today.pv / tomorrow.pv (irradiation x kwp x 0.8)
+  # every: 15m
 
 # Datapoint types per group address (from your ETS project). Needed to decode values and to write.
 groupAddresses:
@@ -299,6 +319,36 @@ rules:
     when: { type: grid, event: up, for: 15m }
     then:
       - { action: log, message: "grid stable for 15 min, heavy loads may start" }
+
+  # --- Electricity prices and weather (top-level "prices" / "weather") ---
+
+  - name: Bathroom heater in the cheapest 2 hours of the night
+    when: { type: price, cheapest: 2h, within: ["22:00", "06:00"] }   # fires at the start of that block
+    if: { grid: up }
+    then:
+      - { action: write, ga: 7/4/1, value: true, verify: { ga: 7/4/3 } }
+
+  - name: Bathroom heater off when the cheap block ends
+    when: { type: price, cheapest: 2h, within: ["22:00", "06:00"], event: end }   # same block as above
+    then:
+      - { action: write, ga: 7/4/1, value: false, verify: { ga: 7/4/3 } }
+
+  - name: Storm forecast - awning up
+    when: { type: weather, field: gusts, above: 55 }      # km/h; fires when the gusts cross 55
+    then:
+      - { action: write, ga: 3/2/1, value: false }        # DPT 1.008: false = up
+
+  - name: Rain within the hour and the roof window is open
+    when: { type: weather, field: nextHour.rainChance, above: 70 }
+    if: { state: [{ ga: 2/3/1, value: true }] }
+    then:
+      - { action: webhook, url: *ntfy, body: "Rain coming ({{value}} %), roof window open" }
+
+  - name: Heating rod on at negative prices, only if no sunny day is coming
+    when: { type: price, below: 0 }
+    if: { weather: [{ field: today.pv, below: 30 }], grid: up }
+    then:
+      - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }
 
   - name: "Cinema scene - wake the media PC"   # Wake-on-LAN (needs host networking, the default)
     when: { type: telegram, ga: 5/1/3, value: 2 }   # LED stripe scene 3 = 2

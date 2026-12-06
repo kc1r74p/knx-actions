@@ -96,8 +96,8 @@ export class KnxHub {
     this.values.set(`${iface} ${ga}`, { value, at: Date.now() });
   }
 
-  private async readAll(conn: Conn) {
-    for (const ga of this.readOnConnect[conn.cfg.name] ?? []) {
+  private async readAll(conn: Conn, gas = this.readOnConnect[conn.cfg.name] ?? []) {
+    for (const ga of gas) {
       if (!conn.connected || this.stopped) return;
       try {
         await conn.client!.read(ga);
@@ -105,6 +105,17 @@ export class KnxHub {
         log.warn(`[${conn.cfg.name}] read ${ga} at connect failed: ${(e as Error).message}`);
       }
       await Bun.sleep(READ_GAP_MS);
+    }
+  }
+
+  /** Config reload: new group addresses (DPTs) apply at once; GAs newly listed in readOnConnect that have no value yet are read now. */
+  reconfigure(config: Config, readOnConnect: Record<string, string[]>) {
+    this.config = config;
+    this.readOnConnect = readOnConnect;
+    for (const conn of this.conns.values()) {
+      if (!conn.connected) continue; // read at the next connect anyway
+      const missing = (readOnConnect[conn.cfg.name] ?? []).filter((ga) => !this.values.has(`${conn.cfg.name} ${ga}`));
+      if (missing.length) void this.readAll(conn, missing);
     }
   }
 
