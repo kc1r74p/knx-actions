@@ -73,6 +73,19 @@ export class MqttBridge {
     });
   }
 
+  /** Config reload: subscribe to new trigger topics, unsubscribe from ones no rule uses any more. */
+  setTopics(topics: string[]) {
+    const added = topics.filter((t) => !this.topics.includes(t));
+    const removed = this.topics.filter((t) => !topics.includes(t));
+    this.topics = topics;
+    if (!this.client?.connected) return; // the next connect subscribes to this.topics
+    if (removed.length) this.client.unsubscribe(removed);
+    if (added.length)
+      this.client.subscribe(added, { qos: 1, nl: true }, (err) =>
+        err ? log.error(`[mqtt] subscribe failed: ${err.message}`) : log.info(`[mqtt] subscribed: ${added.join(", ")}`),
+      );
+  }
+
   async publish(topic: string, payload: string, opts: PublishOptions = {}) {
     if (!this.client?.connected) throw new Error("mqtt not connected");
     await this.client.publishAsync(topic, payload, { retain: opts.retain ?? false, qos: opts.qos ?? 0 });

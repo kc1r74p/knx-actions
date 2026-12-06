@@ -15,12 +15,15 @@ import {
   type TelegramEvent,
   type TelegramTrigger,
   type ValueTrigger,
+  type WeatherTrigger,
 } from "./config";
 import { topicMatches } from "./mqtt";
 import { lookup } from "./template";
 import { resolveTime, type Location } from "./sun";
 import { metrics } from "./metrics";
 import { runAction, type ActionContext } from "./actions";
+import { bestBlock, slotAt, windowAt, type PriceBlock } from "./prices";
+import { Trace } from "./trace";
 import { log } from "./log";
 
 export interface KnxTelegram {
@@ -56,9 +59,23 @@ export interface ModbusPollEvent {
 
 export type PollEvent = HttpPollEvent | ModbusPollEvent;
 
+/** A price trigger fired: the slot's price (below/above) or the block's average (cheapest/expensive). */
+export interface PriceEvent {
+  price: number;
+  start: string; // ISO
+  end: string;
+  event: "start" | "end";
+}
+
+/** A weather trigger fired. */
+export interface WeatherEvent {
+  field: string;
+  value: number;
+}
+
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent) & { increase?: number; baseline?: number };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent) & { increase?: number; baseline?: number };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
 
@@ -108,6 +125,65 @@ export type StateLookup = (c: StateCondition) => unknown;
 /** Presence of a person: true home, false away, undefined unknown. */
 export type HomeLookup = (person: string) => boolean | undefined;
 
+/** Current price and weather values for if.price / if.weather; undefined = unknown (never matches). */
+export interface FeedLookups {
+  price?: () => number | undefined;
+  weather?: (field: string) => number | undefined;
+}
+
+/** "= true, > 20" for messages. */
+const want = (m: { value?: unknown; above?: number; below?: number }) =>
+  [m.value !== undefined && `= ${JSON.stringify(m.value)}`, m.above !== undefined && `> ${m.above}`, m.below !== undefined && `< ${m.below}`]
+    .filter(Boolean)
+    .join(", ");
+
+/** Why the conditions don't hold (the first one that fails), or null when they all do. */
+export function conditionFailure(
+  c: Conditions | undefined,
+  now: Date,
+  loc?: Location,
+  state?: StateLookup,
+  home?: HomeLookup,
+  grid?: () => "up" | "unstable" | "down" | undefined,
+  feeds?: FeedLookups,
+): string | null {
+  if (!c) return null;
+  if (c.grid) {
+    const g = grid?.(); // no monitor / unknown never matches
+    if (g !== c.grid) return `grid is ${g ?? "unknown"} (want ${c.grid})`;
+  }
+  if (c.home && !c.home.some((p) => home?.(p) === true)) return `nobody home of ${c.home.join(", ")}`;
+  if (c.away) {
+    const notAway = c.away.filter((p) => home?.(p) !== false);
+    if (notAway.length) return `not away: ${notAway.join(", ")}`;
+  }
+  for (const s of c.state ?? []) {
+    const v = state?.(s);
+    if (v === undefined) return `state ${s.ga} unknown`; // unknown state never matches
+    if (!matchesValue(s, v)) return `state ${s.ga} is ${JSON.stringify(v)} (want ${want(s)})`;
+  }
+  if (c.price) {
+    const p = feeds?.price?.();
+    if (p === undefined) return "price unknown";
+    if (!matchesValue(c.price, p)) return `price is ${p} (want ${want(c.price)})`;
+  }
+  for (const w of c.weather ?? []) {
+    const v = feeds?.weather?.(w.field);
+    if (v === undefined) return `weather ${w.field} unknown`;
+    if (!matchesValue(w, v)) return `weather ${w.field} is ${v} (want ${want(w)})`;
+  }
+  if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return `today is ${DAYS[now.getDay()]} (want ${c.days.join(", ")})`;
+  if (c.between) {
+    const from = resolveTime(c.between[0], now, loc);
+    const to = resolveTime(c.between[1], now, loc);
+    if (from === null || to === null) return `${c.between.join(" / ")} doesn't occur today`; // polar day/night
+    const cur = now.getHours() * 60 + now.getMinutes();
+    const inside = from <= to ? cur >= from && cur < to : cur >= from || cur < to; // wraps midnight
+    if (!inside) return `outside ${c.between[0]}-${c.between[1]}`;
+  }
+  return null;
+}
+
 export function conditionsMet(
   c: Conditions | undefined,
   now: Date,
@@ -115,25 +191,9 @@ export function conditionsMet(
   state?: StateLookup,
   home?: HomeLookup,
   grid?: () => "up" | "unstable" | "down" | undefined,
+  feeds?: FeedLookups,
 ): boolean {
-  if (!c) return true;
-  if (c.grid && grid?.() !== c.grid) return false; // no monitor / unknown never matches
-  if (c.home && !c.home.some((p) => home?.(p) === true)) return false;
-  if (c.away && !c.away.every((p) => home?.(p) === false)) return false;
-  for (const s of c.state ?? []) {
-    const v = state?.(s);
-    if (v === undefined || !matchesValue(s, v)) return false; // unknown state never matches
-  }
-  if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return false;
-  if (c.between) {
-    const from = resolveTime(c.between[0], now, loc);
-    const to = resolveTime(c.between[1], now, loc);
-    if (from === null || to === null) return false; // sun event doesn't occur today (polar day/night)
-    const cur = now.getHours() * 60 + now.getMinutes();
-    const inside = from <= to ? cur >= from && cur < to : cur >= from || cur < to; // wraps midnight
-    if (!inside) return false;
-  }
-  return true;
+  return conditionFailure(c, now, loc, state, home, grid, feeds) === null;
 }
 
 /** Per poll trigger: what the previous poll saw. */
@@ -145,14 +205,14 @@ export interface PollState {
   done?: boolean; // with `for`: already fired (or was in range at the baseline) in this stretch
 }
 
-export const pollValue = (t: PollTrigger, polled: unknown) => (t.type === "http" && t.path !== undefined ? lookup(polled, t.path) : polled);
+export const pollValue = (t: PollTrigger | WeatherTrigger, polled: unknown) => (t.type === "http" && t.path !== undefined ? lookup(polled, t.path) : polled);
 
 /**
  * Edge detection for polled values. With value/above/below: fire when the value starts matching, or
  * with `for`, once it has matched that long. Without: fire whenever it changes. The first poll never
  * fires, it only sets the baseline. With `increase` every new value is handed on (the engine counts).
  */
-export function pollStep(t: PollTrigger, prev: PollState, polled: unknown, now = Date.now()): { fire: boolean; state: PollState } {
+export function pollStep(t: PollTrigger | WeatherTrigger, prev: PollState, polled: unknown, now = Date.now()): { fire: boolean; state: PollState } {
   const v = pollValue(t, polled);
   if (v === undefined) return { fire: false, state: prev }; // field missing in this response: skip it
   if (t.increase !== undefined) return { fire: !prev.known || !Bun.deepEquals(prev.value, v), state: { known: true, matched: true, value: v } };
@@ -179,6 +239,17 @@ interface Track {
   last?: number; // increase: latest value seen
 }
 
+/** Per price block rule: the window it is in and the block picked there. */
+interface PriceRun {
+  window?: number; // start of the window occurrence (epoch ms)
+  block?: PriceBlock; // fixed once it started
+  started?: boolean;
+  ended?: boolean;
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const j = (v: unknown) => JSON.stringify(v);
+
 export class RuleEngine {
   /** rule name -> epoch ms until which the rule is locked (in memory: resets on restart) */
   private lockedUntil = new Map<string, number>();
@@ -186,6 +257,10 @@ export class RuleEngine {
   private running = new Map<string, Set<AbortController>>();
   /** rule name -> for/increase state */
   private tracks = new Map<string, Track>();
+  private priceRuns = new Map<string, PriceRun>();
+  private weatherStates = new Map<string, PollState>();
+  /** Recent decisions per rule (/trace). */
+  trace = new Trace();
 
   constructor(
     private rules: Rule[],
@@ -193,8 +268,44 @@ export class RuleEngine {
     private location?: Location, // for sunrise/sunset times
   ) {}
 
-  private met(r: Rule, now: Date) {
-    return conditionsMet(r.if, now, this.location, (c) => this.ctx.state?.(c.interface ?? this.ctx.defaultInterface, c.ga), (p) => this.ctx.home?.(p), () => this.ctx.grid?.());
+  /** Why the rule's conditions fail now, or null. */
+  private why(r: Rule, now: Date) {
+    return conditionFailure(
+      r.if,
+      now,
+      this.location,
+      (c) => this.ctx.state?.(c.interface ?? this.ctx.defaultInterface, c.ga),
+      (p) => this.ctx.home?.(p),
+      () => this.ctx.grid?.(),
+      { price: () => slotAt(this.ctx.prices?.() ?? [], now.getTime())?.price, weather: (f) => this.ctx.weather?.(f) },
+    );
+  }
+
+  private note(r: Rule, result: string, ev?: object | "schedule") {
+    this.trace.add(r.name, result, ev);
+  }
+
+  /**
+   * After a config reload: keep what the old engine knew about rules that didn't change (cooldowns, increase
+   * baselines, price blocks, weather edges) and the runs in progress of same-named rules (so restart still cancels
+   * them). Pending `for` waits start over.
+   */
+  carryOver(old: RuleEngine) {
+    this.trace = old.trace;
+    const before = new Map(old.rules.map((r) => [r.name, j(r)]));
+    for (const r of this.rules) {
+      const runs = old.running.get(r.name);
+      if (runs) this.running.set(r.name, runs);
+      if (before.get(r.name) !== j(r)) continue;
+      const until = old.lockedUntil.get(r.name);
+      if (until) this.lockedUntil.set(r.name, until);
+      const t = old.tracks.get(r.name);
+      if (t?.baseline !== undefined) this.tracks.set(r.name, { baseline: t.baseline, last: t.last });
+      const p = old.priceRuns.get(r.name);
+      if (p) this.priceRuns.set(r.name, { ...p });
+      const w = old.weatherStates.get(r.name);
+      if (w) this.weatherStates.set(r.name, { ...w });
+    }
   }
 
   /** Runs in progress per rule, for /status. */
@@ -214,13 +325,15 @@ export class RuleEngine {
 
   /** for/increase state per rule, for /status. */
   tracking() {
-    const out: Record<string, { waitingFor?: boolean; baseline?: number; last?: number }> = {};
+    const out: Record<string, { waitingFor?: boolean; baseline?: number; last?: number; priceBlock?: { start: string; end: string; average: number } }> = {};
     for (const [name, t] of this.tracks)
       out[name] = { ...(t.timer && { waitingFor: true }), ...(t.baseline !== undefined && { baseline: t.baseline, last: t.last }) };
+    for (const [name, p] of this.priceRuns)
+      if (p.block) out[name] = { ...out[name], priceBlock: { start: iso(p.block.start), end: iso(p.block.end), average: p.block.average } };
     return out;
   }
 
-  /** Stop pending `for` timers (shutdown). */
+  /** Stop pending `for` timers (shutdown, reload). */
   stop() {
     for (const t of this.tracks.values()) clearTimeout(t.timer);
   }
@@ -232,15 +345,21 @@ export class RuleEngine {
   private step(r: Rule, v: unknown, ev: TriggerEvent): TriggerEvent | null {
     const w = r.when as ValueTrigger;
     if (w.increase !== undefined) return this.count(r, w.increase, v, ev);
-    if (w.for === undefined) return matchesValue(w, v) ? ev : null;
+    if (w.for === undefined) {
+      if (matchesValue(w, v)) return ev;
+      this.note(r, `no match: value ${j(v)}`, ev);
+      return null;
+    }
     const t = this.track(r);
     const matched = matchesValue(w, v);
     if (!t.known) {
       // baseline: already in range at start doesn't count as entering it
       Object.assign(t, { known: true, matched });
+      this.note(r, `baseline ${j(v)}${matched ? " (already in range: fires after it left and came back)" : ""}`, ev);
       return null;
     }
     if (!matched) {
+      this.note(r, t.timer ? `left the range (${j(v)}): for canceled` : `no match: value ${j(v)}`, ev);
       clearTimeout(t.timer);
       Object.assign(t, { matched: false, timer: undefined, event: undefined });
       return null;
@@ -248,10 +367,11 @@ export class RuleEngine {
     t.event = ev; // the actions see the latest value
     if (t.matched) return null; // already in range: waiting, or fired for this stretch
     t.matched = true;
+    this.note(r, `in range (${j(v)}): waiting ${w.for}`, ev);
     t.timer = setTimeout(() => {
       t.timer = undefined;
       log.info(`rule "${r.name}": held for ${w.for}`);
-      if (this.met(r, new Date()) && this.acquire(r, new Date())) void this.fire(r, t.event);
+      if (this.hit(r, new Date(), t.event)) void this.fire(r, t.event);
     }, parseDuration(w.for)!);
     return null;
   }
@@ -263,10 +383,14 @@ export class RuleEngine {
     t.last = v;
     if (t.baseline === undefined || v < t.baseline) {
       t.baseline = v;
+      this.note(r, `counting from ${v}`, ev);
       return null;
     }
     const inc = v - t.baseline;
-    if (inc < by) return null;
+    if (inc < by) {
+      this.note(r, `counting: +${round(inc)} of ${by}`, ev);
+      return null;
+    }
     return { ...ev, increase: round(inc), baseline: t.baseline };
   }
 
@@ -287,12 +411,18 @@ export class RuleEngine {
       const known = w.type === "telegram" && w.ga ? this.ctx.state?.(w.interface ?? this.ctx.defaultInterface, w.ga) : undefined;
       t.baseline = t.last ?? (typeof known === "number" ? known : undefined);
       log.info(`rule "${r.name}": counting from ${t.baseline ?? "the next value"} (since ${msg.ga})`);
+      this.note(r, `counting from ${t.baseline ?? "the next value"} (since)`, msg);
     }
   }
 
   /** Conditions, cooldown, fire. `increase` rules move their starting point only when they really fire. */
-  private hit(r: Rule, now: Date): boolean {
-    if (!this.met(r, now) || !this.acquire(r, now)) return false;
+  private hit(r: Rule, now: Date, ev?: object | "schedule"): boolean {
+    const why = this.why(r, now);
+    if (why) {
+      this.note(r, `skipped: ${why}`, ev);
+      return false;
+    }
+    if (!this.acquire(r, now, ev)) return false;
     if (isValueTrigger(r.when) && r.when.increase !== undefined) this.moveBaseline(r);
     return true;
   }
@@ -305,12 +435,14 @@ export class RuleEngine {
   }
 
   /** True if the rule may fire now; if so, starts its cooldown. Checked before any await, so no races. */
-  private acquire(rule: Rule, now: Date): boolean {
+  private acquire(rule: Rule, now: Date, ev?: object | "schedule"): boolean {
     if (!rule.cooldown) return true;
     const t = now.getTime();
-    if ((this.lockedUntil.get(rule.name) ?? 0) > t) {
+    const until = this.lockedUntil.get(rule.name) ?? 0;
+    if (until > t) {
       log.info(`rule "${rule.name}" skipped: cooldown active`);
       metrics.ruleSkipped.inc({ rule: rule.name, reason: "cooldown" });
+      this.note(rule, `skipped: cooldown (${Math.ceil((until - t) / 1000)}s left)`, ev);
       return false;
     }
     this.lockedUntil.set(rule.name, t + parseDuration(rule.cooldown)!);
@@ -325,7 +457,7 @@ export class RuleEngine {
     for (const r of this.active()) {
       if (r.when.type !== "telegram" || !telegramSource(r.when, msg)) continue;
       const ev = this.step(r, msg.value, msg);
-      if (ev && this.hit(r, now)) runs.push(this.fire(r, ev));
+      if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
   }
@@ -338,18 +470,86 @@ export class RuleEngine {
       const v = mqttValue(r.when, msg);
       if (v === undefined) continue;
       const ev = this.step(r, v, msg);
-      if (ev && this.hit(r, now)) runs.push(this.fire(r, ev));
+      if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
   }
 
-  /** Called once per minute by the scheduler. */
+  /** Called once per minute by the scheduler: schedules and price triggers. */
   async onTick(now = new Date()) {
     const cur = now.getHours() * 60 + now.getMinutes();
-    const hits = this.active().filter(
-      (r) => r.when.type === "schedule" && resolveTime(r.when.at, now, this.location) === cur && this.met(r, now) && this.acquire(r, now),
-    );
-    await Promise.all(hits.map((r) => this.fire(r)));
+    const runs: Promise<void>[] = [];
+    for (const r of this.active())
+      if (r.when.type === "schedule" && resolveTime(r.when.at, now, this.location) === cur && this.hit(r, now, "schedule")) runs.push(this.fire(r));
+    for (const { r, ev } of this.priceHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    await Promise.all(runs);
+  }
+
+  /**
+   * Price rules that are due this minute. Blocks: picked from the known prices of the current window occurrence and
+   * fixed once they start (so prices arriving later can't fire a second block); start fires on the first tick inside
+   * the block (also right after a restart), end on the first tick after it. below/above: on a slot's first minute,
+   * when the range is entered (start) or left (end).
+   */
+  private priceHits(now: Date): { r: Rule; ev: PriceEvent }[] {
+    const slots = this.ctx.prices?.();
+    if (!slots?.length) return [];
+    const t = now.getTime();
+    const out: { r: Rule; ev: PriceEvent }[] = [];
+    const blockEv = (b: PriceBlock, event: "start" | "end"): PriceEvent => ({ price: b.average, start: iso(b.start), end: iso(b.end), event });
+    for (const r of this.active()) {
+      if (r.when.type !== "price") continue;
+      const w = r.when;
+      const event = w.event ?? "start";
+      const mode = w.cheapest !== undefined ? "cheapest" : w.expensive !== undefined ? "expensive" : undefined;
+      if (!mode) {
+        const slot = slotAt(slots, t);
+        if (!slot || t - slot.start >= 60_000) continue;
+        const prev = slotAt(slots, slot.start - 1);
+        const inNow = matchesValue(w, slot.price);
+        const inBefore = prev !== undefined && matchesValue(w, prev.price);
+        if (event === "start" ? inNow && !inBefore : !inNow && inBefore)
+          out.push({ r, ev: { price: slot.price, start: iso(slot.start), end: iso(slot.end), event } });
+        continue;
+      }
+      let st = this.priceRuns.get(r.name);
+      if (!st) this.priceRuns.set(r.name, (st = {}));
+      if (st.block && st.started && !st.ended && t >= st.block.end) {
+        st.ended = true;
+        if (event === "end") out.push({ r, ev: blockEv(st.block, "end") });
+      }
+      const win = windowAt(now, w.within, this.location);
+      if (!win) continue;
+      if (st.window !== win.from) this.priceRuns.set(r.name, (st = { window: win.from }));
+      if (st.started) continue;
+      const b = bestBlock(slots, win.from, win.to, parseDuration(w[mode]!)!, mode);
+      if (!b || t < b.start || t >= b.end) continue;
+      Object.assign(st, { block: b, started: true });
+      log.info(`rule "${r.name}": ${mode} ${w[mode]} ${iso(b.start)} - ${iso(b.end)}, average ${b.average}`);
+      if (event === "start") out.push({ r, ev: blockEv(b, "start") });
+      else this.note(r, `${mode} block started (average ${b.average}): fires at its end ${iso(b.end)}`);
+    }
+    return out;
+  }
+
+  /** Called with every fresh set of weather values: weather triggers fire on edges like poll triggers. */
+  async onWeather(values: Record<string, number>, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "weather") continue;
+      const v = values[r.when.field];
+      if (v === undefined) continue;
+      const prev = this.weatherStates.get(r.name) ?? { known: false, matched: false };
+      const step = pollStep(r.when, prev, v, now.getTime());
+      this.weatherStates.set(r.name, step.state);
+      const ev: WeatherEvent = { field: r.when.field, value: v };
+      if (!step.fire) {
+        this.note(r, !prev.known ? `baseline ${v}` : `no fire: ${v}${step.state.matched ? " (in range)" : ""}`, ev);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
   }
 
   /**
@@ -362,22 +562,27 @@ export class RuleEngine {
     for (const r of this.active()) {
       if (r.when.type !== "grid") continue;
       const t = this.track(r);
+      if (t.timer && r.when.event !== ev.event) this.note(r, `grid is ${ev.event}: pending for canceled`, ev);
       clearTimeout(t.timer);
       t.timer = undefined;
       if (r.when.event !== ev.event) {
         this.cancel(r, `grid is ${ev.event}`);
         continue;
       }
-      if (r.when.from !== undefined && r.when.from !== ev.from) continue; // e.g. "up after an outage" only
+      if (r.when.from !== undefined && r.when.from !== ev.from) {
+        this.note(r, `skipped: grid came up from ${ev.from} (want ${r.when.from})`, ev);
+        continue; // e.g. "up after an outage" only
+      }
       if (r.when.for === undefined) {
-        if (this.hit(r, now)) runs.push(this.fire(r, ev));
+        if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
         continue;
       }
       const wait = r.when.for;
+      this.note(r, `waiting ${wait}`, ev);
       t.timer = setTimeout(() => {
         t.timer = undefined;
         log.info(`rule "${r.name}": grid ${ev.event} for ${wait}`);
-        if (this.hit(r, new Date())) void this.fire(r, ev);
+        if (this.hit(r, new Date(), ev)) void this.fire(r, ev);
       }, parseDuration(wait)!);
     }
     await Promise.all(runs);
@@ -388,6 +593,7 @@ export class RuleEngine {
     const runs = this.running.get(rule.name);
     for (const old of runs ?? []) {
       log.info(`rule "${rule.name}": run canceled (${why})`);
+      this.note(rule, `run canceled (${why})`);
       metrics.ruleCancelled.inc({ rule: rule.name });
       old.abort();
       runs!.delete(old);
@@ -400,12 +606,13 @@ export class RuleEngine {
     const w = rule.when;
     // pollStep did the edge/for logic; increase is counted here like for telegrams
     const fireEv = w.increase !== undefined ? this.count(rule, w.increase, pollValue(w, ev.value), ev) : ev;
-    if (fireEv && this.hit(rule, now)) await this.fire(rule, fireEv);
+    if (fireEv && this.hit(rule, now, fireEv)) await this.fire(rule, fireEv);
   }
 
   private async fire(rule: Rule, trigger?: TriggerEvent) {
     log.info(`rule fired: "${rule.name}"`);
     metrics.ruleFired.inc({ rule: rule.name });
+    this.note(rule, "fired", trigger ?? "schedule");
     let runs = this.running.get(rule.name);
     if (!runs) this.running.set(rule.name, (runs = new Set()));
     if ((rule.mode ?? "restart") === "restart") this.cancel(rule, "mode restart");
@@ -415,12 +622,14 @@ export class RuleEngine {
       for (const a of rule.then) {
         if (ac.signal.aborted) return;
         try {
-          await runAction(a, this.ctx, trigger, ac.signal);
+          const dry = await runAction(a, this.ctx, trigger, ac.signal);
+          if (dry) this.note(rule, dry);
           metrics.actions.inc({ action: a.action, result: "ok" });
         } catch (e) {
           if (ac.signal.aborted) return; // canceled while waiting: not an error
           metrics.actions.inc({ action: a.action, result: "error" });
           log.error(`rule "${rule.name}" action ${a.action} failed: ${(e as Error).message}`);
+          this.note(rule, `action ${a.action} failed: ${(e as Error).message}`);
         }
       }
     } finally {

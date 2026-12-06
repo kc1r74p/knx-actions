@@ -17,6 +17,7 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/config.ts` – config types, `parseConfig()` (YAML via built-in `Bun.YAML`, or JSON by extension), `validate()`, `parseDuration()`. All config errors are caught here at startup.
 - `src/rules.ts` – pure matching (`matchesTelegram`, `conditionsMet`), `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler.
 - `src/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`.
+  `ctx.dryRun`: `dryRunText()` describes changing actions (secrets left out) and `runAction` returns that text instead of running them; log/delay/read still run.
 - `src/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, write/read/waitFor (index.ts wraps these into the `ActionContext`).
 - `src/waiters.ts` – await "next telegram matching X" with timeout (used by verify).
 - `src/mqtt.ts` – `MqttBridge` (subscribe for triggers, publish for actions, mirror telegrams), `topicMatches()`.
@@ -30,10 +31,14 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `src/wol.ts` – Wake-on-LAN action: `magicPacket()` + UDP broadcast via `node:dgram` (needs host networking).
 - `src/presence.ts` – `Presence`: `if.home`/`if.away` from `/proc/net/arp` (probe last known IPs via UDP, sweep the local subnet every 5 min while a device is missing). Home = any device seen within `awayAfter`; everyone home for `awayAfter` after start; unreadable table → away. IO injected (`PresenceIO`) for tests.
 - `src/grid.ts` – `GridMonitor`: polls `grid.checks` (modbus/SunSpec values or GAs via `hub.stateAt`; `maxAge` on GA checks: stale = failing, read at half), states up/unstable/down: a failing check for `downAfter` → down, a `measure` check outside the region range (`src/gridlimits.ts`, pure: eu/uk/au/na/nz/cn/in/kr/jp, `limits` overrides) for `unstableAfter` → unstable, all normal for `upAfter` → up (wait restarts on fail/off); assumed up at start. `RuleEngine.onGrid()` fires `type: grid` rules (`for` = staged timer, `from` filter on up) and cancels pending timers + running actions of the other events; `if.grid` via `ActionContext.grid`. IO injected (`GridIO`) for tests.
+- `src/prices.ts` – day-ahead prices (energy-charts, aWATTar, Tibber parsers; per kWh), pure `bestBlock()` (cheapest/expensive stretch at slot boundaries, full coverage) and `windowAt()` (daily window, wraps midnight); `PriceFeed` fetches hourly. `RuleEngine.priceHits()` (in `onTick`): a block is fixed once it starts (`PriceRun`), below/above fire on a slot's first minute.
+- `src/weather.ts` – Open-Meteo feed for `location`: `parseOpenMeteo()` flattens to `WEATHER_FIELDS` (`gusts`, `nextHour.rain`, `today.pv`, ...); `WeatherFeed` → `RuleEngine.onWeather()`, edges via `pollStep()` (state in the engine).
+- `src/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `rules.ts` (`conditionsMet` = no failure).
+- `src/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence, grid, feeds). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http` changes need a restart (`restartNeeded()`).
 - `src/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc.
 - `src/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behavior that can fail should get a counter.
 - `src/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
-- `src/index.ts` – wiring (builds the `ActionContext` from hub + mqtt) + HTTP (`/healthz`, `/status`, `/metrics`).
+- `src/index.ts` – wiring (hub, mqtt, current runtime), config reload (folder watch + `SIGHUP`, serialized, invalid file keeps the running config) + HTTP (`/healthz`, `/status`, `/trace`, `POST /simulate` (dry run only), `/metrics`).
 - `cli/` – standalone `.knxproj` → YAML importer (own package.json, not in the Docker image; `cd cli && bun test`).
   Own ZIP reader (ZipCrypto + WinZip AES) and XML reader, DPT hints from knxultimate's `dptlib`. Its test checks the
   output with the server's `parseConfig()`/`validate()`: keep both in step when the config format changes.

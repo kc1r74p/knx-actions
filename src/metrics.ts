@@ -67,6 +67,10 @@ export const metrics = {
   gridEvents: reg(new Counter(`${P}_grid_events_total`, "Grid state changes by event (down|unstable|up).")),
   gridRecoveryRestarts: reg(new Counter(`${P}_grid_recovery_restarts_total`, "Grid was recovering but a check failed or left its range before upAfter (wait restarted).")),
   verifyRetries: reg(new Counter(`${P}_verify_retries_total`, "Write attempts repeated because no status confirmation arrived.")),
+  dryRunActions: reg(new Counter(`${P}_dry_run_actions_total`, "Actions only logged because dryRun is on, by type.")),
+  priceFetches: reg(new Counter(`${P}_price_fetches_total`, "Electricity price fetches by result (ok|error).")),
+  weatherFetches: reg(new Counter(`${P}_weather_fetches_total`, "Open-Meteo weather fetches by result (ok|error).")),
+  configReloads: reg(new Counter(`${P}_config_reloads_total`, "Config reloads by result (ok|error).")),
 };
 
 /** Register a gauge whose values are collected at scrape time. */

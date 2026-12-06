@@ -8,6 +8,7 @@ import { sendWol } from "./wol";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./rules";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "./mqtt";
+import type { PriceSlot } from "./prices";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -27,6 +28,46 @@ export interface ActionContext {
   home?(person: string): boolean | undefined;
   /** Grid monitor state (for if.grid); undefined without a grid monitor. */
   grid?(): "up" | "unstable" | "down" | undefined;
+  /** Known electricity price slots (for price triggers and if.price); undefined without `prices`. */
+  prices?(): PriceSlot[] | undefined;
+  /** Latest weather value (for if.weather); undefined when unknown. */
+  weather?(field: string): number | undefined;
+  /** Only describe actions that change something instead of running them (config `dryRun`). */
+  dryRun?: boolean;
+}
+
+/**
+ * What an action would change, as one line, or null for actions that change nothing (log, delay, read: reads
+ * still go out in a dry run, they switch nothing and keep if.state current). Secrets (hue key, webhook headers)
+ * are left out.
+ */
+export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent | { error: string }): string | null {
+  const fromIface = isTelegram(trigger) ? trigger.interface : undefined;
+  const j = (v: unknown) => JSON.stringify(v);
+  switch (a.action) {
+    case "write": {
+      const iface = a.interface ?? fromIface ?? ctx.defaultInterface;
+      return `write ${iface} ${a.ga} = ${j(render(a.value, trigger))}${a.verify ? ` (verify via ${a.verify.ga})` : ""}`;
+    }
+    case "webhook":
+      return `webhook ${(a.method ?? "POST").toUpperCase()} ${renderString(a.url, trigger)}`;
+    case "mqtt": {
+      const p = render(a.payload === undefined ? "{{value}}" : a.payload, trigger);
+      return `mqtt ${renderString(a.topic, trigger)} ${typeof p === "string" ? p : j(p)}${a.retain ? " (retain)" : ""}`;
+    }
+    case "wol":
+      return `wol ${renderString(a.mac, trigger)}`;
+    case "modbus":
+      return `modbus ${renderString(a.host, trigger)} unit ${a.unit ?? 1} ${a.kind ?? "holding"} ${a.register} = ${j(render(a.value, trigger))}`;
+    case "wled":
+      return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
+    case "hue": {
+      const { key: _key, action: _a, bridge, ...rest } = a;
+      return `hue ${bridge} ${j(render(rest, trigger))}`;
+    }
+    default:
+      return null;
+  }
 }
 
 /** Resolves after ms, rejects early when the signal aborts (the rule run was canceled). */
@@ -49,7 +90,20 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  * `trigger` feeds {{placeholders}}; onFail adds {{error}} on top of the original event.
  * `signal` aborts a delay when the rule run is canceled.
  */
-export async function runAction(a: Action, ctx: ActionContext, trigger?: TriggerEvent | { error: string }, signal?: AbortSignal) {
+export async function runAction(
+  a: Action,
+  ctx: ActionContext,
+  trigger?: TriggerEvent | { error: string },
+  signal?: AbortSignal,
+): Promise<string | void> {
+  if (ctx.dryRun) {
+    const text = dryRunText(a, ctx, trigger);
+    if (text !== null) {
+      metrics.dryRunActions.inc({ action: a.action });
+      log.info(`dry run: ${text}`);
+      return `dry run: ${text}`; // the engine notes it in the trace
+    }
+  }
   // default to the interface the telegram came from
   const fromIface = isTelegram(trigger) ? trigger.interface : undefined;
   switch (a.action) {
