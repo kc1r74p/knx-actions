@@ -200,15 +200,17 @@ def rule_card(img: Image.Image, lines: list[str], xy, title: str = "RULE FIRED",
     fm, ft = font(int(24 * scale), "mono"), font(int(24 * scale), "sfx")
     body = "\n".join(lines)
     w, h = _text_size(body, fm)
-    tw, th = _text_size(title, ft)
+    tl, tt, tr, tb = d.textbbox((0, 0), title, font=ft)  # real ink box: Arial Black sits low in its line
+    tw, th = tr - tl, tb - tt
     pad = int(16 * scale)
     x, y = xy
-    W2, H2 = max(w, tw) + 2 * pad, h + th + 3 * pad
+    bar = th + 2 * pad
+    W2, H2 = max(w, tw) + 2 * pad, bar + h + 2 * pad
     d.rectangle((x + 7, y + 7, x + W2 + 7, y + H2 + 7), fill=INK)
     d.rectangle((x, y, x + W2, y + H2), fill=(36, 40, 48), outline=INK, width=OUTLINE)
-    d.rectangle((x, y, x + W2, y + th + pad * 1.4), fill=accent, outline=INK, width=OUTLINE)
-    d.text((x + pad, y + pad * 0.5), title, font=ft, fill=INK)
-    d.multiline_text((x + pad, y + th + pad * 2), body, font=fm, fill=(230, 230, 230), spacing=6)
+    d.rectangle((x, y, x + W2, y + bar), fill=accent, outline=INK, width=OUTLINE)
+    d.text((x + pad - tl, y + pad - tt), title, font=ft, fill=INK)
+    d.multiline_text((x + pad, y + bar + pad * 0.7), body, font=fm, fill=(230, 230, 230), spacing=6)
 
 
 def phone_toast(img: Image.Image, text: str, xy, scale: float = 1.0):

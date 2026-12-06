@@ -8,6 +8,7 @@ Earlier cells keep running, finale: all four alive."""
 from style import *  # noqa: F401,F403
 
 DURATION = 8.0
+EXTRA = 2.5
 
 CW, CH = 606, 273
 CELLS = [(26, 26), (648, 26), (26, 315), (648, 315)]

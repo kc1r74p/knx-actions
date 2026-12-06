@@ -1,6 +1,6 @@
 # knx-actions
 
-![knx-actions in 40 seconds: a push alert when there's motion and nobody's phone is home, a heating rod on stable PV surplus, a verified write that catches a stuck relay, a power outage handled on a UPS with a staged return, and more (wallbox, laundry, Wake-on-LAN, WLED)](docs/promo/knx-actions.gif)
+![knx-actions in a minute: a push alert when there's motion and nobody's phone is home, a heating rod on stable PV surplus, a verified write that catches a stuck relay, a power outage handled on a UPS with a staged return, more (wallbox, laundry, Wake-on-LAN, WLED), and an AI assistant explaining over MCP why the garden light stayed off](docs/promo/knx-actions.gif)
 
 **We have software. Let's use it.** KNX is an open standard on the wire, but the *logic* in a KNX building still
 mostly lives in hardware: a logic module here, a presence or scene controller there, a gateway per brand, each
@@ -11,8 +11,10 @@ feature list, or another visit from the integrator.
 **knx-actions** moves that logic into software. One small open-source container listens to your bus and does
 what you write in one file. The sensors and actuators you already have stay where they are; rules,
 conditions, delays, schedules and connections to everything else (MQTT, webhooks, Modbus, WLED, Hue,
-Wake-on-LAN, ...) come on top. The goal: **open up KNX so you can fulfill almost every wish for next to
-nothing**, with as little vendor lock-in and cost as possible. All it takes is a KNX/IP interface you probably
+Wake-on-LAN, ...) come on top. And if you'd rather ask than read logs, your AI assistant can look in over
+[MCP](#ai-assistants-mcp): it explains why a rule did or didn't fire, and drafts and tests new rules for you,
+read-only, so it never switches anything itself. The goal: **open up KNX so you can fulfill almost every
+wish for next to nothing**, with as little vendor lock-in and cost as possible. All it takes is a KNX/IP interface you probably
 already have, a small Linux machine (a Raspberry Pi will do) and plain YAML: no cloud, no subscription, no
 proprietary logic box. Hardware keeps doing what hardware should: switching loads and running the safety
 functions in the actuators.

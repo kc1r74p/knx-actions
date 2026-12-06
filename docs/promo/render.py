@@ -1,6 +1,6 @@
 """
 Compose all scenes (scenes/NN_name.py, in order) into knx-actions.gif and knx-actions.mp4.
-Every scene gets EXTRA seconds: it plays slower and holds its last frame, so there is time to read.
+Every scene gets EXTRA seconds (or its own EXTRA): it plays slower and holds its last frame, so there is time to read.
 
   python render.py                         # full render
   python render.py --preview 03 --times 0,1.5,3.9   # PNG stills of scene 03 into preview/ (for checking)
@@ -22,7 +22,7 @@ from pathlib import Path
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-EXTRA = 3.0        # seconds added to every scene: half slows it down evenly, half holds the last frame (reading time)
+EXTRA = 3.0        # seconds added to every scene (a scene can set its own EXTRA): half slows it down evenly, half holds the last frame
 MAX_TOTAL = 60.0
 sys.path.insert(0, str(HERE))
 import style  # noqa: E402
@@ -43,13 +43,17 @@ def to_out(img: Image.Image) -> Image.Image:
     return img.convert("RGB").resize((style.OUT_W, style.OUT_H), Image.LANCZOS)
 
 
+def extra(mod) -> float:
+    return getattr(mod, "EXTRA", EXTRA)
+
+
 def duration(mod) -> float:
-    return mod.DURATION + EXTRA
+    return mod.DURATION + extra(mod)
 
 
 def scene_time(mod, t: float) -> float:
     """Played time -> the scene's own time: slowed by EXTRA/2 spread over the scene, then a hold of EXTRA/2."""
-    return min(t * mod.DURATION / (mod.DURATION + EXTRA / 2), mod.DURATION - 1e-3)
+    return min(t * mod.DURATION / (mod.DURATION + extra(mod) / 2), mod.DURATION - 1e-3)
 
 
 def frames(scenes):
