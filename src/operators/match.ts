@@ -5,6 +5,7 @@ import {
   isRate,
   parseDuration,
   type MqttTrigger,
+  type SeenCondition,
   type PollTrigger,
   type TelegramEvent,
   type TelegramTrigger,
@@ -16,6 +17,21 @@ import type { KnxTelegram, MqttMessage } from "../core/events";
 
 export const hhmm = (d: Date) =>
   `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+
+/** Identity of an if.seen entry (what the engine records the last time for). */
+export const seenKey = (s: SeenCondition) => JSON.stringify([s.ga ?? null, s.interface ?? null, s.topic ?? null, s.path ?? null, s.value ?? null]);
+
+/** Does this telegram / MQTT message count for an if.seen entry? */
+export function seenMatches(s: SeenCondition, ev: { telegram?: KnxTelegram; mqtt?: MqttMessage }): boolean {
+  if (s.ga !== undefined) {
+    const t = ev.telegram;
+    return !!t && telegramSource({ event: ["write", "response"], interface: s.interface, ga: s.ga }, t) && (s.value === undefined || Bun.deepEquals(s.value, t.value));
+  }
+  const m = ev.mqtt;
+  if (!m || s.topic === undefined || !topicMatches(s.topic, m.topic)) return false;
+  const v = s.path === undefined ? m.value : lookup(m.value, s.path);
+  return v !== undefined && (s.value === undefined || Bun.deepEquals(s.value, v));
+}
 
 /** Same event type, interface and GA (value not checked). */
 export function telegramSource(t: { event?: TelegramEvent | TelegramEvent[]; interface?: string; ga?: string }, msg: KnxTelegram): boolean {

@@ -209,6 +209,15 @@ rules:
     then:
       - { action: write, ga: 1/1/2, value: true }
 
+  - name: Hallway button at night lights the garden too, if someone was in the garden lately
+    when: { type: telegram, ga: 1/1/1, value: true }
+    if:
+      between: [sunset, sunrise]
+      seen: [{ ga: 8/1/1, value: true, within: 10m }]  # that telegram came in the last 10 minutes
+      not: { fired: { rule: Garden light off at 23:30 on weekdays, within: 1h } }  # a rule ran recently
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
   - name: Staircase light for 3 minutes
     when: { type: telegram, ga: 1/2/1, value: true }
     # mode: restart (default) - pressing again during the delay starts the 3 minutes over

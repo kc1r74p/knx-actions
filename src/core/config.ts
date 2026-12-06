@@ -418,8 +418,28 @@ export interface Conditions {
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
   limited?: boolean; // the grid operator's power limit is active (top-level `powerLimit`)
   variable?: Record<string, string | number | boolean | { above?: number; below?: number }>; // { mode: away, guests: false }
+  fired?: { rule: string; within: string }; // that rule fired within the last `within` (use not: for "didn't")
+  seen?: SeenCondition[]; // each: a telegram / MQTT message (with that value) came within `within`
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
   not?: Conditions; // this block does not hold (as a whole)
+}
+
+/** A telegram (ga) or MQTT message (topic), optionally with a value, seen within `within` ("motion in the last 10 minutes"). */
+export interface SeenCondition {
+  ga?: string;
+  interface?: string;
+  topic?: string;
+  path?: string;
+  value?: unknown;
+  within: string;
+}
+
+/** A condition block and all blocks nested in it (any / not). */
+export function* conditionBlocks(c?: Conditions): Generator<Conditions> {
+  if (!c || typeof c !== "object") return;
+  yield c;
+  for (const x of Array.isArray(c.any) ? c.any : []) yield* conditionBlocks(x);
+  yield* conditionBlocks(c.not);
 }
 
 /** A weather value that must match (unknown never matches). */
@@ -1298,6 +1318,7 @@ export function validate(cfg: Config): Config {
   };
 
   /** One `if` block; any / not nest more of them. */
+  const ruleNames = new Set((cfg.rules ?? []).map((r) => r.name));
   const checkIf = (cond: Conditions | undefined, where: string): void => {
     if (cond === undefined) return;
     if (!cond || typeof cond !== "object" || Array.isArray(cond)) return void errs.push(`${where}: if must be a mapping of conditions`);
@@ -1307,6 +1328,30 @@ export function validate(cfg: Config): Config {
       else cond.any.forEach((x, i) => checkIf(x, `${where} if.any[${i}]`));
     }
     if (cond.not !== undefined) checkIf(cond.not, `${where} if.not`);
+    if (cond.fired !== undefined) {
+      const f = cond.fired;
+      if (!f || typeof f !== "object" || !ruleNames.has(f.rule)) errs.push(`${where}: if.fired needs "rule", the name of a rule, like { rule: Doorbell, within: 10m }`);
+      if (!f || !((parseDuration(f.within) ?? 0) > 0)) errs.push(`${where}: if.fired needs "within", a duration like "2h"`);
+    }
+    if (cond.seen !== undefined) {
+      if (!Array.isArray(cond.seen) || !cond.seen.length) errs.push(`${where}: if.seen must be a list like [{ ga: 8/1/1, value: true, within: 10m }]`);
+      else
+        cond.seen.forEach((s, i) => {
+          const at = `${where}: if.seen[${i}]`;
+          if (!s || (s.ga === undefined) === (s.topic === undefined)) return errs.push(`${at}: give ga or topic (one of them)`);
+          if (s.ga !== undefined) {
+            if (!knx) errs.push(`${at}: ${needsKnx("a ga")}`);
+            if (typeof s.ga !== "string" || !GROUP_ADDR.test(s.ga)) errs.push(`${at}: ga must be a group address like 8/1/1`);
+            else if (s.value !== undefined && !cfg.groupAddresses?.[s.ga]) errs.push(`${at}: ${s.ga} must be listed in groupAddresses to compare its value`);
+            if (s.interface && !names.has(s.interface)) errs.push(`${at}: unknown interface "${s.interface}"`);
+            if (s.path !== undefined) errs.push(`${at}: path is for topic entries`);
+          } else {
+            if (!cfg.mqtt) errs.push(`${at}: topic entries need the top-level "mqtt" config`);
+            if (s.path !== undefined && !(typeof s.path === "string" && /^[\w-]+(\.[\w-]+)*$/.test(s.path))) errs.push(`${at}: path must be a field or dotted path like "occupancy"`);
+          }
+          if (!((parseDuration(s.within) ?? 0) > 0)) errs.push(`${at}: needs "within", a duration like "10m"`);
+        });
+    }
     if (cond.months !== undefined) {
       if (!Array.isArray(cond.months) || !cond.months.length) errs.push(`${where}: if.months must be a list like [dec, jan] or [nov..mar]`);
       else for (const m of cond.months) if (!parseMonths(m)) errs.push(`${where}: if.months: "${m}" is not a month (jan..dec) or a range like nov..mar`);

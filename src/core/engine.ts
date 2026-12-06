@@ -11,11 +11,13 @@ import {
   increaseRange,
   isPollTrigger,
   isRate,
+  conditionBlocks,
   isValueTrigger,
   parseDuration,
   parseOffset,
   type IncreaseRange,
   type Rule,
+  type SeenCondition,
   type SequenceStep,
   type SequenceTrigger,
   type SilentTrigger,
@@ -58,6 +60,8 @@ import {
   pollStep,
   pollValue,
   telegramSource,
+  seenKey,
+  seenMatches,
   type PollState,
 } from "../operators/match";
 import { conditionFailure } from "../operators/conditions";
@@ -113,11 +117,25 @@ export class RuleEngine {
   /** Recent decisions per rule (/trace). */
   trace = new Trace();
 
+  /** when each rule last fired, and when each if.seen entry was last seen (epoch ms) */
+  private firedAt = new Map<string, number>();
+  private seenAt = new Map<string, number>();
+  /** every if.seen entry of the rules (also nested in any / not), by key */
+  private seenWatch: [string, SeenCondition][];
+
   constructor(
     private rules: Rule[],
     private ctx: ActionContext,
     private location?: Location, // for sunrise/sunset times
-  ) {}
+  ) {
+    const all = rules.flatMap((r) => [...conditionBlocks(r.if)].flatMap((c) => c.seen ?? []));
+    this.seenWatch = [...new Map(all.map((s) => [seenKey(s), s])).entries()];
+  }
+
+  /** Remember when watched if.seen sources sent something. */
+  private see(ev: { telegram?: KnxTelegram; mqtt?: MqttMessage }, now: Date) {
+    for (const [key, s] of this.seenWatch) if (seenMatches(s, ev)) this.seenAt.set(key, now.getTime());
+  }
 
   /** Why the rule's conditions fail now, or null. */
   private why(r: Rule, now: Date) {
@@ -138,6 +156,8 @@ export class RuleEngine {
         calendar: (n) => this.ctx.calendar?.(n),
         variable: (n) => this.ctx.variable?.(n),
         limited: () => this.ctx.limited?.(),
+        firedAt: (rule) => this.firedAt.get(rule),
+        seenAt: (key) => this.seenAt.get(key),
         source: (k, n, f) => this.ctx.source?.(k, n, f),
         publicHoliday: (d) => this.ctx.publicHoliday?.(d),
         schoolHoliday: (d) => this.ctx.schoolHoliday?.(d),
@@ -157,6 +177,8 @@ export class RuleEngine {
   carryOver(old: RuleEngine) {
     this.trace = old.trace;
     this.quakesSeen = old.quakesSeen;
+    this.firedAt = new Map(old.firedAt);
+    this.seenAt = new Map(old.seenAt);
     this.moonPhase = old.moonPhase;
     const before = new Map(old.rules.map((r) => [r.name, j(r)]));
     for (const r of this.rules) {
@@ -332,6 +354,7 @@ export class RuleEngine {
       return false;
     }
     if (!this.acquire(r, now, ev)) return false;
+    this.firedAt.set(r.name, now.getTime());
     if (isValueTrigger(r.when) && (r.when.increase !== undefined || isRate(r.when))) this.moveBaseline(r);
     return true;
   }
@@ -361,6 +384,7 @@ export class RuleEngine {
   /** Called for every incoming (non-echoed) telegram. */
   // Matching rules run in parallel: a rule waiting on a verify must not hold up the others.
   async onTelegram(msg: KnxTelegram, now = new Date()) {
+    this.see({ telegram: msg }, now); // before the rules: "seen within" includes this telegram
     this.resetBaselines(msg);
     const runs: Promise<void>[] = [];
     const times = this.busTimes.get(msg.interface) ?? [];
@@ -386,6 +410,7 @@ export class RuleEngine {
 
   /** Called for every incoming MQTT message on a subscribed topic. */
   async onMqtt(msg: MqttMessage, now = new Date()) {
+    this.see({ mqtt: msg }, now);
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
       if (r.when.type === "sequence") {
