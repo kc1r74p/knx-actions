@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { PowerLimit, signalActive, type LimitEvent } from "./powerlimit";
-import { RuleEngine, conditionFailure, type KnxTelegram } from "./rules";
+import { RuleEngine } from "./engine";
+import { conditionFailure } from "./conditions";
+import type { KnxTelegram } from "./events";
 import { mqttTopics, readOnConnectFor } from "./runtime";
 import { validate, type Config } from "./config";
 import type { ActionContext } from "./actions";

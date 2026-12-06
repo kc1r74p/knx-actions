@@ -5,7 +5,7 @@ import type { Conditions, Config } from "./config";
 import type { ActionContext } from "./actions";
 import type { KnxHub } from "./knx";
 import type { MqttBridge } from "./mqtt";
-import { RuleEngine } from "./rules";
+import { RuleEngine } from "./engine";
 import { Pollers } from "./poll";
 import { Presence } from "./presence";
 import { GridMonitor } from "./grid";

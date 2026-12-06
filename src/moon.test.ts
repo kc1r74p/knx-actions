@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { moonNow, moonPassed } from "./sun";
-import { RuleEngine, conditionFailure } from "./rules";
+import { RuleEngine } from "./engine";
+import { conditionFailure } from "./conditions";
 import { validate, type Config } from "./config";
 import type { ActionContext } from "./actions";
 

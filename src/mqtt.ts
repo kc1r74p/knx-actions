@@ -2,7 +2,7 @@
 
 import mqtt, { type MqttClient } from "mqtt";
 import type { MqttConfig } from "./config";
-import type { KnxTelegram, MqttMessage } from "./rules";
+import type { KnxTelegram, MqttMessage } from "./events";
 import { metrics } from "./metrics";
 import { log } from "./log";
 

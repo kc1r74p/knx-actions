@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { CalendarFeed, expand, parseIcs, wallToMs } from "./calendar";
 import { HolidayFeed, localDay, parseNager, parseOpenHolidays } from "./holidays";
-import { RuleEngine, conditionFailure } from "./rules";
+import { RuleEngine } from "./engine";
+import { conditionFailure } from "./conditions";
 import { validate, type Config } from "./config";
 import type { ActionContext } from "./actions";
 

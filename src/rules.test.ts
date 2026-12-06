@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { conditionsMet, matchesTelegram, RuleEngine, type KnxTelegram } from "./rules";
+import { conditionsMet } from "./conditions";
+import { matchesTelegram } from "./match";
+import { RuleEngine } from "./engine";
+import type { KnxTelegram } from "./events";
 import { parseDuration, validate, type Rule } from "./config";
 
 const tg = (p: Partial<KnxTelegram> = {}): KnxTelegram => ({

@@ -4,7 +4,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { KNXClient, KNXClientEvents, dptlib, type KNXClientOptions, type SecureConfig } from "knxultimate";
 import type { Config, InterfaceConfig } from "./config";
-import type { KnxTelegram } from "./rules";
+import type { KnxTelegram } from "./events";
 import { log } from "./log";
 import { TelegramWaiters } from "./waiters";
 import { metrics } from "./metrics";

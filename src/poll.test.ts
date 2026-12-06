@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { pollStep, RuleEngine, type PollEvent, type PollState } from "./rules";
+import { pollStep, type PollState } from "./match";
+import { RuleEngine } from "./engine";
+import type { PollEvent } from "./events";
 import { httpPoll, Pollers } from "./poll";
 import { validate, type Config, type HttpTrigger, type PollTrigger, type Rule } from "./config";
 import type { ActionContext } from "./actions";

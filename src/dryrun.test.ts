@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { dryRunText, runAction, type ActionContext } from "./actions";
-import { conditionFailure, RuleEngine, type KnxTelegram } from "./rules";
+import { conditionFailure } from "./conditions";
+import { RuleEngine } from "./engine";
+import type { KnxTelegram } from "./events";
 import { describeEvent, Trace } from "./trace";
 import type { Rule } from "./config";
 

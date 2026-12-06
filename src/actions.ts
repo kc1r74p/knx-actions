@@ -5,7 +5,7 @@ import { sendWled, wledState } from "./wled";
 import { sendHue } from "./hue";
 import { modbusWrite } from "./modbus";
 import { sendWol } from "./wol";
-import { isTelegram, type KnxTelegram, type TriggerEvent } from "./rules";
+import { isTelegram, type KnxTelegram, type TriggerEvent } from "./events";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "./mqtt";
 import type { PriceSlot } from "./prices";

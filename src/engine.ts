@@ -1,12 +1,12 @@
-// Rule engine: pure matching logic + dispatch to actions. No KNX dependency here,
-// so it is trivially testable.
+// Rule engine: matches incoming events against the rules, checks conditions and cooldowns, runs the actions.
+// No KNX dependency here (everything goes through ActionContext), so it is testable with fakes.
 
 import type { GridEvent } from "./grid";
 import type { MonitorEvent } from "./monitor";
 import { parseDistance, type Aircraft } from "./aircraft";
 import type { Quake } from "./quakes";
-import { severityRank, type Warning } from "./warnings";
-import { moonNow, moonPassed, sunMatches, sunPosition } from "./sun";
+import type { Warning } from "./warnings";
+import { moonNow, moonPassed, resolveTime, sunMatches, sunPosition, type Location } from "./sun";
 import {
   increaseRange,
   isPollTrigger,
@@ -14,428 +14,56 @@ import {
   isValueTrigger,
   parseDuration,
   parseOffset,
-  type Conditions,
-  type Day,
   type IncreaseRange,
-  type MqttTrigger,
-  type PollTrigger,
   type Rule,
   type SequenceStep,
   type SequenceTrigger,
   type SilentTrigger,
-  type StateCondition,
-  type TelegramEvent,
-  type TelegramTrigger,
   type ValueTrigger,
   type WeatherTrigger,
 } from "./config";
 import { topicMatches } from "./mqtt";
 import { lookup } from "./template";
-import { resolveTime, type Location } from "./sun";
 import { metrics } from "./metrics";
 import { runAction, type ActionContext } from "./actions";
 import { bestBlock, slotAt, windowAt, type PriceBlock, type PriceSlot } from "./prices";
 import { Trace } from "./trace";
-import { matching, type Occurrence } from "./calendar";
-import { localDay } from "./holidays";
+import { matching } from "./calendar";
 import type { LimitEvent } from "./powerlimit";
 import { log } from "./log";
-
-export interface KnxTelegram {
-  interface: string;
-  ga: string;
-  src: string;
-  event: TelegramEvent;
-  value: unknown; // decoded if the GA's DPT is known, else hex string
-}
-
-export interface MqttMessage {
-  topic: string;
-  value: unknown; // JSON-parsed payload, or the raw string
-  payload: string;
-}
-
-/** Result of an http trigger poll. */
-export interface HttpPollEvent {
-  url: string;
-  status: number;
-  value: unknown; // JSON-parsed body, or the raw string
-  body: string;
-}
-
-/** Result of a modbus trigger poll. */
-export interface ModbusPollEvent {
-  host: string;
-  unit: number;
-  register?: number;
-  sunspec?: string; // point name instead of a register
-  value: boolean | number | undefined; // undefined: SunSpec point not implemented by the device
-}
-
-export type PollEvent = HttpPollEvent | ModbusPollEvent;
-
-/** A price trigger fired: the slot's price (below/above) or the block's average (cheapest/expensive). */
-export interface PriceEvent {
-  price: number;
-  start: string; // ISO
-  end: string;
-  event: "start" | "end";
-}
-
-/** An aircraft trigger fired: the nearest matching aircraft (enter) or the last one that was inside (leave). */
-export interface AircraftEvent {
-  event: "enter" | "leave";
-  hex: string;
-  flight?: string;
-  distance: number; // m
-  altitude?: number; // m above sea level
-  count: number; // matching aircraft inside now
-}
-
-/** A renewable trigger fired: the slot's share (above/below) or the block's average (greenest), in %. */
-export interface RenewableEvent {
-  share: number;
-  start: string;
-  end: string;
-  event: "start" | "end";
-}
-
-/** A sun trigger fired. */
-export interface SunEvent {
-  event: "enter" | "leave";
-  azimuth: number;
-  elevation: number;
-}
-
-/** A warning trigger fired: the new warning (start) or the last one that ended (end). */
-export interface WarningEvent {
-  event: "start" | "end";
-  id: string;
-  warning: string; // the warning's event name, e.g. "Thunderstorm Warning"
-  severity: string;
-  headline: string;
-  source: string;
-  onset?: string;
-  expires?: string;
-  count: number; // matching warnings active now
-}
-
-/** A silent trigger fired: nothing heard from the source since `since` (silent), or it came back. */
-export interface SilentEvent {
-  kind: "silent";
-  event: "silent" | "back";
-  source: string; // the GA or topic
-  since: string; // ISO: last telegram/message before the silence (or when watching started)
-  silentFor: string; // "1h5m"
-}
-
-/** A busload trigger fired: telegrams per second went above the limit (start) or back below it (end). */
-export interface BusLoadEvent {
-  kind: "busload";
-  event: "start" | "end";
-  interface: string;
-  rate: number; // telegrams per second over the window
-}
-
-/** A moon trigger fired. */
-export interface MoonEvent {
-  kind: "moon";
-  phase: string;
-  illumination: number; // %
-}
-
-/** A calendar trigger fired. */
-export interface CalendarEvent {
-  kind: "calendar";
-  calendar: string;
-  event: "start" | "end";
-  summary: string;
-  start: string; // ISO
-  end: string;
-  allDay: boolean;
-  location?: string;
-}
-
-/** A ups (or other named source) trigger fired. */
-export interface SourceEvent {
-  kind: "ups" | "water";
-  name: string; // the UPS or gauge
-  field: string;
-  value: unknown;
-}
-
-/** A variable changed. */
-export interface VariableEvent {
-  kind: "variable";
-  name: string;
-  value: unknown;
-  previous?: unknown;
-}
-
-/** A weather trigger fired. */
-export interface WeatherEvent {
-  field: string;
-  value: number;
-  feed?: "space"; // set for space values ({{feed}})
-}
-
-/** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
-/** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
-
-export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;
-
-const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-
+import {
+  type KnxTelegram,
+  type MqttMessage,
+  type PollEvent,
+  type PriceEvent,
+  type AircraftEvent,
+  type RenewableEvent,
+  type SunEvent,
+  type WarningEvent,
+  type SilentEvent,
+  type BusLoadEvent,
+  type MoonEvent,
+  type CalendarEvent,
+  type SourceEvent,
+  type VariableEvent,
+  type WeatherEvent,
+  type TriggerEvent,
+} from "./events";
+import {
+  fmtDuration,
+  hhmm,
+  matchesValue,
+  matchingWarnings,
+  mqttValue,
+  pollStep,
+  pollValue,
+  telegramSource,
+  type PollState,
+} from "./match";
+import { conditionFailure } from "./conditions";
 
 /** Drop float noise (0.1 + 0.2). */
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
-
-export const hhmm = (d: Date) =>
-  `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-
-/** Same event type, interface and GA (value not checked). */
-export function telegramSource(t: { event?: TelegramEvent | TelegramEvent[]; interface?: string; ga?: string }, msg: KnxTelegram): boolean {
-  const events = [t.event ?? "write"].flat();
-  if (!events.includes(msg.event)) return false;
-  if (t.interface && t.interface !== msg.interface) return false;
-  if (t.ga && t.ga !== msg.ga) return false;
-  return true;
-}
-
-export function matchesTelegram(t: TelegramTrigger, msg: KnxTelegram): boolean {
-  return telegramSource(t, msg) && matchesValue(t, msg.value);
-}
-
-/** The value an MQTT trigger looks at (the path field, or the whole payload); undefined if it doesn't apply. */
-export function mqttValue(t: MqttTrigger, msg: MqttMessage): unknown {
-  if (!topicMatches(t.topic, msg.topic)) return undefined;
-  return t.path === undefined ? msg.value : lookup(msg.value, t.path); // e.g. Zigbee2MQTT {"action":"single"} with path "action"
-}
-
-export function matchesMqtt(t: MqttTrigger, msg: MqttMessage): boolean {
-  const v = mqttValue(t, msg);
-  return v !== undefined && matchesValue(t, v);
-}
-
-export function matchesValue(t: { value?: unknown; above?: number; below?: number }, v: unknown): boolean {
-  if (t.value !== undefined && !Bun.deepEquals(t.value, v)) return false;
-  if (t.above !== undefined && !(typeof v === "number" && v > t.above)) return false;
-  if (t.below !== undefined && !(typeof v === "number" && v < t.below)) return false;
-  return true;
-}
-
-/** Last known value of a GA; undefined when unknown. */
-export type StateLookup = (c: StateCondition) => unknown;
-
-/** Presence of a person: true home, false away, undefined unknown. */
-export type HomeLookup = (person: string) => boolean | undefined;
-
-/** Current price and weather values for if.price / if.weather; undefined = unknown (never matches). */
-export interface FeedLookups {
-  price?: () => number | undefined;
-  weather?: (field: string) => number | undefined;
-  /** Reachability monitor: true up, false down, undefined unknown. */
-  reachable?: (monitor: string) => boolean | undefined;
-  renewable?: () => number | undefined; // current renewable share %
-  space?: (field: string) => number | undefined;
-  warnings?: () => Warning[] | undefined;
-  calendar?: (name: string) => Occurrence[] | undefined;
-  variable?: (name: string) => unknown;
-  limited?: () => boolean | undefined;
-  /** A value of a named source (a UPS); undefined when unknown. */
-  source?: (kind: "ups" | "water", name: string, field: string) => unknown;
-  /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
-  publicHoliday?: (day: string) => string | undefined;
-  schoolHoliday?: (day: string) => string | undefined;
-}
-
-/** Warnings matching a trigger / if.warning filter (default severity: moderate). */
-export function matchingWarnings(list: Warning[], f: { severity?: string; match?: string; source?: string }): Warning[] {
-  const min = severityRank(f.severity ?? "moderate");
-  const text = f.match?.toLowerCase();
-  return list.filter(
-    (w) => severityRank(w.severity) >= min && (!f.source || w.source === f.source) && (!text || `${w.event} ${w.headline}`.toLowerCase().includes(text)),
-  );
-}
-
-/** Short text of a condition block for trace messages: "home anna, days sat,sun". */
-function describeConditions(c: Conditions): string {
-  return Object.entries(c)
-    .map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : v}`)
-    .join(", ");
-}
-
-/** "= true, > 20" for messages. */
-const want = (m: { value?: unknown; above?: number; below?: number }) =>
-  [m.value !== undefined && `= ${JSON.stringify(m.value)}`, m.above !== undefined && `> ${m.above}`, m.below !== undefined && `< ${m.below}`]
-    .filter(Boolean)
-    .join(", ");
-
-/** Why the conditions don't hold (the first one that fails), or null when they all do. */
-export function conditionFailure(
-  c: Conditions | undefined,
-  now: Date,
-  loc?: Location,
-  state?: StateLookup,
-  home?: HomeLookup,
-  grid?: () => "up" | "unstable" | "down" | undefined,
-  feeds?: FeedLookups,
-): string | null {
-  if (!c) return null;
-  if (c.any) {
-    const why = c.any.map((x) => conditionFailure(x, now, loc, state, home, grid, feeds));
-    if (why.every((w) => w !== null)) return `none of any: ${why.join(" | ")}`;
-  }
-  if (c.not) {
-    const why = conditionFailure(c.not, now, loc, state, home, grid, feeds);
-    if (why === null) return `not: ${describeConditions(c.not)} holds`;
-    // unknown isn't "doesn't hold": not { window open } with an unknown window must not fire
-    if (why.includes("unknown")) return `not: ${why}`;
-  }
-  if (c.grid) {
-    const g = grid?.(); // no monitor / unknown never matches
-    if (g !== c.grid) return `grid is ${g ?? "unknown"} (want ${c.grid})`;
-  }
-  if (c.home && !c.home.some((p) => home?.(p) === true)) return `nobody home of ${c.home.join(", ")}`;
-  if (c.away) {
-    const notAway = c.away.filter((p) => home?.(p) !== false);
-    if (notAway.length) return `not away: ${notAway.join(", ")}`;
-  }
-  for (const s of c.state ?? []) {
-    const v = state?.(s);
-    if (v === undefined) return `state ${s.ga} unknown`; // unknown state never matches
-    if (!matchesValue(s, v)) return `state ${s.ga} is ${JSON.stringify(v)} (want ${want(s)})`;
-  }
-  if (c.price) {
-    const p = feeds?.price?.();
-    if (p === undefined) return "price unknown";
-    if (!matchesValue(c.price, p)) return `price is ${p} (want ${want(c.price)})`;
-  }
-  const down = (c.reachable ?? []).filter((m) => feeds?.reachable?.(m) !== true);
-  if (down.length) return `not reachable: ${down.join(", ")}`;
-  const up = (c.unreachable ?? []).filter((m) => feeds?.reachable?.(m) !== false);
-  if (up.length) return `reachable: ${up.join(", ")}`;
-  if (c.renewable) {
-    const p = feeds?.renewable?.();
-    if (p === undefined) return "renewable share unknown";
-    if (!matchesValue(c.renewable, p)) return `renewable share is ${p} % (want ${want(c.renewable)})`;
-  }
-  for (const w of c.space ?? []) {
-    const v = feeds?.space?.(w.field);
-    if (v === undefined) return `space ${w.field} unknown`;
-    if (!matchesValue(w, v)) return `space ${w.field} is ${v} (want ${want(w)})`;
-  }
-  if (c.warning) {
-    const list = feeds?.warnings?.();
-    if (list === undefined) return "warnings unknown";
-    if (!matchingWarnings(list, c.warning).length) return `no ${c.warning.severity ?? "moderate"}+ warning${c.warning.match ? ` matching "${c.warning.match}"` : ""} active`;
-  }
-  if (c.sun) {
-    if (!loc) return "sun position unknown (no location)";
-    const pos = sunPosition(now, loc);
-    if (!sunMatches(c.sun, pos)) return `sun at azimuth ${pos.azimuth}°, elevation ${pos.elevation}° (want ${c.sun.azimuth ? `azimuth ${c.sun.azimuth.join("-")}` : ""}${c.sun.azimuth && c.sun.elevation ? ", " : ""}${c.sun.elevation ? `elevation ${want(c.sun.elevation)}` : ""})`;
-  }
-  for (const w of c.weather ?? []) {
-    const v = feeds?.weather?.(w.field);
-    if (v === undefined) return `weather ${w.field} unknown`;
-    if (!matchesValue(w, v)) return `weather ${w.field} is ${v} (want ${want(w)})`;
-  }
-  if (c.moon) {
-    const m = moonNow(now);
-    if (c.moon.illumination && !matchesValue(c.moon.illumination, m.illumination)) return `moon ${m.illumination} % lit (want ${want(c.moon.illumination)})`;
-    if (c.moon.waxing !== undefined && m.waxing !== c.moon.waxing) return `moon is ${m.waxing ? "waxing" : "waning"}`;
-  }
-  if (c.limited !== undefined) {
-    const l = feeds?.limited?.();
-    if (l === undefined) return "power limit unknown";
-    if (l !== c.limited) return l ? "power limit active" : "no power limit";
-  }
-  for (const [name, want_] of Object.entries(c.variable ?? {})) {
-    const v = feeds?.variable?.(name);
-    if (v === undefined) return `variable ${name} unknown`;
-    const m = want_ !== null && typeof want_ === "object" ? want_ : { value: want_ };
-    if (!matchesValue(m, v)) return `variable ${name} is ${JSON.stringify(v)} (want ${want(m)})`;
-  }
-  for (const u of c.ups ?? []) {
-    const v = feeds?.source?.("ups", u.ups, u.field);
-    if (v === undefined) return `ups ${u.ups} ${u.field} unknown`;
-    if (!matchesValue(u, v)) return `ups ${u.ups} ${u.field} is ${JSON.stringify(v)} (want ${want(u)})`;
-  }
-  for (const g of c.water ?? []) {
-    const f = g.field ?? "level";
-    const v = feeds?.source?.("water", g.gauge, f);
-    if (v === undefined) return `water ${g.gauge} ${f} unknown`;
-    if (!matchesValue(g, v)) return `water ${g.gauge} ${f} is ${JSON.stringify(v)} (want ${want(g)})`;
-  }
-  if (c.calendar) {
-    const list = feeds?.calendar?.(c.calendar.calendar);
-    if (list === undefined) return `calendar ${c.calendar.calendar} unknown`;
-    const t = now.getTime();
-    if (!matching(list, c.calendar.match).some((o) => o.start <= t && t < o.end)) return `no ${c.calendar.match ? `"${c.calendar.match}" ` : ""}event in ${c.calendar.calendar} now`;
-  }
-  for (const k of ["holiday", "schoolHoliday"] as const) {
-    if (c[k] === undefined) continue;
-    const name = (k === "holiday" ? feeds?.publicHoliday : feeds?.schoolHoliday)?.(localDay(now));
-    if (name === undefined) return `${k === "holiday" ? "holidays" : "school holidays"} unknown`;
-    if (!!name !== c[k]) return name ? `today is ${k === "holiday" ? "a holiday" : "in the school holidays"} (${name})` : `today is no ${k === "holiday" ? "holiday" : "school holiday"}`;
-  }
-  if (c.days && !c.days.includes(DAYS[now.getDay()]!)) return `today is ${DAYS[now.getDay()]} (want ${c.days.join(", ")})`;
-  if (c.between) {
-    const from = resolveTime(c.between[0], now, loc);
-    const to = resolveTime(c.between[1], now, loc);
-    if (from === null || to === null) return `${c.between.join(" / ")} doesn't occur today`; // polar day/night
-    const cur = now.getHours() * 60 + now.getMinutes();
-    const inside = from <= to ? cur >= from && cur < to : cur >= from || cur < to; // wraps midnight
-    if (!inside) return `outside ${c.between[0]}-${c.between[1]}`;
-  }
-  return null;
-}
-
-export function conditionsMet(
-  c: Conditions | undefined,
-  now: Date,
-  loc?: Location,
-  state?: StateLookup,
-  home?: HomeLookup,
-  grid?: () => "up" | "unstable" | "down" | undefined,
-  feeds?: FeedLookups,
-): boolean {
-  return conditionFailure(c, now, loc, state, home, grid, feeds) === null;
-}
-
-/** Per poll trigger: what the previous poll saw. */
-export interface PollState {
-  known: boolean; // false until the first successful poll (the baseline)
-  matched: boolean;
-  value?: unknown;
-  since?: number; // with `for`: when the value entered the range (epoch ms)
-  done?: boolean; // with `for`: already fired (or was in range at the baseline) in this stretch
-}
-
-export const pollValue = (t: PollTrigger | WeatherTrigger, polled: unknown) => (t.type === "http" && t.path !== undefined ? lookup(polled, t.path) : polled);
-
-/**
- * Edge detection for polled values. With value/above/below: fire when the value starts matching, or
- * with `for`, once it has matched that long. Without: fire whenever it changes. The first poll never
- * fires, it only sets the baseline. With `increase` every new value is handed on (the engine counts).
- */
-export function pollStep(t: PollTrigger | WeatherTrigger, prev: PollState, polled: unknown, now = Date.now()): { fire: boolean; state: PollState } {
-  const v = pollValue(t, polled);
-  if (v === undefined) return { fire: false, state: prev }; // field missing in this response: skip it
-  if (t.increase !== undefined || isRate(t)) return { fire: !prev.known || !Bun.deepEquals(prev.value, v), state: { known: true, matched: true, value: v } };
-  const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
-  const matched = !hasCond || matchesValue(t, v);
-  if (!prev.known) return { fire: false, state: { known: true, matched, value: v, done: matched } };
-  if (t.for !== undefined) {
-    if (!matched) return { fire: false, state: { known: true, matched: false, value: v } };
-    const since = prev.matched ? prev.since : now;
-    const fire = !(prev.matched && prev.done) && since !== undefined && now - since >= parseDuration(t.for)!;
-    return { fire, state: { known: true, matched: true, value: v, since, done: fire || (prev.matched && !!prev.done) } };
-  }
-  const fire = hasCond ? matched && !prev.matched : !Bun.deepEquals(prev.value, v);
-  return { fire, state: { known: true, matched, value: v } };
-}
 
 /** Per rule state for `for` and `increase` on telegram/mqtt triggers (and `increase` on polls). */
 interface Track {
@@ -457,14 +85,6 @@ interface PriceRun {
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
-
-/** 3_900_000 -> "1h5m" (minutes; "42s" below a minute). */
-export function fmtDuration(ms: number): string {
-  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
-  const m = Math.floor(ms / 60_000);
-  const [d, h, min] = [Math.floor(m / 1440), Math.floor((m % 1440) / 60), m % 60];
-  return `${d ? `${d}d` : ""}${h ? `${h}h` : ""}${min || (!d && !h) ? `${min}m` : ""}`;
-}
 const j = (v: unknown) => JSON.stringify(v);
 
 export class RuleEngine {

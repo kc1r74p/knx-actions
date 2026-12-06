@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { bestBlock, fetchPrices, parseAwattar, parseEnergyCharts, parseTibber, PriceFeed, slotAt, windowAt, withEnds, type PriceSlot } from "./prices";
-import { RuleEngine } from "./rules";
+import { RuleEngine } from "./engine";
 import { validate, type Config, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 

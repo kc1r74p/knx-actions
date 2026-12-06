@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Variables, type StateIO } from "./variables";
-import { RuleEngine, conditionFailure } from "./rules";
+import { RuleEngine } from "./engine";
+import { conditionFailure } from "./conditions";
 import { runAction, type ActionContext } from "./actions";
 import { validate, type Config } from "./config";
 

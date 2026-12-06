@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { conditionsMet, RuleEngine, type KnxTelegram } from "./rules";
+import { conditionsMet } from "./conditions";
+import { RuleEngine } from "./engine";
+import type { KnxTelegram } from "./events";
 import { parseDuration, validate, type Config, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 

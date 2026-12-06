@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createServer } from "node:net";
 import { Monitors, parseTarget, probeTimeout, realIO, type MonitorEvent } from "./monitor";
-import { RuleEngine } from "./rules";
+import { RuleEngine } from "./engine";
 import { validate, type Config, type MonitorConfig, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 

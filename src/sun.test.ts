@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { checkTimeSpec, resolveTime, sunToday } from "./sun";
-import { conditionsMet, RuleEngine } from "./rules";
+import { conditionsMet } from "./conditions";
+import { RuleEngine } from "./engine";
 import { validate, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 

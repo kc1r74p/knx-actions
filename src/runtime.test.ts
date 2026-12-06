@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./runtime";
 import type { Config, Rule } from "./config";
-import type { KnxTelegram } from "./rules";
+import type { KnxTelegram } from "./events";
 
 const tg = (p: Partial<KnxTelegram> = {}): KnxTelegram => ({ interface: "house", ga: "1/1/1", src: "1.1.5", event: "write", value: true, ...p });
 

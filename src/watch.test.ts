@@ -1,6 +1,8 @@
 // silent (watchdog), sequence (A then B, multi-tap) and busload triggers.
 import { describe, expect, test } from "bun:test";
-import { RuleEngine, fmtDuration, type KnxTelegram } from "./rules";
+import { RuleEngine } from "./engine";
+import { fmtDuration } from "./match";
+import type { KnxTelegram } from "./events";
 import { validate, type Config, type Rule } from "./config";
 import { mqttTopics } from "./runtime";
 import type { ActionContext } from "./actions";

@@ -16,7 +16,7 @@
 
 import { parseDuration, type GridCheck, type GridConfig, type ModbusTarget } from "./config";
 import { gridLimits, type GridLimits } from "./gridlimits";
-import { matchesValue } from "./rules";
+import { matchesValue } from "./match";
 import { modbusRead, sunspecRead } from "./modbus";
 import { metrics } from "./metrics";
 import { log } from "./log";

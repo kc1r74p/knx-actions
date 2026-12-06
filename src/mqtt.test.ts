@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parsePayload, topicMatches } from "./mqtt";
 import { render, renderString } from "./template";
-import { RuleEngine } from "./rules";
+import { RuleEngine } from "./engine";
 import { validate, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 

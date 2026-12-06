@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { parseColor, wledState, wledUrl } from "./wled";
 import { runAction, type ActionContext } from "./actions";
-import { RuleEngine, type KnxTelegram } from "./rules";
+import { RuleEngine } from "./engine";
+import type { KnxTelegram } from "./events";
 import { validate, type Rule, type WledAction } from "./config";
 
 // Fake WLED controller: records POSTs to /json/state, answers like WLED ({"success":true}).

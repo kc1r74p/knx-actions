@@ -1,7 +1,8 @@
 // Poll triggers: http (GET a URL) and modbus (read a register) every `every`, fire on edges (pollStep).
 
 import { isPollTrigger, parseDuration, type HttpTrigger, type ModbusTarget, type PollTrigger, type Rule } from "./config";
-import { pollStep, type PollEvent, type PollState } from "./rules";
+import { pollStep, type PollState } from "./match";
+import type { PollEvent } from "./events";
 import { parsePayload } from "./mqtt";
 import { modbusRead, sunspecRead } from "./modbus";
 import { metrics } from "./metrics";

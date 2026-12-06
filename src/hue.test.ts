@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { clearHueCache, hueBase, hueBody, huePair, kelvinToMirek, rgbToXy } from "./hue";
 import { runAction, type ActionContext } from "./actions";
-import { RuleEngine, type KnxTelegram } from "./rules";
+import { RuleEngine } from "./engine";
+import type { KnxTelegram } from "./events";
 import { validate, type HueAction, type Rule } from "./config";
 
 // Fake Hue bridge (CLIP v2 shape), over plain http so no certificate is needed in tests.

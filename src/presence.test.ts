@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { normMac, parseArp, Presence, subnetHosts, type PresenceIO } from "./presence";
-import { conditionsMet } from "./rules";
+import { conditionsMet } from "./conditions";
 import { validate, type Config } from "./config";
 
 const ARP = `IP address       HW type     Flags       HW address            Mask     Device

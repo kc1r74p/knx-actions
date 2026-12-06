@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AircraftFeed, distanceM, parseAircraft, parseDistance, type Aircraft } from "./aircraft";
-import { RuleEngine } from "./rules";
+import { RuleEngine } from "./engine";
 import { validate, type Config, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 

@@ -2,7 +2,7 @@ import { watch } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { loadConfig, type Config } from "./config";
 import { KnxHub } from "./knx";
-import { startScheduler } from "./rules";
+import { startScheduler } from "./engine";
 import { MqttBridge, parsePayload } from "./mqtt";
 import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./runtime";
 import { sunPosition, sunToday } from "./sun";

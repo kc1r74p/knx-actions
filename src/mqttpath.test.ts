@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { matchesMqtt } from "./rules";
+import { matchesMqtt } from "./match";
 import { validate } from "./config";
 
 // MQTT trigger `path`: match one field of a JSON payload (Zigbee2MQTT, Shelly, Tasmota publish objects).

@@ -1,6 +1,6 @@
 // if.any / if.not
 import { describe, expect, test } from "bun:test";
-import { conditionFailure, conditionsMet } from "./rules";
+import { conditionFailure, conditionsMet } from "./conditions";
 import { validate, type Conditions, type Config } from "./config";
 import { readOnConnectFor } from "./runtime";
 

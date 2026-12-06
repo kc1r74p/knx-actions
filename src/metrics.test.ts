@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Counter, metrics, renderMetrics } from "./metrics";
-import { RuleEngine } from "./rules";
+import { RuleEngine } from "./engine";
 import type { ActionContext } from "./actions";
 import type { Rule } from "./config";
 

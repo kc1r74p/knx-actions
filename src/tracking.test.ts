@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { pollStep, RuleEngine, type KnxTelegram, type PollState } from "./rules";
+import { pollStep, type PollState } from "./match";
+import { RuleEngine } from "./engine";
+import type { KnxTelegram } from "./events";
 import { validate, type Config, type PollTrigger, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 

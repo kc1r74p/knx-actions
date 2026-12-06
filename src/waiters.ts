@@ -1,6 +1,6 @@
 // Lets code await "the next telegram matching X" with a timeout.
 
-import type { KnxTelegram } from "./rules";
+import type { KnxTelegram } from "./events";
 
 interface Waiter {
   match: (t: KnxTelegram) => boolean;

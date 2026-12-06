@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { fmtDuration, GridMonitor, judge, type GridEvent, type GridIO } from "./grid";
 import { gridLimits, REGIONS } from "./gridlimits";
-import { conditionsMet, RuleEngine } from "./rules";
+import { conditionsMet } from "./conditions";
+import { RuleEngine } from "./engine";
 import { validate, type Config, type GridConfig, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 

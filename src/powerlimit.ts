@@ -6,7 +6,7 @@
 import type { PowerLimitConfig } from "./config";
 import { parseDuration } from "./config";
 import { lookup } from "./template";
-import type { KnxTelegram, MqttMessage } from "./rules";
+import type { KnxTelegram, MqttMessage } from "./events";
 import { log } from "./log";
 
 export interface LimitEvent {

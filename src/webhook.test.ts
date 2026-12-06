@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { runAction, type ActionContext } from "./actions";
 import { substituteEnv, validate, type Action } from "./config";
-import type { KnxTelegram } from "./rules";
+import type { KnxTelegram } from "./events";
 
 // Real HTTP server that records what it received.
 const got: { method: string; path: string; headers: Record<string, string>; body: string }[] = [];
