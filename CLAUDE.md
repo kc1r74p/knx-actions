@@ -53,6 +53,11 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - Engine-only triggers (no feed): `silent` (`heardAt`/`silentNow`, checked in `onTick`), `sequence` (`advance()`),
   `busload` (telegram times per interface, `busHits()` on telegrams and ticks), `moon` (`moonHits()`, `moonNow()`/`moonPassed()`
   in `sun.ts`), `rise`/`drop` on value triggers (`rate()`, samples in `Track`). New event kinds carry `kind` (generic trace line).
+- `src/operators/dates.ts` – `if.months` (ranges wrap the year), `if.date` (month-days, wraps New Year), `if.seasons` (meteorological, flipped
+  for negative latitude). `src/operators/aggregate.ts` – `aggregate()` (min/max/avg/sum/count, unknown values left out) for
+  `if.aggregate` and the `aggregate` trigger (`aggregateStep()` in the engine, edges via `pollStep()`; GAs read on connect).
+- `if.seen` / `if.fired`: the engine records `seenAt` (only watched entries, keyed by `seenKey()`, before the rules run) and
+  `firedAt` (set in `hit()`); in memory, carried over on reload. `conditionBlocks()` walks nested any/not blocks.
 - `if.any`/`if.not`: recursive in `conditionFailure()` (a block failing only on "unknown" makes `not` fail) and in
   `checkIf()` inside `validate()`; `readOnConnectFor()` walks nested `state`.
 - `src/feeds/calendar.ts` – ICS parser (TZID via `Intl`, all-day, RRULE subset, EXDATE, RECURRENCE-ID) + `expand()`; `CalendarFeed`.

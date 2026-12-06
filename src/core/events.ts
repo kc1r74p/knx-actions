@@ -147,6 +147,15 @@ export interface WeatherEvent {
 
 /** Whatever fired a rule; available to actions as {{placeholders}}. Undefined for schedules. */
 /** `increase` triggers add how much the value rose ({{increase}}) and from where ({{baseline}}). */
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+/** An aggregate trigger fired. */
+export interface AggregateEvent {
+  kind: "aggregate";
+  fn: string;
+  value: number;
+  known: number; // GAs with a known value
+  source: string; // the GA whose telegram caused the check
+}
+
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

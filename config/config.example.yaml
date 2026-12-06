@@ -218,6 +218,17 @@ rules:
     then:
       - { action: write, ga: 1/1/2, value: true }
 
+  - name: Living room and bedroom both warm - blinds down
+    when: { type: aggregate, gas: [2/1/1, 2/1/5], fn: min, above: 26 }   # fn: min | max | avg | sum | count (+ match)
+    then:
+      - { action: write, ga: 3/1/1, value: true }
+
+  - name: Coldest room below 18 at 6:00 - log it
+    when: { type: schedule, at: "06:00" }
+    if: { aggregate: [{ gas: [2/1/1, 2/1/5], fn: min, below: 18 }] }   # unknown values are left out
+    then:
+      - { action: log, message: "a room is below 18 °C" }
+
   - name: Staircase light for 3 minutes
     when: { type: telegram, ga: 1/2/1, value: true }
     # mode: restart (default) - pressing again during the delay starts the 3 minutes over

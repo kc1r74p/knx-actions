@@ -7,6 +7,7 @@ import { matching, type Occurrence } from "../feeds/calendar";
 import { localDay } from "../feeds/holidays";
 import { matchesValue, matchingWarnings, seenKey } from "./match";
 import { inDateRange, MONTHS, parseMonths, seasonOf } from "./dates";
+import { aggregate } from "./aggregate";
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -159,6 +160,11 @@ export function conditionFailure(
     const name = (k === "holiday" ? feeds?.publicHoliday : feeds?.schoolHoliday)?.(localDay(now));
     if (name === undefined) return `${k === "holiday" ? "holidays" : "school holidays"} unknown`;
     if (!!name !== c[k]) return name ? `today is ${k === "holiday" ? "a holiday" : "in the school holidays"} (${name})` : `today is no ${k === "holiday" ? "holiday" : "school holiday"}`;
+  }
+  for (const a of c.aggregate ?? []) {
+    const r = aggregate(a, (ga) => state?.({ ga, interface: a.interface }));
+    if (r.value === undefined) return `${a.fn} of ${a.gas.join(", ")} unknown`;
+    if (!matchesValue(a, r.value)) return `${a.fn} of ${a.gas.join(", ")} is ${r.value} (want ${want(a)})`;
   }
   if (c.fired) {
     const at = feeds?.firedAt?.(c.fired.rule);

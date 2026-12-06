@@ -90,10 +90,13 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
     const walk = (c: Conditions | undefined): void => {
       if (!c) return;
       for (const s of c.state ?? []) add(s.interface, s.ga);
+      for (const a of c.aggregate ?? []) for (const ga of a.gas ?? []) add(a.interface, ga);
       c.any?.forEach(walk);
       walk(c.not);
     };
     walk(r.if);
+    // aggregate triggers combine the new value with the others' last known values
+    if (r.when.type === "aggregate") for (const ga of r.when.gas ?? []) add(r.when.interface, ga);
     // `since` starts counting at the meter's last known value: know it before the first switch-on
     if (r.when.type === "telegram" && r.when.since && r.when.ga) add(r.when.interface, r.when.ga);
   }

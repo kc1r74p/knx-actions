@@ -17,6 +17,7 @@ import {
   parseOffset,
   type IncreaseRange,
   type Rule,
+  type AggregateTrigger,
   type SeenCondition,
   type SequenceStep,
   type SequenceTrigger,
@@ -50,6 +51,7 @@ import {
   type VariableEvent,
   type WeatherEvent,
   type TriggerEvent,
+  type AggregateEvent,
 } from "./events";
 import {
   fmtDuration,
@@ -65,6 +67,7 @@ import {
   type PollState,
 } from "../operators/match";
 import { conditionFailure } from "../operators/conditions";
+import { aggregate } from "../operators/aggregate";
 
 /** Drop float noise (0.1 + 0.2). */
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -393,6 +396,10 @@ export class RuleEngine {
     this.busTimes.set(msg.interface, times);
     for (const { r, ev } of this.busHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const r of this.active()) {
+      if (r.when.type === "aggregate" && msg.event !== "read" && r.when.gas.includes(msg.ga) && msg.interface === (r.when.interface ?? this.ctx.defaultInterface)) {
+        const ev = this.aggregateStep(r, r.when, msg, now);
+        if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+      }
       if (r.when.type === "sequence") {
         const ev = this.advance(r, r.when, (s) => s.ga !== undefined && telegramSource(s, msg) && matchesValue(s, msg.value), now, msg);
         if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
@@ -523,6 +530,20 @@ export class RuleEngine {
       if ((r.when.event ?? "start") === ev.event) out.push({ r, ev });
     }
     return out;
+  }
+
+  /** Aggregate trigger: recompute with the new value (others from the last known state), then edges like a poll. */
+  private aggregateStep(r: Rule, w: AggregateTrigger, msg: KnxTelegram, now: Date): AggregateEvent | null {
+    const iface = w.interface ?? this.ctx.defaultInterface;
+    const res = aggregate(w, (ga) => (ga === msg.ga ? msg.value : this.ctx.state?.(iface, ga)));
+    if (res.value === undefined) return null;
+    const prev = this.weatherStates.get(r.name) ?? { known: false, matched: false };
+    const step = pollStep(w as unknown as WeatherTrigger, prev, res.value, now.getTime());
+    this.weatherStates.set(r.name, step.state);
+    const ev: AggregateEvent = { kind: "aggregate", fn: w.fn, value: res.value, known: res.known, source: msg.ga };
+    if (step.fire) return ev;
+    this.note(r, !prev.known ? `baseline ${w.fn} ${res.value}` : `no fire: ${w.fn} ${res.value}${step.state.matched ? " (in range)" : ""}`, ev);
+    return null;
   }
 
   /** A silent rule's source sent something: remember when; a source that was silent is back. */

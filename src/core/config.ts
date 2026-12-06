@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../operators/sun";
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
+import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
 import { isMac } from "../integrations/wol";
 import { FAMILIES, parsePoint, pointNames } from "../integrations/sunspec";
 import { regionNames, type GridLimits, type Region } from "../monitors/gridlimits";
@@ -351,7 +352,14 @@ export interface LimitTrigger {
   event?: "start" | "end" | "change"; // default start
 }
 
+/** An aggregate over several GAs (min, max, avg, sum, count) changes / enters a range; checked on each of their telegrams. */
+export interface AggregateTrigger extends AggregateSpec {
+  type: "aggregate";
+  for?: string;
+}
+
 export type Trigger =
+  | AggregateTrigger
   | LimitTrigger
   | VariableTrigger
   | WaterTrigger
@@ -418,6 +426,7 @@ export interface Conditions {
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
   limited?: boolean; // the grid operator's power limit is active (top-level `powerLimit`)
   variable?: Record<string, string | number | boolean | { above?: number; below?: number }>; // { mode: away, guests: false }
+  aggregate?: AggregateSpec[]; // e.g. { gas: [...], fn: min, below: 18 }; count + match: n of them have that value
   fired?: { rule: string; within: string }; // that rule fired within the last `within` (use not: for "didn't")
   seen?: SeenCondition[]; // each: a telegram / MQTT message (with that value) came within `within`
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
@@ -1319,6 +1328,21 @@ export function validate(cfg: Config): Config {
 
   /** One `if` block; any / not nest more of them. */
   const ruleNames = new Set((cfg.rules ?? []).map((r) => r.name));
+  /** Aggregate spec (trigger or if.aggregate entry). */
+  const checkAggregate = (a: AggregateSpec, at: string, condition: boolean) => {
+    if (!knx) errs.push(`${at}: ${needsKnx("an aggregate")}`);
+    if (!Array.isArray(a.gas) || a.gas.length < 2) errs.push(`${at}: aggregate needs "gas", a list of at least two group addresses`);
+    else
+      for (const ga of a.gas) {
+        if (typeof ga !== "string" || !GROUP_ADDR.test(ga)) errs.push(`${at}: "${ga}" is not a group address`);
+        else if (!cfg.groupAddresses?.[ga]) errs.push(`${at}: ${ga} must be listed in groupAddresses (its DPT decodes the value)`);
+      }
+    if (a.interface && !names.has(a.interface)) errs.push(`${at}: unknown interface "${a.interface}"`);
+    if (!AGGREGATE_FNS.includes(a.fn)) errs.push(`${at}: aggregate fn must be one of: ${AGGREGATE_FNS.join(", ")}`);
+    if (a.match !== undefined && a.fn !== "count") errs.push(`${at}: match only works with fn: count`);
+    checkMatch(a, at, (m) => errs.push(m));
+    if (condition && a.value === undefined && a.above === undefined && a.below === undefined) errs.push(`${at}: if.aggregate needs value, above or below`);
+  };
   const checkIf = (cond: Conditions | undefined, where: string): void => {
     if (cond === undefined) return;
     if (!cond || typeof cond !== "object" || Array.isArray(cond)) return void errs.push(`${where}: if must be a mapping of conditions`);
@@ -1328,6 +1352,10 @@ export function validate(cfg: Config): Config {
       else cond.any.forEach((x, i) => checkIf(x, `${where} if.any[${i}]`));
     }
     if (cond.not !== undefined) checkIf(cond.not, `${where} if.not`);
+    if (cond.aggregate !== undefined) {
+      if (!Array.isArray(cond.aggregate) || !cond.aggregate.length) errs.push(`${where}: if.aggregate must be a list like [{ gas: [2/1/1, 2/1/2], fn: min, below: 18 }]`);
+      else cond.aggregate.forEach((a, i) => checkAggregate(a ?? ({} as AggregateSpec), `${where}: if.aggregate[${i}]`, true));
+    }
     if (cond.fired !== undefined) {
       const f = cond.fired;
       if (!f || typeof f !== "object" || !ruleNames.has(f.rule)) errs.push(`${where}: if.fired needs "rule", the name of a rule, like { rule: Doorbell, within: 10m }`);
@@ -1593,6 +1621,13 @@ export function validate(cfg: Config): Config {
       if (w.hex !== undefined && !(typeof w.hex === "string" && /^~?[0-9a-f]{6}$/i.test(w.hex))) errs.push(`${where}: aircraft hex must be 6 hex digits (ICAO address), like "3c6444"`);
       if (w.callsign !== undefined && !(typeof w.callsign === "string" && w.callsign.trim())) errs.push(`${where}: aircraft callsign must be a string, like "DLH4AB"`);
       if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: aircraft event must be enter or leave`);
+    }
+    if (r.when?.type === "aggregate") {
+      checkAggregate(r.when, `${where}: aggregate trigger`, false);
+      if (r.when.for !== undefined) {
+        if (!parseDuration(r.when.for)) errs.push(`${where}: for must be a duration like "10m"`);
+        if (r.when.value === undefined && r.when.above === undefined && r.when.below === undefined) errs.push(`${where}: for needs value, above or below`);
+      }
     }
     if (r.when?.type === "limit") {
       if (!cfg.powerLimit) errs.push(`${where}: limit trigger needs the top-level "powerLimit" config`);

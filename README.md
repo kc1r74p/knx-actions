@@ -136,7 +136,7 @@ What each piece can be used for:
 
 | Source | `when` trigger | `if` condition | `then` action | Example |
 | --- | :---: | :---: | :---: | --- |
-| **KNX bus** ([bus state](#conditions-on-bus-state), [verified writes](#verified-writes)) | `telegram` | `state`, `seen` | `write`, `read` | Button → garden light, only at night |
+| **KNX bus** ([bus state](#conditions-on-bus-state), [aggregates](#aggregates-several-gas), [verified writes](#verified-writes)) | `telegram`, `aggregate` | `state`, `aggregate`, `seen` | `write`, `read` | Button → garden light, only at night |
 | [Times](#times) | `schedule` | `between`, `days`, `months`, `date`, `seasons` | | Blinds up at sunrise, weekdays only |
 | [Calendars and holidays](#calendars-and-holidays) | `calendar` | `calendar`, `holiday`, `schoolHoliday` | | Bin goes out tomorrow → reminder at 19:00 |
 | [House mode](#house-mode-variables) | `variable` | `variable` | `set` | Mode "sleep" → all lights off, blinds down |
@@ -185,6 +185,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 
 - [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`), dates, months and seasons
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
+- [Aggregates](#aggregates-several-gas): `min`/`max`/`avg`/`sum`/`count` over several GAs (coldest room, 2 of 3 rain sensors)
 - [Toggle a KNX light](#toggle-a-knx-light): one button, on and off, from the actuator's status object
 - [Combining conditions](#combining-conditions-any-not): `if.any` (or) and `if.not`
 - [Recent events](#recent-events-fired-seen): `if.seen` (motion within 10 minutes), `if.fired` (a rule ran recently)
@@ -338,9 +339,10 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` moon | `phase`: `new` | `first-quarter` | `full` | `last-quarter`. See [the moon](#aurora-and-the-iss). |
 | `when` busload | `above` (telegrams per second), `interface`, `window` (`10s`, 1s-60s), `event`: `start` (default) | `end`. See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
+| `when` aggregate | `gas` (2+), `interface`, `fn`: `min` | `max` | `avg` | `sum` | `count` (+ `match`), `value` / `above` / `below`, `for`. See [Aggregates](#aggregates-several-gas). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -456,6 +458,47 @@ when it's warmer than 25 °C inside". Every entry must hold; `value` is an exact
 - **Unknown state never matches:** a rule with an unknown `if.state` GA doesn't fire.
 - `interface` picks the interface the state is tracked on (default: the first one).
 - `/status` lists the values known for these GAs (`state`).
+
+### Aggregates (several GAs)
+
+One value from several group addresses: the coldest room, the mean of three wind sensors, "2 of 3 rain sensors
+say rain". As a condition and as a trigger:
+
+```yaml
+- name: Coldest room below 18 °C at 6:00 -> heating boost
+  when: { type: schedule, at: "06:00" }
+  if:
+    aggregate:
+      - { gas: [2/1/1, 2/1/2, 2/1/3, 2/1/4], fn: min, below: 18 }
+  then:
+    - { action: write, ga: 2/0/2, value: true }
+
+- name: Mean wind of three sensors above 50 km/h for 2 minutes -> awnings up
+  when: { type: aggregate, gas: [8/2/1, 8/2/2, 8/2/3], fn: avg, above: 50, for: 2m }
+  then:
+    - { action: write, ga: 3/2/1, value: false }
+
+- name: Rain, if at least 2 of 3 rain sensors agree -> roof windows closed
+  when: { type: aggregate, gas: [8/0/1, 8/0/2, 8/0/3], fn: count, match: true, above: 1 }
+  then:
+    - { action: write, ga: 2/3/2, value: false }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `gas` | at least two group addresses, all in `groupAddresses` (`interface`: default the first) |
+| `fn` | `min`, `max`, `avg`, `sum` (numbers), or `count`: how many have the value `match` (default: true / non-zero) |
+| `value` / `above` / `below` | what the result must be (required for `if.aggregate`) |
+| `for` (trigger) | the result must stay in range that long |
+
+- **Unknown values are left out**: the minimum of four rooms with one unknown is the minimum of three. With none
+  known, the result is unknown (the condition doesn't hold, the trigger waits). For `count`, unknown counts as
+  "doesn't match": a majority vote stays safe while a sensor is silent.
+- The trigger is checked on every write or response to one of the GAs, with the others' last known values. Like a
+  poll trigger: the first result is the baseline, it fires when the result enters the range (without
+  `value`/`above`/`below`: whenever it changes). `{{value}}`, `{{fn}}`, `{{known}}` (how many were known),
+  `{{source}}` (the GA that sent).
+- All GAs are read after each connect, so the values are there early (read flags needed, as for `if.state`).
 
 ### Toggle a KNX light
 
