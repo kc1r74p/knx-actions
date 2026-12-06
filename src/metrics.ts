@@ -73,6 +73,10 @@ export const metrics = {
   monitorChecks: reg(new Counter(`${P}_monitor_checks_total`, "Reachability monitor rounds by monitor and result (ok|fail).")),
   monitorEvents: reg(new Counter(`${P}_monitor_events_total`, "Reachability monitor state changes by monitor and event (down|up).")),
   aircraftFetches: reg(new Counter(`${P}_aircraft_fetches_total`, "ADS-B aircraft list fetches by result (ok|error).")),
+  renewableFetches: reg(new Counter(`${P}_renewable_fetches_total`, "Renewable share (energy-charts signal) fetches by result (ok|error).")),
+  spaceFetches: reg(new Counter(`${P}_space_fetches_total`, "Kp index / ISS fetches by result (ok|error).")),
+  quakeFetches: reg(new Counter(`${P}_earthquake_fetches_total`, "USGS earthquake feed fetches by result (ok|error).")),
+  warningFetches: reg(new Counter(`${P}_warning_fetches_total`, "Official warning fetches by source and result (ok|error).")),
   configReloads: reg(new Counter(`${P}_config_reloads_total`, "Config reloads by result (ok|error).")),
 };
 

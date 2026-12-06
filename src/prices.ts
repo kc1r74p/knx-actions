@@ -2,7 +2,7 @@
 // or Tibber (your tariff incl. fees, needs a token). Pure helpers pick the cheapest / most expensive block of time;
 // `PriceFeed` keeps the slots fresh. Prices are per kWh (EUR/MWh sources divided by 1000).
 
-import { parseDuration, type PricesConfig } from "./config";
+import { parseDuration, type PricesConfig, type RenewablesConfig } from "./config";
 import { resolveTime, type Location } from "./sun";
 import { metrics } from "./metrics";
 import { log } from "./log";
@@ -153,20 +153,24 @@ export async function fetchPrices(cfg: PricesConfig, io: PriceIO = defaultIO, no
 const RETRY_MS = 5 * 60_000;
 const KEEP_MS = 48 * HOUR;
 
-/** Keeps the price slots fresh: fetch at start and every `every`, retry after 5 min on failure. */
-export class PriceFeed {
+/**
+ * Keeps time slots of values fresh (prices, renewable share): fetch at start and every `every`, retry after 5 min
+ * on failure. New slots replace known ones from their first start on; slots older than 48 h are dropped.
+ */
+export class SlotFeed {
   slots: PriceSlot[] = [];
-  private at?: string;
-  private error?: string;
+  protected at?: string;
+  protected error?: string;
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
 
   constructor(
-    readonly cfg: PricesConfig,
-    private io: PriceIO = defaultIO,
+    private label: string,
+    private every: string,
+    private fetchSlots: () => Promise<PriceSlot[]>,
+    private counter: { inc(l: Record<string, string>): void },
   ) {}
 
-  /** New slots replace known ones from their first start on; slots older than 48 h are dropped. */
   merge(fresh: PriceSlot[], now = Date.now()) {
     const first = fresh[0]?.start ?? Infinity;
     this.slots = [...this.slots.filter((s) => s.start < first && s.end > now - KEEP_MS), ...fresh];
@@ -174,23 +178,23 @@ export class PriceFeed {
 
   async refresh(): Promise<boolean> {
     try {
-      const fresh = await fetchPrices(this.cfg, this.io);
-      if (!fresh.length) throw new Error("no prices in the response");
+      const fresh = await this.fetchSlots();
+      if (!fresh.length) throw new Error("no values in the response");
       this.merge(fresh);
       this.at = new Date().toISOString();
       this.error = undefined;
-      metrics.priceFetches.inc({ result: "ok" });
+      this.counter.inc({ result: "ok" });
       return true;
     } catch (e) {
       this.error = (e as Error).message;
-      metrics.priceFetches.inc({ result: "error" });
-      log.warn(`prices (${this.cfg.source}): fetch failed: ${this.error}`);
+      this.counter.inc({ result: "error" });
+      log.warn(`${this.label}: fetch failed: ${this.error}`);
       return false;
     }
   }
 
   start() {
-    const every = parseDuration(this.cfg.every ?? "1h")!;
+    const every = parseDuration(this.every)!;
     const tick = async () => {
       const ok = await this.refresh();
       if (!this.stopped) this.timer = setTimeout(tick, ok ? every : Math.min(every, RETRY_MS));
@@ -209,13 +213,40 @@ export class PriceFeed {
 
   status(now = Date.now()) {
     const last = this.slots[this.slots.length - 1];
-    return {
-      source: this.cfg.source,
-      ...(this.cfg.zone && { zone: this.cfg.zone }),
-      current: this.current(now),
-      knownUntil: last && new Date(last.end).toISOString(),
-      at: this.at,
-      ...(this.error && { error: this.error }),
-    };
+    return { current: this.current(now), knownUntil: last && new Date(last.end).toISOString(), at: this.at, ...(this.error && { error: this.error }) };
+  }
+}
+
+export class PriceFeed extends SlotFeed {
+  constructor(
+    readonly cfg: PricesConfig,
+    io: PriceIO = defaultIO,
+  ) {
+    super(`prices (${cfg.source})`, cfg.every ?? "1h", () => fetchPrices(cfg, io), metrics.priceFetches);
+  }
+
+  override status(now = Date.now()) {
+    return { source: this.cfg.source, ...(this.cfg.zone && { zone: this.cfg.zone }), ...super.status(now) };
+  }
+}
+
+/** energy-charts /signal: { unix_seconds, share (% renewable), signal } -> slots whose "price" is the share. */
+export function parseSignal(j: any): PriceSlot[] {
+  const t: unknown[] = Array.isArray(j?.unix_seconds) ? j.unix_seconds : [];
+  const p: unknown[] = Array.isArray(j?.share) ? j.share : [];
+  return withEnds(t.flatMap((s, i) => (typeof s === "number" && typeof p[i] === "number" ? [{ start: s * 1000, price: p[i] as number }] : [])));
+}
+
+/** Renewable share of the public grid per 15 minutes (today, forecast), from energy-charts. */
+export class RenewableFeed extends SlotFeed {
+  constructor(
+    readonly cfg: RenewablesConfig,
+    io: PriceIO = defaultIO,
+  ) {
+    super(`renewables (${cfg.country})`, cfg.every ?? "15m", async () => parseSignal(await io.fetch(`https://api.energy-charts.info/signal?country=${encodeURIComponent(cfg.country)}`)), metrics.renewableFetches);
+  }
+
+  override status(now = Date.now()) {
+    return { country: this.cfg.country, ...super.status(now) };
   }
 }

@@ -9,7 +9,10 @@ import { RuleEngine } from "./rules";
 import { Pollers } from "./poll";
 import { Presence } from "./presence";
 import { GridMonitor } from "./grid";
-import { PriceFeed } from "./prices";
+import { PriceFeed, RenewableFeed } from "./prices";
+import { SpaceFeed } from "./space";
+import { QuakeFeed } from "./quakes";
+import { WarningFeed } from "./warnings";
 import { WeatherFeed } from "./weather";
 import { Monitors } from "./monitor";
 import { AircraftFeed } from "./aircraft";
@@ -25,6 +28,10 @@ export interface Runtime {
   weather?: WeatherFeed;
   monitors?: Monitors;
   aircraft?: AircraftFeed;
+  renewables?: RenewableFeed;
+  space?: SpaceFeed;
+  earthquakes?: QuakeFeed;
+  warnings?: WarningFeed;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
 }
@@ -103,6 +110,17 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     new AircraftFeed(cfg.aircraft!, cfg.location, (list) => void shared.current().onAircraft(list)),
   );
 
+  const renewables = keepOrMake(prev?.renewables, !!cfg.renewables, same("renewables"), () => new RenewableFeed(cfg.renewables!));
+  const space = keepOrMake(prev?.space, !!cfg.space, same("space", "location"), () =>
+    new SpaceFeed(cfg.space!, cfg.location!, (values) => void shared.current().onSpace(values)),
+  );
+  const earthquakes = keepOrMake(prev?.earthquakes, !!cfg.earthquakes, same("earthquakes", "location"), () =>
+    new QuakeFeed(cfg.earthquakes!, cfg.location!, (list) => void shared.current().onQuakes(list)),
+  );
+  const warnings = keepOrMake(prev?.warnings, !!cfg.warnings, same("warnings", "location"), () =>
+    new WarningFeed(cfg.warnings!, cfg.location, (list) => void shared.current().onWarnings(list)),
+  );
+
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
     write: (...a) => hub.write(...a),
@@ -118,6 +136,9 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     prices: () => prices?.slots,
     weather: (field) => weather?.values[field],
     reachable: (name) => monitors?.isUp(name),
+    renewables: () => renewables?.slots,
+    space: (field) => space?.values[field],
+    warnings: () => warnings?.warnings,
     dryRun: cfg.dryRun === true,
   };
 
@@ -133,5 +154,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, fresh };
 }

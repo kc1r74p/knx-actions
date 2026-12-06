@@ -4,7 +4,7 @@
 //   "dawn" | "dusk"              civil twilight (sun 6° below horizon)
 //   "sunset-30m", "sunrise+1h"   with an offset (duration, see parseDuration)
 
-import { getTimes } from "suncalc";
+import { getPosition, getTimes } from "suncalc";
 import { parseDuration } from "./config";
 
 export interface Location {
@@ -57,4 +57,27 @@ const hhmmOf = (d: Date | null) =>
 export function sunToday(loc: Location, now = new Date()) {
   const t = sunTimes(now, loc);
   return Object.fromEntries(SUN_EVENTS.map((k) => [k, hhmmOf(t[k])]));
+}
+
+/** Where the sun is: azimuth in compass degrees (0 = N, 90 = E, 180 = S, 270 = W), elevation above the horizon. */
+export function sunPosition(at: Date, loc: Location): { azimuth: number; elevation: number } {
+  const p = getPosition(at, loc.latitude, loc.longitude);
+  const r1 = (n: number) => Math.round(n * 10) / 10;
+  return { azimuth: r1(((p.azimuth % 360) + 360) % 360), elevation: r1(p.altitude) };
+}
+
+/** Does the position match? azimuth [from, to] runs clockwise and may wrap north ([300, 30]). */
+export function sunMatches(
+  spec: { azimuth?: [number, number]; elevation?: { above?: number; below?: number } },
+  pos: { azimuth: number; elevation: number },
+): boolean {
+  if (spec.azimuth) {
+    const [from, to] = spec.azimuth;
+    const inside = from <= to ? pos.azimuth >= from && pos.azimuth <= to : pos.azimuth >= from || pos.azimuth <= to;
+    if (!inside) return false;
+  }
+  const e = spec.elevation;
+  if (e?.above !== undefined && !(pos.elevation > e.above)) return false;
+  if (e?.below !== undefined && !(pos.elevation < e.below)) return false;
+  return true;
 }
