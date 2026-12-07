@@ -81,6 +81,7 @@ export const metrics = {
   holidayFetches: reg(new Counter(`${P}_holiday_fetches_total`, "Public/school holiday fetches by result (ok|error).")),
   upsPolls: reg(new Counter(`${P}_ups_polls_total`, "NUT UPS polls by ups and result (ok|error).")),
   waterFetches: reg(new Counter(`${P}_water_fetches_total`, "Water gauge fetches by gauge and result (ok|error).")),
+  stockFetches: reg(new Counter(`${P}_stock_fetches_total`, "Stock quote fetches by symbol and result (ok|error).")),
   stateWrites: reg(new Counter(`${P}_state_writes_total`, "Saves of the variables file (STATE_PATH) by result (ok|error).")),
   mcpCalls: reg(new Counter(`${P}_mcp_calls_total`, "MCP tool calls by tool and result (ok|error|unauthorized).")),
   configReloads: reg(new Counter(`${P}_config_reloads_total`, "Config reloads by result (ok|error).")),

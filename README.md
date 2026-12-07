@@ -153,6 +153,7 @@ What each piece can be used for:
 | [Official warnings](#official-warnings) | `warning` | `warning` | | Thunderstorm warning → roof windows closed |
 | [Earthquakes](#earthquakes) | `earthquake` | | | Strong quake nearby → all lights on |
 | [River levels](#river-levels) | `water` | `water` | | Rhine above 7 m → basement pump on |
+| [Stocks](#stocks-and-indices) | `stock` | `stock` | | DAX down 3 % today → LED strip red |
 | [Aurora and the ISS](#aurora-and-the-iss) | `space` | `space` | | Aurora possible → push and a green light |
 | [Moon](#aurora-and-the-iss) | `moon` | `moon` | | Bright moon → path lights dimmer |
 | [Reachability](#reachability-internet-servers) | `reachable` | `reachable`, `unreachable` | | Internet down → LED strip red |
@@ -338,6 +339,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` limit | `event`: `start` (default) | `end` | `change`. See [Power limit](#power-limit-14a). |
 | `when` variable | `name`, `value` (optional). See [House mode](#house-mode-variables). |
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
+| `when` stock | `symbol` (a name from `stocks`), `field` (`price`, default, or `change` in % against the previous close), `value` / `above` / `below` + `for`, or `rise` / `drop` (number or `"3%"`) + `within`. See [Stocks](#stocks-and-indices). |
 | `when` ups | `ups`, `field` (`onBattery`, `battery.charge`, ...), `value` / `above` / `below`, `for`. See [UPS](#ups-nut). |
 | `when` calendar | `calendar`, `match`, `event`: `start` (default) | `end`, `offset` (`"-12h"`). See [Calendars](#calendars-and-holidays). |
 | `when` moon | `phase`: `new` | `first-quarter` | `full` | `last-quarter`. See [the moon](#aurora-and-the-iss). |
@@ -346,7 +348,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` aggregate | `gas` (2+), `interface`, `fn`: `min` | `max` | `avg` | `sum` | `count` (+ `match`), `value` / `above` / `below`, `for`. See [Aggregates](#aggregates-several-gas). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -354,6 +356,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
+| `stocks` | `symbols` (name → Yahoo Finance symbol: `AAPL`, `SAP.DE`, `"^GDAXI"`, `EURUSD=X`, `BTC-EUR`), `every` (`5m`, at least `1m`). See [Stocks](#stocks-and-indices). |
 | `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
 | `holidays` | `country`, `region`, `school`, `every` (`1d`). See [Calendars and holidays](#calendars-and-holidays). |
 | `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
@@ -765,6 +768,7 @@ still switches off if the meter stops sending or knx-actions is down. See [safet
 
 - Compares each new value with the lowest (`rise`) or highest (`drop`) value seen within `within`.
   `{{change}}` is the difference (negative for `drop`), `{{fromValue}}` the value it is measured from.
+- A percentage (`drop: "10%"`) is relative to that value; `{{changePercent}}` then holds the change in %.
 - The first value is the baseline. After firing, counting starts again from the current value; if conditions or a
   cooldown stop the rule, the values stay, so it fires on the next one that passes them.
 - Can't be combined with `value`/`above`/`below`, `increase` or `for`. Values that come rarely (every
@@ -1564,6 +1568,49 @@ rules:
   `{{name}}` (gauge), `{{field}}`, `{{value}}`. `if.water: [{ gauge, field?, value? | above? | below? }]`.
 - Gauges update every 15 minutes (some hourly); a shorter `every` doesn't help. Flood warnings come as
   [official warnings](#official-warnings) too.
+
+### Stocks and indices
+
+Quotes for stocks, indices, ETFs, currencies and crypto: the index crashed, a stock reached your target price,
+bitcoin jumped.
+
+```yaml
+stocks:
+  symbols:
+    dax: "^GDAXI"          # indices start with ^ (quote it): ^GSPC S&P 500, ^IXIC Nasdaq, ^STOXX50E
+    apple: AAPL            # other exchanges with a suffix: SAP.DE, VOW3.DE, NESN.SW
+    btc: BTC-EUR           # crypto, currencies: EURUSD=X
+  every: 5m
+
+rules:
+  - name: DAX down 3 % today -> LED strip red
+    when: { type: stock, symbol: dax, field: change, below: -3 }
+    then:
+      - { action: write, ga: 7/3/1, value: { red: 255, green: 0, blue: 0 }, dpt: "232.600" }
+
+  - name: Bitcoin dropped 5 % within an hour -> push
+    when: { type: stock, symbol: btc, drop: "5%", within: 1h }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "{{name}} {{value}} {{currency}} ({{changePercent}} %)" }
+
+  - name: Apple above 250 for 15 minutes
+    when: { type: stock, symbol: apple, above: 250, for: 15m }
+    then:
+      - { action: write, ga: 7/3/2, value: true }
+```
+
+- Data from Yahoo Finance's chart endpoint: no key, but unofficial (it can change or rate-limit) and delayed
+  up to ~15 minutes depending on the exchange. Look symbols up on finance.yahoo.com.
+- `field: price` (default) is in the symbol's currency; `field: change` is the change in % against the previous
+  close (the daily move you see in apps).
+- `value` / `above` / `below` work like a poll trigger: the first quote is the baseline, it fires when the value
+  enters the range; `for` waits.
+- `rise` / `drop` + `within`: fire when the value moved this much from the lowest (rise) or highest (drop) quote
+  within the window; a number is in the field's unit, `"3%"` is relative. Counting starts again after it fired.
+- Outside trading hours the price doesn't change, so nothing fires. Placeholders: `{{name}}`, `{{symbol}}`,
+  `{{field}}`, `{{value}}`, `{{currency}}`; rise/drop add `{{change}}`, `{{fromValue}}` and with `%`
+  `{{changePercent}}`. `if.stock: [{ symbol, field?, value? | above? | below? }]`.
+- Not for trading: delayed, unofficial data and no guarantees.
 
 ### Aurora and the ISS
 

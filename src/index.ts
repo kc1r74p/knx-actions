@@ -169,6 +169,7 @@ const statusBody = () => ({
   ...(rt.holidays && { holidays: rt.holidays.status() }),
   ...(rt.ups && { ups: rt.ups.status() }),
   ...(rt.water && { water: rt.water.status() }),
+  ...(rt.stocks && { stocks: rt.stocks.status() }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
@@ -243,6 +244,7 @@ const shutdown = async () => {
   rt.holidays?.stop();
   rt.ups?.stop();
   rt.water?.stop();
+  rt.stocks?.stop();
   rt.powerLimit?.stop();
   rt.engine.stop();
   server.stop();

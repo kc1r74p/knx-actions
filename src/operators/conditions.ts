@@ -33,7 +33,7 @@ export interface FeedLookups {
   firedAt?: (rule: string) => number | undefined;
   seenAt?: (key: string) => number | undefined;
   /** A value of a named source (a UPS); undefined when unknown. */
-  source?: (kind: "ups" | "water", name: string, field: string) => unknown;
+  source?: (kind: "ups" | "water" | "stock", name: string, field: string) => unknown;
   /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
   publicHoliday?: (day: string) => string | undefined;
   schoolHoliday?: (day: string) => string | undefined;
@@ -148,6 +148,12 @@ export function conditionFailure(
     const v = feeds?.source?.("water", g.gauge, f);
     if (v === undefined) return `water ${g.gauge} ${f} unknown`;
     if (!matchesValue(g, v)) return `water ${g.gauge} ${f} is ${JSON.stringify(v)} (want ${want(g)})`;
+  }
+  for (const q of c.stock ?? []) {
+    const f = q.field ?? "price";
+    const v = feeds?.source?.("stock", q.symbol, f);
+    if (v === undefined) return `stock ${q.symbol} ${f} unknown`;
+    if (!matchesValue(q, v)) return `stock ${q.symbol} ${f} is ${JSON.stringify(v)} (want ${want(q)})`;
   }
   if (c.calendar) {
     const list = feeds?.calendar?.(c.calendar.calendar);

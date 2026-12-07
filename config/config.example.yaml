@@ -138,6 +138,12 @@ water:
   gauges:
     rhine: { source: pegelonline, station: KÖLN }   # ea: England (station id), usgs: US (site number)
 
+# Optional: stock/index/crypto quotes (Yahoo Finance, no key, delayed) for "stock" triggers / if.stock.
+stocks:
+  symbols:
+    dax: "^GDAXI"          # indices start with ^ (quote it); stocks: AAPL, SAP.DE; crypto: BTC-EUR
+  # every: 5m
+
 # Optional: calendars (ICS links) for "calendar" triggers / if.calendar, and holidays for if.holiday / if.schoolHoliday.
 calendars:
   bins: { url: "webcal://example-town.de/waste/12345.ics", every: 6h }   # Nextcloud: .../calendars/me/family/?export
@@ -566,6 +572,11 @@ rules:
     when: { type: water, gauge: rhine, above: 700 }     # field: trend for -1/0/1
     then:
       - { action: webhook, url: *ntfy, body: "{{name}} at {{value}} cm" }
+
+  - name: DAX dropped 3 % within a day - push           # rise/drop: a number (index points) or "3%"
+    when: { type: stock, symbol: dax, drop: "3%", within: 1d }   # or field: change, below: -3 (vs. yesterday's close)
+    then:
+      - { action: webhook, url: *ntfy, body: "{{name}} at {{value}} ({{changePercent}} %)" }
 
   # --- Calendars and holidays (top-level "calendars" / "holidays") ---
 
