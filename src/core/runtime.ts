@@ -20,6 +20,7 @@ import { CalendarFeed } from "../feeds/calendar";
 import { HolidayFeed } from "../feeds/holidays";
 import { UpsMonitor } from "../integrations/ups";
 import { WaterFeed } from "../feeds/water";
+import { StockFeed } from "../feeds/stocks";
 import type { Variables } from "./variables";
 import { PowerLimit } from "../monitors/powerlimit";
 
@@ -42,6 +43,7 @@ export interface Runtime {
   holidays?: HolidayFeed;
   ups?: UpsMonitor;
   water?: WaterFeed;
+  stocks?: StockFeed;
   powerLimit?: PowerLimit;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
@@ -159,6 +161,8 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const water = keepOrMake(prev?.water, !!cfg.water, same("water"), () => new WaterFeed(cfg.water!, (gauge, values) => void shared.current().onSource("water", gauge, values)));
 
+  const stocks = keepOrMake(prev?.stocks, !!cfg.stocks, same("stocks"), () => new StockFeed(cfg.stocks!, (name, values) => void shared.current().onSource("stock", name, values)));
+
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
   const ctx: ActionContext = {
@@ -186,7 +190,8 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
       if (!shared.variables) throw new Error("variables not configured");
       shared.variables.set(name, value);
     },
-    source: (kind, name, field) => (kind === "ups" ? ups?.values.get(name)?.[field] : water?.readings.get(name)?.[field as "level"]),
+    source: (kind, name, field) =>
+      kind === "ups" ? ups?.values.get(name)?.[field] : kind === "stock" ? stocks?.quotes.get(name)?.[field as "price"] : water?.readings.get(name)?.[field as "level"],
     publicHoliday: (day) => holidays?.publicHoliday(day),
     schoolHoliday: (day) => holidays?.schoolHoliday(day),
     dryRun: cfg.dryRun === true,
@@ -204,5 +209,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, powerLimit, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, powerLimit, fresh };
 }

@@ -8,7 +8,7 @@ import type { AircraftFeed } from "../feeds/aircraft";
 import type { Rule } from "./config";
 
 export const SIMULATE_HELP =
-  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
+  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
 
 export interface SimulateDeps {
   engine: RuleEngine; // the live engine; it is copied, never changed
@@ -38,6 +38,7 @@ export async function simulate(body: any, deps: SimulateDeps, rules?: Rule[]): P
     run = e.onLimit({ kind: "limit", event: b.limit ? "start" : "end", ...(b.limit && { limit: typeof b.watts === "number" ? b.watts : 4200 }), failsafe: false });
   else if (typeof b?.variable === "string" && b.value !== undefined) run = e.onVariable(b.variable, b.value, deps.variable?.(b.variable));
   else if (typeof b?.gauge === "string" && typeof b.level === "number") run = e.onSource("water", b.gauge, { level: b.level });
+  else if (typeof b?.stock === "string" && b.values && typeof b.values === "object") run = e.onSource("stock", b.stock, b.values);
   else if (Array.isArray(b?.warnings))
     run = e.onWarnings(b.warnings.map((w: any, i: number) => ({ id: `sim-${i}`, source: "nws", severity: "severe", event: "Simulated warning", headline: "Simulated warning", ...w })));
   else if (Array.isArray(b?.earthquakes))

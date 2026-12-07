@@ -75,9 +75,9 @@ export interface Tracking {
   increase?: number | IncreaseRange;
   since?: { ga: string; interface?: string; value?: unknown };
   for?: string;
-  /** Rate of change: fire when the value rose (rise) or fell (drop) by at least this much within `within`. */
-  rise?: number;
-  drop?: number;
+  /** Rate of change: fire when the value rose (rise) or fell (drop) by at least this much within `within`; "3%" = relative. */
+  rise?: number | string;
+  drop?: number | string;
   within?: string;
 }
 
@@ -335,6 +335,24 @@ export interface WaterTrigger extends Pick<Tracking, "for"> {
   below?: number;
 }
 
+/** A quote of a symbol (top-level `stocks`): price, or change in % against the previous close. Fires like a poll trigger; rise/drop also work. */
+export interface StockTrigger extends Pick<Tracking, "for" | "rise" | "drop" | "within"> {
+  type: "stock";
+  symbol: string; // name in stocks.symbols
+  field?: "price" | "change"; // default price
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+export interface StockCondition {
+  symbol: string;
+  field?: "price" | "change";
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
 export interface WaterCondition {
   gauge: string;
   field?: "level" | "trend";
@@ -366,6 +384,7 @@ export type Trigger =
   | AggregateTrigger
   | LimitTrigger
   | VariableTrigger
+  | StockTrigger
   | WaterTrigger
   | UpsTrigger
   | CalendarTrigger
@@ -426,6 +445,7 @@ export interface Conditions {
   calendar?: { calendar: string; match?: string }; // an event of that calendar is on now
   ups?: UpsCondition[]; // UPS values (top-level `ups`)
   water?: WaterCondition[]; // gauge levels (top-level `water`)
+  stock?: StockCondition[]; // quotes (top-level `stocks`)
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
   limited?: boolean; // the grid operator's power limit is active (top-level `powerLimit`)
@@ -722,6 +742,12 @@ export interface WaterGauge {
   station: string;
 }
 
+/** Quotes from Yahoo Finance: name → symbol (AAPL, SAP.DE, ^GDAXI, EURUSD=X, BTC-EUR). */
+export interface StocksConfig {
+  symbols: Record<string, string>;
+  every?: string; // default "5m"
+}
+
 export interface WaterConfig {
   gauges: Record<string, WaterGauge>;
   every?: string; // default "15m"
@@ -777,6 +803,7 @@ export interface Config {
   holidays?: HolidaysConfig;
   ups?: Record<string, UpsConfig>;
   water?: WaterConfig;
+  stocks?: StocksConfig;
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
   rules: Rule[];
@@ -917,6 +944,18 @@ function checkIncrease(i: unknown, err: (m: string) => void) {
   if (r.max !== undefined && !(typeof r.max === "number" && typeof r.min === "number" && r.max > r.min)) err("increase.max must be a number above increase.min");
 }
 
+/** "3%" → { pct: 3 }, 2 → { abs: 2 }; undefined when invalid. */
+export function rateAmount(v: unknown): { abs?: number; pct?: number } | undefined {
+  if (typeof v === "number") return v > 0 ? { abs: v } : undefined;
+  const m = typeof v === "string" ? /^\s*(\d+(?:\.\d+)?)\s*%\s*$/.exec(v) : null;
+  return m && Number(m[1]) > 0 ? { pct: Number(m[1]) } : undefined;
+}
+
+function checkRate(t: Pick<Tracking, "rise" | "drop" | "within">, err: (m: string) => void) {
+  for (const k of ["rise", "drop"] as const) if (t[k] !== undefined && !rateAmount(t[k])) err(`${k} must be a number > 0 (e.g. 2) or a percentage (e.g. "3%")`);
+  if (!((parseDuration(t.within ?? "") ?? 0) >= 1000)) err('rise/drop need "within", a duration like "5m"');
+}
+
 function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => void) {
   const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
   const tracked = t.increase !== undefined || t.for !== undefined || isRate(t);
@@ -924,8 +963,7 @@ function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => 
   if (tracked && t.type === "mqtt" && /[+#]/.test(t.topic ?? "")) err("increase/for/rise/drop need a single source: a topic without + or #");
   if (isRate(t)) {
     if (t.rise !== undefined && t.drop !== undefined) err("give rise or drop, not both (two rules for both directions)");
-    for (const k of ["rise", "drop"] as const) if (t[k] !== undefined && !(typeof t[k] === "number" && t[k] > 0)) err(`${k} must be a number > 0, e.g. 2 (°C)`);
-    if (!((parseDuration(t.within ?? "") ?? 0) >= 1000)) err('rise/drop need "within", a duration like "5m"');
+    checkRate(t, err);
     if (hasCond || t.increase !== undefined || t.for !== undefined) err("rise/drop can't be combined with value/above/below, increase or for");
     if (t.type === "weather" || t.type === "space") err(`${t.type} triggers don't support rise/drop`);
   } else if (t.within !== undefined) err("within only works together with rise or drop");
@@ -1204,6 +1242,19 @@ export function validate(cfg: Config): Config {
     if (!((parseDuration(w?.every ?? "15m") ?? 0) >= 5 * 60_000)) errs.push('water.every must be a duration of at least 5m, like "15m"');
   }
 
+  const stockNames = new Set<string>();
+  if (cfg.stocks !== undefined) {
+    const st = cfg.stocks;
+    if (!st?.symbols || typeof st.symbols !== "object" || Array.isArray(st.symbols) || !Object.keys(st.symbols).length)
+      errs.push('stocks.symbols needs at least one symbol, like { dax: "^GDAXI", apple: AAPL }');
+    else
+      for (const [name, sym] of Object.entries(st.symbols)) {
+        stockNames.add(name);
+        if (!(typeof sym === "string" && sym.trim())) errs.push(`stocks.symbols.${name} must be a Yahoo Finance symbol like AAPL, SAP.DE, "^GDAXI" or BTC-EUR`);
+      }
+    if (!((parseDuration(st?.every ?? "5m") ?? 0) >= 60_000)) errs.push('stocks.every must be a duration of at least 1m, like "5m"');
+  }
+
   const vars = (cfg.variables && typeof cfg.variables === "object" && !Array.isArray(cfg.variables) ? cfg.variables : {}) as Record<string, VariableConfig>;
   const scalar = (v: unknown) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
   if (cfg.variables !== undefined) {
@@ -1445,6 +1496,17 @@ export function validate(cfg: Config): Config {
           if (c) checkMatch(c, `if.water ${c.gauge}`, (m) => errs.push(`${where}: ${m}`));
         }
     }
+    if (cond.stock !== undefined) {
+      if (!cfg.stocks) errs.push(`${where}: if.stock needs the top-level "stocks" config`);
+      if (!Array.isArray(cond.stock)) errs.push(`${where}: if.stock must be a list like [{ symbol: dax, field: change, below: -2 }]`);
+      else
+        for (const c of cond.stock) {
+          if (!c || !stockNames.has(c.symbol)) errs.push(`${where}: if.stock: unknown symbol "${c?.symbol}"`);
+          else if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${where}: if.stock ${c.symbol} needs value, above or below`);
+          if (c?.field !== undefined && c.field !== "price" && c.field !== "change") errs.push(`${where}: if.stock field must be price or change`);
+          if (c) checkMatch(c, `if.stock ${c.symbol}`, (m) => errs.push(`${where}: ${m}`));
+        }
+    }
     if (cond.ups !== undefined) {
       if (!cfg.ups) errs.push(`${where}: if.ups needs the top-level "ups" config`);
       if (!Array.isArray(cond.ups)) errs.push(`${where}: if.ups must be a list like [{ ups: main, field: onBattery, value: true }]`);
@@ -1651,6 +1713,23 @@ export function validate(cfg: Config): Config {
       if (!cfg.variables) errs.push(`${where}: variable trigger needs the top-level "variables" config`);
       else if (!(r.when.name in vars)) errs.push(`${where}: unknown variable "${r.when.name}" (not in variables)`);
       else if (r.when.value !== undefined) checkVarValue(r.when.name, r.when.value, where);
+    }
+    if (r.when?.type === "stock") {
+      const w = r.when;
+      if (!cfg.stocks) errs.push(`${where}: stock trigger needs the top-level "stocks" config`);
+      else if (!stockNames.has(w.symbol)) errs.push(`${where}: unknown symbol "${w.symbol}" (not in stocks.symbols)`);
+      if (w.field !== undefined && w.field !== "price" && w.field !== "change") errs.push(`${where}: stock field must be price or change`);
+      checkMatch(w, "stock", (m) => errs.push(`${where}: ${m}`));
+      const hasCond = w.value !== undefined || w.above !== undefined || w.below !== undefined;
+      if (isRate(w)) {
+        if (w.rise !== undefined && w.drop !== undefined) errs.push(`${where}: give rise or drop, not both (two rules for both directions)`);
+        checkRate(w, (m) => errs.push(`${where}: ${m}`));
+        if (hasCond || w.for !== undefined) errs.push(`${where}: rise/drop can't be combined with value/above/below or for`);
+      } else {
+        if (w.within !== undefined) errs.push(`${where}: within only works together with rise or drop`);
+        if (!hasCond) errs.push(`${where}: stock trigger needs value, above, below, rise or drop`);
+      }
+      if (w.for !== undefined && !parseDuration(w.for)) errs.push(`${where}: for must be a duration like "1h"`);
     }
     if (r.when?.type === "water") {
       const w = r.when;

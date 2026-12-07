@@ -11,6 +11,7 @@ import {
   increaseRange,
   isPollTrigger,
   isRate,
+  rateAmount,
   conditionBlocks,
   isValueTrigger,
   parseDuration,
@@ -24,6 +25,7 @@ import {
   type SilentTrigger,
   type ValueTrigger,
   type WeatherTrigger,
+  type Tracking,
 } from "./config";
 import { topicMatches } from "../integrations/mqtt";
 import { lookup } from "./template";
@@ -343,7 +345,7 @@ export class RuleEngine {
    * rise/drop: fire when the value is at least `rise` above the lowest (or `drop` below the highest) value seen
    * within `within`. The first value is the baseline; after firing, counting starts again from the current value.
    */
-  private rate(r: Rule, w: ValueTrigger, v: unknown, ev: TriggerEvent, now: number): TriggerEvent | null {
+  private rate(r: Rule, w: Pick<Tracking, "rise" | "drop" | "within">, v: unknown, ev: TriggerEvent, now: number): TriggerEvent | null {
     if (typeof v !== "number") return null;
     const t = this.track(r);
     const win = parseDuration(w.within!)!;
@@ -353,12 +355,16 @@ export class RuleEngine {
     const vals = s.map((x) => x.v);
     const from = w.rise !== undefined ? Math.min(...vals) : Math.max(...vals);
     const change = round(v - from);
-    const need = w.rise ?? w.drop!;
-    if (Math.abs(change) < need || (w.rise !== undefined ? change < 0 : change > 0)) {
-      this.note(r, `${w.rise !== undefined ? "rise" : "drop"} ${round(Math.abs(change))} of ${need} within ${w.within}`, ev);
+    const amount = rateAmount(w.rise ?? w.drop)!;
+    // "3%": relative to the starting point (no percentage from 0)
+    const moved = amount.pct !== undefined ? (from === 0 ? 0 : (Math.abs(change) / Math.abs(from)) * 100) : Math.abs(change);
+    const need = amount.pct ?? amount.abs!;
+    const unit = amount.pct !== undefined ? "%" : "";
+    if (moved < need || (w.rise !== undefined ? change < 0 : change > 0)) {
+      this.note(r, `${w.rise !== undefined ? "rise" : "drop"} ${round(moved)}${unit} of ${need}${unit} within ${w.within}`, ev);
       return null;
     }
-    return { ...ev, change, fromValue: from };
+    return { ...ev, change, fromValue: from, ...(amount.pct !== undefined && { changePercent: round((change / Math.abs(from)) * 100) }) };
   }
 
   /** After a rule with `increase` fired: the current value is the new starting point (rise/drop: the only sample). */
@@ -393,7 +399,7 @@ export class RuleEngine {
     }
     if (!this.acquire(r, now, ev)) return false;
     this.firedAt.set(r.name, now.getTime());
-    if (isValueTrigger(r.when) && (r.when.increase !== undefined || isRate(r.when))) this.moveBaseline(r);
+    if ((isValueTrigger(r.when) && r.when.increase !== undefined) || isRate(r.when as Tracking)) this.moveBaseline(r);
     return true;
   }
 
@@ -801,19 +807,24 @@ export class RuleEngine {
     await Promise.all(runs);
   }
 
-  /** Fresh values of a named source (a UPS): its rules fire on edges like poll triggers (first values = baseline). */
-  async onSource(kind: "ups" | "water", name: string, values: Record<string, unknown>, now = new Date()) {
+  /** Fresh values of a named source (UPS, gauge, stock): its rules fire on edges like poll triggers (first values = baseline); rise/drop on stocks. */
+  async onSource(kind: "ups" | "water" | "stock", name: string, values: Record<string, unknown>, now = new Date()) {
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
       const w = r.when;
-      if (w.type !== kind || (w.type === "ups" ? w.ups : w.type === "water" ? w.gauge : undefined) !== name) continue;
-      const field = w.type === "ups" ? w.field : w.type === "water" ? (w.field ?? "level") : "";
+      if (w.type !== kind || (w.type === "ups" ? w.ups : w.type === "water" ? w.gauge : w.type === "stock" ? w.symbol : undefined) !== name) continue;
+      const field = w.type === "ups" ? w.field : w.type === "water" ? (w.field ?? "level") : w.type === "stock" ? (w.field ?? "price") : "";
       const v = values[field];
       if (v === undefined) continue;
+      if (w.type === "stock" && isRate(w)) {
+        const fireEv = this.rate(r, w, v, { kind, name, field, value: v, ...extras(values) }, now.getTime());
+        if (fireEv && this.hit(r, now, fireEv)) runs.push(this.fire(r, fireEv));
+        continue;
+      }
       const prev = this.weatherStates.get(r.name) ?? { known: false, matched: false };
       const step = pollStep(w as unknown as WeatherTrigger, prev, v, now.getTime());
       this.weatherStates.set(r.name, step.state);
-      const ev: SourceEvent = { kind, name, field, value: v };
+      const ev: SourceEvent = { kind, name, field, value: v, ...(kind === "stock" && extras(values)) };
       if (!step.fire) {
         if (!prev.known) this.note(r, `baseline ${j(v)}`, ev);
         continue;
@@ -1005,4 +1016,9 @@ export function startScheduler(fn: (now: Date) => void) {
       fn(now);
     }
   }, 1000);
+}
+
+/** Stock quotes carry symbol and currency into the event (`{{symbol}}`, `{{currency}}`). */
+function extras(values: Record<string, unknown>) {
+  return { ...(typeof values.symbol === "string" && { symbol: values.symbol }), ...(typeof values.currency === "string" && { currency: values.currency }) };
 }

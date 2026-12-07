@@ -124,10 +124,12 @@ export interface CalendarEvent {
 
 /** A ups (or other named source) trigger fired. */
 export interface SourceEvent {
-  kind: "ups" | "water";
-  name: string; // the UPS or gauge
+  kind: "ups" | "water" | "stock";
+  name: string; // the UPS, gauge or stock
   field: string;
   value: unknown;
+  symbol?: string; // stock: the Yahoo symbol
+  currency?: string; // stock
 }
 
 /** A variable changed. */
