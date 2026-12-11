@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -262,6 +262,37 @@ export const DEFS: Record<string, KeyNode> = {
    "every": null
   }
  },
+ "WebhookConfig": {
+  "keys": {
+   "token": null
+  }
+ },
+ "RssFeedConfig": {
+  "keys": {
+   "url": null,
+   "every": null
+  }
+ },
+ "DeparturesConfig": {
+  "keys": {
+   "provider": null,
+   "url": null,
+   "every": null,
+   "stops": {
+    "values": {
+     "ref": "DepartureWatch"
+    }
+   }
+  }
+ },
+ "DepartureWatch": {
+  "keys": {
+   "stop": null,
+   "line": null,
+   "direction": null,
+   "walk": null
+  }
+ },
  "VariableConfig": {
   "keys": {
    "values": {
@@ -309,6 +340,15 @@ export const DEFS: Record<string, KeyNode> = {
  "Trigger": {
   "tag": "type",
   "variants": {
+   "webhook": {
+    "ref": "WebhookTrigger"
+   },
+   "rss": {
+    "ref": "RssTrigger"
+   },
+   "departure": {
+    "ref": "DepartureTrigger"
+   },
    "aggregate": {
     "ref": "AggregateTrigger"
    },
@@ -387,6 +427,34 @@ export const DEFS: Record<string, KeyNode> = {
    "reachable": {
     "ref": "ReachableTrigger"
    }
+  }
+ },
+ "WebhookTrigger": {
+  "keys": {
+   "type": null,
+   "hook": null,
+   "path": null,
+   "value": null,
+   "above": null,
+   "below": null
+  }
+ },
+ "RssTrigger": {
+  "keys": {
+   "type": null,
+   "feed": null,
+   "match": null
+  }
+ },
+ "DepartureTrigger": {
+  "keys": {
+   "type": null,
+   "stop": null,
+   "field": null,
+   "value": null,
+   "above": null,
+   "below": null,
+   "for": null
   }
  },
  "AggregateTrigger": {

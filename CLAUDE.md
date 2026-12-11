@@ -21,7 +21,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `core/` – config, rule engine, events, actions, runtime (reload), variables, template, trace, metrics, log.
 - `operators/` – pure matching and condition logic (`match.ts`, `conditions.ts`), time specs / sun / moon (`sun.ts`). No IO.
 - `integrations/` – devices and protocols: KNX, MQTT, Modbus/SunSpec, http/modbus polling, Hue, WLED, Wake-on-LAN, NUT (UPS).
-- `feeds/` – data from the internet: prices/renewables, weather, warnings, earthquakes, space, aircraft, calendars, holidays, water, stocks.
+- `feeds/` – data from the internet: prices/renewables, weather, warnings, earthquakes, space, aircraft, calendars, holidays, water, stocks, departures, rss.
 - `monitors/` – local state machines with their own timers: grid, presence, reachability, power limit.
 
 - `src/core/config.ts` – config types, `parseConfig()` (YAML via built-in `Bun.YAML`, or JSON by extension), `validate()`, `parseDuration()`. All config errors are caught here at startup.
@@ -70,6 +70,12 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   `WaterFeed`. Both deliver to `RuleEngine.onSource()` (edges via `pollStep()`, `if.ups`/`if.water` via `ctx.source`).
 - `src/feeds/stocks.ts` – Yahoo Finance chart endpoint (no key, unofficial): `parseYahoo()` → price, change % vs previous close;
   `StockFeed` → `RuleEngine.onSource("stock")`, which also runs `rate()` for rise/drop. rise/drop accept `"3%"` everywhere (`rateAmount()`).
+- `src/feeds/departures.ts` (MOTIS/Transitous default, or hafas-rest-api; `nextDeparture()` by line/direction/walk; User-Agent = project URL, never user data)
+  → `RuleEngine.onSource("departure")`; its events carry all values (`extras()`). `src/feeds/rss.ts`: tolerant
+  RSS/Atom extractor (no XML lib), first fetch = baseline, seen ids per feed → `RuleEngine.onRss()`.
+- `src/core/hooks.ts` – incoming webhooks `POST /hooks/<name>` (`handleWebhook()`): per-hook token (Bearer or `?token=`,
+  timing-safe; unknown hook = 401 too, empty metric label), JSON/form/text body ≤ 64 KB, 202 then `RuleEngine.onWebhook()`.
+  Not to be confused with the outgoing `webhook` action (`actions.ts`, tests in `webhook.test.ts`).
 - `src/core/variables.ts` – `Variables` (house mode etc.): owned by index.ts (outlives reloads, `Shared.variables`), saved
   atomically to `STATE_PATH`; `set` action, `if.variable`, `RuleEngine.onVariable()`.
 - `src/monitors/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT

@@ -144,6 +144,21 @@ stocks:
     dax: "^GDAXI"          # indices start with ^ (quote it); stocks: AAPL, SAP.DE; crypto: BTC-EUR
   # every: 5m
 
+# Optional: incoming webhooks for "webhook" triggers: POST /hooks/<name> with the token (Bearer header or ?token=).
+webhooks:
+  phone: { token: "${PHONE_TOKEN}" }      # at least 16 characters: openssl rand -hex 32
+
+# Optional: RSS/Atom feeds for "rss" triggers (new items; the first fetch after a start is the baseline).
+rss:
+  bun: { url: "https://github.com/oven-sh/bun/releases.atom", every: 1h }   # every: default 15m, at least 5m
+
+# Optional: public transport departures for "departure" triggers. Default: Transitous (open data, most of Europe);
+# provider: hafas + url: a transport.rest-style API, e.g. https://v6.vbb.transport.rest
+departures:
+  stops:
+    work: { stop: "de-VBB_de:11000:900003201::5", line: S5, direction: Spandau, walk: 6m }   # walk: skip what you can't reach
+  # every: 2m                                    # at least 1m
+
 # Optional: calendars (ICS links) for "calendar" triggers / if.calendar, and holidays for if.holiday / if.schoolHoliday.
 calendars:
   bins: { url: "webcal://example-town.de/waste/12345.ics", every: 6h }   # Nextcloud: .../calendars/me/family/?export
@@ -577,6 +592,24 @@ rules:
     when: { type: stock, symbol: dax, drop: "3%", within: 1d }   # or field: change, below: -3 (vs. yesterday's close)
     then:
       - { action: webhook, url: *ntfy, body: "{{name}} at {{value}} ({{changePercent}} %)" }
+
+  # --- Webhooks in, news, departures (top-level "webhooks", "rss", "departures") ---
+
+  - name: Phone shortcut "Leaving" - house mode away    # curl -X POST -H "Authorization: Bearer $PHONE_TOKEN" -d '{"mode":"away"}' http://host:8080/hooks/phone
+    when: { type: webhook, hook: phone, path: mode, value: away }   # without path/value: every call fires
+    then:
+      - { action: set, variable: mode, value: away }
+
+  - name: New Bun release - push
+    when: { type: rss, feed: bun }                      # match: "text" to filter by title/summary
+    then:
+      - { action: webhook, url: *ntfy, body: "{{title}}: {{link}}" }
+
+  - name: Train more than 5 minutes late - push         # field: delay (default), cancelled or in (minutes left)
+    when: { type: departure, stop: work, above: 5 }
+    if: { days: [mon, tue, wed, thu, fri], between: ["06:30", "08:30"] }
+    then:
+      - { action: webhook, url: *ntfy, body: "{{line}} to {{direction}} +{{value}} min, leaves {{departs}}" }
 
   # --- Calendars and holidays (top-level "calendars" / "holidays") ---
 
