@@ -1,0 +1,57 @@
+# knx-actions dashboard for Home Assistant (core cards only), needs the package knx-actions.yaml.
+# Settings -> Dashboards -> Add dashboard -> open it -> ... -> Edit dashboard -> ... -> Raw configuration editor,
+# paste this file. Entity ids follow the sensor names in the package.
+
+title: knx-actions
+views:
+  - title: knx-actions
+    path: knx-actions
+    icon: mdi:robot
+    cards:
+      - type: entities
+        title: Status
+        entities:
+          - entity: binary_sensor.knx_actions_online
+            name: Online
+          - entity: sensor.knx_actions_version
+            name: Version
+          - entity: binary_sensor.knx_actions_knx_connected
+            name: KNX
+          - entity: binary_sensor.knx_actions_mqtt_connected
+            name: MQTT
+          - entity: binary_sensor.knx_actions_dry_run
+            name: Dry run
+          - entity: binary_sensor.knx_actions_grid_up
+            name: Grid
+
+      - type: glance
+        title: Rules
+        entities:
+          - entity: sensor.knx_actions_rules
+            name: Enabled
+          - entity: sensor.knx_actions_rules_running
+            name: Running
+          - entity: sensor.knx_actions_poll_errors
+            name: Poll errors
+
+      - type: history-graph
+        title: Last 24 hours
+        hours_to_show: 24
+        entities:
+          - entity: binary_sensor.knx_actions_online
+          - entity: binary_sensor.knx_actions_knx_connected
+          - entity: binary_sensor.knx_actions_grid_up
+          - entity: sensor.knx_actions_poll_errors
+
+      - type: markdown
+        title: Rule list
+        content: |
+          | Rule | Trigger | Last fired | Poll |
+          |---|---|---|---|
+          {% for r in state_attr('sensor.knx_actions_rules', 'rules') or [] -%}
+          {%- set name = r.name if r.enabled else '~~' ~ r.name ~ '~~' -%}
+          {%- set flags = (' ▶' if r.running is defined else '') ~ (' ⏳ ' ~ r.lockedForSeconds ~ ' s' if r.lockedForSeconds is defined else '') -%}
+          {%- set poll = ('⚠ ' ~ r.poll.error) if (r.poll is defined and r.poll.error is defined)
+               else (((r.poll.value if r.poll.value is string else r.poll.value | tojson))[:40] if (r.poll is defined and r.poll.value is defined) else '') -%}
+          | {{ name }}{{ flags }} | {{ r.trigger }} | {{ relative_time(as_datetime(r.lastFired)) ~ ' ago' if r.lastFired is defined else '–' }} | {{ poll | replace('|', '/') }} |
+          {% endfor %}

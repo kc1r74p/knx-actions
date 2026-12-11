@@ -10,7 +10,8 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "licenses": "bun scripts/check-licenses.ts",
-    "hue": "bun src/integrations/hue-cli.ts"
+    "hue": "bun src/integrations/hue-cli.ts",
+    "dashboards": "bun dashboards/generate.ts"
   },
   "dependencies": {
     "knxultimate": "^6.4.4",

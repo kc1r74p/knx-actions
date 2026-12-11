@@ -174,17 +174,23 @@ const statusBody = () => ({
   ...(rt.config.variables && { variables: variables.status() }),
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
   ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
-  rules: rt.config.rules.map((r) => ({
+  rules: rulesStatus(),
+});
+
+const rulesStatus = () => {
+  const fired = rt.engine.lastFired();
+  return rt.config.rules.map((r) => ({
     name: r.name,
     enabled: r.enabled !== false,
     trigger: r.when.type,
+    lastFired: fired[r.name] === undefined ? undefined : new Date(fired[r.name]!).toISOString(), // since start (in memory)
     cooldown: r.cooldown,
     lockedForSeconds: Math.ceil((rt.engine.locks()[r.name] ?? 0) / 1000) || undefined,
     running: rt.engine.runs()[r.name],
     tracking: rt.engine.tracking()[r.name],
     poll: rt.pollers.status.get(r.name),
-  })),
-});
+  }));
+};
 
 const simulateDeps = () => ({ defaultInterface: hub.defaultInterface, variable: (n: string) => variables.get(n), aircraft: rt.aircraft });
 const mcpDeps: McpDeps = {
