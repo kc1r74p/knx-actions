@@ -24,12 +24,24 @@ describe("point tables", () => {
     expect(float.get("W")!.offset).toBe(26);
     expect(float.get("TotWhImp")!.offset).toBe(66);
   });
+  test("storage int layout (model 124, length 24), no float variant", () => {
+    const { int, float } = FAMILIES.storage.points;
+    expect(int.get("WChaMax")).toEqual({ name: "WChaMax", offset: 0, kind: "u16", sf: 16 });
+    expect(int.get("ChaState")).toEqual({ name: "ChaState", offset: 6, kind: "u16", sf: 20 });
+    expect(int.get("ChaSt")).toMatchObject({ offset: 9, kind: "enum16", sf: undefined });
+    expect(int.get("InWRte")).toMatchObject({ offset: 11, kind: "i16", sf: 23 });
+    expect(int.get("ChaGriSet")!.offset).toBe(15);
+    expect(Math.max(...[...int.values()].map((p) => (p.sf ?? 0) + 1))).toBe(24);
+    expect(FAMILIES.storage.float).toEqual([]);
+    expect(float.size).toBe(int.size); // derived, unused
+  });
   test("parsePoint: default inverter, family prefix, case-insensitive", () => {
     expect(parsePoint("W")).toMatchObject({ family: { name: "inverter" }, point: "W" });
     expect(parsePoint("meter.totwhimp")).toMatchObject({ family: { name: "meter" }, point: "TotWhImp" });
     expect(parsePoint("dcw")?.point).toBe("DCW");
     expect(parsePoint("Nope")).toBeNull();
     expect(parsePoint("battery.W")).toBeNull();
+    expect(parsePoint("storage.chastate")).toMatchObject({ family: { name: "storage" }, point: "ChaState" });
   });
 });
 
@@ -88,6 +100,18 @@ afterAll(() => server.close());
 }
 // unit 2: map at register 0, no meter
 put(2, 0, [0x5375, 0x6e53, 1, 2, 0, 0, 101, 50, ...new Array(12).fill(0), 500, 0, ...new Array(36).fill(0), 0xffff, 0]);
+// unit 4: hybrid inverter 103 + storage 124 (Fronius GEN24 style)
+{
+  const stor = new Array(24).fill(0);
+  stor[0] = 5000; // WChaMax
+  stor[6] = 875; // ChaState
+  stor[20] = -1; // ChaState_SF -> 87.5 %
+  stor[8] = 0xffff; // InBatV not implemented
+  stor[9] = 4; // ChaSt: charging
+  stor[11] = -250; // InWRte
+  stor[23] = -1; // InOutWRte_SF -> -25 %
+  put(4, 40000, [0x5375, 0x6e53, 1, 66, ...new Array(66).fill(0), 103, 50, ...new Array(50).fill(0), 124, 24, ...stor, 0xffff, 0]);
+}
 // unit 3: plain Modbus device without SunSpec
 put(3, 100, [1, 2]);
 
@@ -107,6 +131,14 @@ describe("sunspecRead against a fake device", () => {
   test("map at register 0 (fallback base)", async () => {
     expect(await sunspecRead({ host, unit: 2, sunspec: "W" })).toBe(500);
     await expect(sunspecRead({ host, unit: 2, sunspec: "meter.W" })).rejects.toThrow(/no meter model .* the device has 1, 101/);
+  });
+  test("storage model 124: state of charge, charge state, rates", async () => {
+    expect(await sunspecRead({ host, unit: 4, sunspec: "storage.ChaState" })).toBe(87.5);
+    expect(await sunspecRead({ host, unit: 4, sunspec: "storage.ChaSt" })).toBe(4);
+    expect(await sunspecRead({ host, unit: 4, sunspec: "storage.WChaMax" })).toBe(5000);
+    expect(await sunspecRead({ host, unit: 4, sunspec: "storage.InWRte" })).toBe(-25);
+    expect(await sunspecRead({ host, unit: 4, sunspec: "storage.InBatV" })).toBeUndefined();
+    await expect(sunspecRead({ host, unit: 1, sunspec: "storage.ChaState" })).rejects.toThrow(/no storage model \(124\)/);
   });
   test("no SunSpec map", async () => {
     await expect(sunspecRead({ host, unit: 3, sunspec: "W" })).rejects.toThrow(/no SunSpec map found/);
