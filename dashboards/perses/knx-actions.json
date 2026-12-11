@@ -1,0 +1,1583 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "knx-actions",
+    "project": "knx-actions"
+  },
+  "spec": {
+    "display": {
+      "name": "knx-actions",
+      "description": "Rules, actions, connections, polls and feeds of knx-actions (/metrics). Generated from dashboards/panels.ts."
+    },
+    "duration": "24h",
+    "refreshInterval": "1m",
+    "variables": [
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "job",
+          "display": {
+            "name": "Job",
+            "hidden": false
+          },
+          "allowAllValue": true,
+          "allowMultiple": true,
+          "customAllValue": ".*",
+          "defaultValue": "$__all",
+          "plugin": {
+            "kind": "PrometheusLabelValuesVariable",
+            "spec": {
+              "labelName": "job",
+              "matchers": [
+                "knx_actions_start_time_seconds"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "instance",
+          "display": {
+            "name": "Instance",
+            "hidden": false
+          },
+          "allowAllValue": true,
+          "allowMultiple": true,
+          "customAllValue": ".*",
+          "defaultValue": "$__all",
+          "plugin": {
+            "kind": "PrometheusLabelValuesVariable",
+            "spec": {
+              "labelName": "instance",
+              "matchers": [
+                "knx_actions_start_time_seconds{job=~\"$job\"}"
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "panels": {
+      "r0p0": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Uptime"
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last-number",
+              "format": {
+                "unit": "seconds"
+              },
+              "sparkline": {}
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "time() - max(knx_actions_start_time_seconds{job=~\"$job\", instance=~\"$instance\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r0p1": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Rules fired (1h)"
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last-number",
+              "format": {
+                "unit": "decimal"
+              },
+              "sparkline": {}
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "round(sum(increase(knx_actions_rule_fired_total{job=~\"$job\", instance=~\"$instance\"}[1h]))) or vector(0)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r0p2": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Action errors (1h)"
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last-number",
+              "format": {
+                "unit": "decimal"
+              },
+              "sparkline": {}
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "round(sum(increase(knx_actions_actions_total{job=~\"$job\", instance=~\"$instance\", result=\"error\"}[1h]))) or vector(0)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r0p3": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Poll errors (1h)"
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last-number",
+              "format": {
+                "unit": "decimal"
+              },
+              "sparkline": {}
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "round(sum(increase(knx_actions_polls_total{job=~\"$job\", instance=~\"$instance\", result=\"error\"}[1h]))) or vector(0)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r0p4": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Failed verifies (1h)"
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last-number",
+              "format": {
+                "unit": "decimal"
+              },
+              "sparkline": {}
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "round(sum(increase(knx_actions_verify_total{job=~\"$job\", instance=~\"$instance\", result=\"failed\"}[1h]))) or vector(0)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r0p5": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Dry run",
+            "description": "1 = actions are only logged"
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last-number",
+              "format": {
+                "unit": "decimal"
+              },
+              "sparkline": {}
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max(knx_actions_dry_run{job=~\"$job\", instance=~\"$instance\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r1p0": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Rules fired"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (rule) (increase(knx_actions_rule_fired_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{rule}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r1p1": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Rules skipped / canceled"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (rule, reason) (increase(knx_actions_rule_skipped_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{rule}} ({{reason}})"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (rule) (increase(knx_actions_rule_cancelled_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{rule}} (canceled)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r1p2": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Cooldown remaining"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "seconds"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (rule) (knx_actions_rule_locked_seconds{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{rule}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r2p0": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Actions by type and result"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (action, result) (increase(knx_actions_actions_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{action}} {{result}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r2p1": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Verified writes"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (result) (increase(knx_actions_verify_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{result}}"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum (increase(knx_actions_verify_retries_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "retries"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r2p2": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Dry-run actions"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (action) (increase(knx_actions_dry_run_actions_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{action}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r3p0": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Connected"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0,
+                "max": 1
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.3
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (interface) (knx_actions_interface_connected{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "KNX {{interface}}"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max(knx_actions_mqtt_connected{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "MQTT"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r3p1": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "KNX telegrams"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (interface, event) (increase(knx_actions_telegrams_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{interface}} {{event}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r3p2": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "MQTT messages"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum (increase(knx_actions_mqtt_messages_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "messages"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r4p0": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "http/modbus polls"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (rule, result) (increase(knx_actions_polls_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{rule}} {{result}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r4p1": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Feed errors",
+            "description": "Failed fetches of every internet feed (prices, weather, warnings, ...) and UPS polls"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (__name__) (increase({__name__=~\"knx_actions_.+_(fetches|polls|scans)_total\", __name__!=\"knx_actions_polls_total\", result=\"error\", job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{__name__}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r5p0": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "States"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0,
+                "max": 1
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.3
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max(knx_actions_grid_up{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "grid up"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max(knx_actions_power_limited{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "power limited"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (ups) (knx_actions_ups_on_battery{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "UPS {{ups}} on battery"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (person) (knx_actions_presence_home{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{person}} home"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (monitor) (knx_actions_monitor_up{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{monitor}} reachable"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r5p1": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Grid events"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (event) (increase(knx_actions_grid_events_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{event}}"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum (increase(knx_actions_grid_recovery_restarts_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "recovery restarted"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r5p2": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Electricity price",
+            "description": "Per kWh, in the currency of the source"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (source) (knx_actions_price_current{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{source}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r5p3": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Renewable share"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "percent"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (country) (knx_actions_renewable_share{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{country}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r6p0": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Active warnings"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (severity) (knx_actions_warnings_active{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{severity}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r6p1": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Kp index"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max(knx_actions_kp_index{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "Kp"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r6p2": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Aircraft seen"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max(knx_actions_aircraft_seen{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "aircraft"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r7p0": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Config reloads"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (result) (increase(knx_actions_config_reloads_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{result}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r7p1": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "MCP calls"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (tool, result) (increase(knx_actions_mcp_calls_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{tool}} {{result}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r7p2": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Variable file saves"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (result) (increase(knx_actions_state_writes_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{result}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Overview",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "content": {
+                "$ref": "#/spec/panels/r0p0"
+              }
+            },
+            {
+              "x": 4,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "content": {
+                "$ref": "#/spec/panels/r0p1"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "content": {
+                "$ref": "#/spec/panels/r0p2"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "content": {
+                "$ref": "#/spec/panels/r0p3"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "content": {
+                "$ref": "#/spec/panels/r0p4"
+              }
+            },
+            {
+              "x": 20,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "content": {
+                "$ref": "#/spec/panels/r0p5"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Rules",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r1p0"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r1p1"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r1p2"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Actions",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r2p0"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r2p1"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r2p2"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Connections and input",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r3p0"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r3p1"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r3p2"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Polls and feeds",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r4p0"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r4p1"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "House and grid",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r5p0"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r5p1"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 6,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r5p2"
+              }
+            },
+            {
+              "x": 18,
+              "y": 0,
+              "width": 6,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r5p3"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Outside",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r6p0"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r6p1"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r6p2"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "System",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r7p0"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r7p1"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r7p2"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

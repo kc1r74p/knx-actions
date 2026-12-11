@@ -1,0 +1,69 @@
+# knx-actions in Home Assistant: sensors from GET /status (REST integration, no extra endpoint).
+# Install as a package: copy to <ha config>/packages/knx-actions.yaml and add once to configuration.yaml:
+#   homeassistant:
+#     packages: !include_dir_named packages
+# Replace the host below, restart Home Assistant. Dashboard: dashboard.yaml next to this file.
+
+rest:
+  - resource: http://192.168.1.5:8080/status      # TODO: host and port of knx-actions (http.port)
+    scan_interval: 30
+    timeout: 10
+    sensor:
+      - name: knx-actions version
+        unique_id: knx_actions_version
+        icon: mdi:robot
+        value_template: "{{ value_json.version }}"
+
+      - name: knx-actions rules
+        unique_id: knx_actions_rules
+        icon: mdi:format-list-checks
+        value_template: "{{ value_json.rules | selectattr('enabled') | list | length }}"
+        unit_of_measurement: rules
+        json_attributes: [rules]                  # rule list for the markdown card
+
+      - name: knx-actions rules running
+        unique_id: knx_actions_rules_running
+        icon: mdi:play-circle-outline
+        value_template: "{{ value_json.rules | selectattr('running', 'defined') | list | length }}"
+        unit_of_measurement: rules
+
+      - name: knx-actions poll errors
+        unique_id: knx_actions_poll_errors
+        icon: mdi:alert-circle-outline
+        value_template: >-
+          {{ value_json.rules | selectattr('poll', 'defined') | map(attribute='poll')
+             | selectattr('error', 'defined') | list | length }}
+        unit_of_measurement: rules
+
+    binary_sensor:
+      - name: knx-actions online                  # unavailable when /status doesn't answer
+        unique_id: knx_actions_online
+        device_class: connectivity
+        value_template: "{{ value_json.version is defined }}"
+
+      - name: knx-actions KNX connected            # all interfaces; off without interfaces (non-KNX mode)
+        unique_id: knx_actions_knx_connected
+        device_class: connectivity
+        value_template: >-
+          {% set i = value_json.interfaces | default([]) %}
+          {{ i | length > 0 and i | rejectattr('connected') | list | length == 0 }}
+
+      - name: knx-actions MQTT connected
+        unique_id: knx_actions_mqtt_connected
+        device_class: connectivity
+        value_template: "{{ value_json.mqtt.connected if value_json.mqtt is defined else false }}"
+
+      - name: knx-actions dry run
+        unique_id: knx_actions_dry_run
+        icon: mdi:test-tube
+        value_template: "{{ value_json.dryRun | default(false) }}"
+
+      - name: knx-actions grid up                  # only with a grid monitor (top-level grid)
+        unique_id: knx_actions_grid_up
+        device_class: power
+        value_template: "{{ value_json.grid.state == 'up' if value_json.grid is defined else false }}"
+
+# The rule list changes every poll: keep it out of the recorder (add to your recorder config):
+# recorder:
+#   exclude:
+#     entities: [sensor.knx_actions_rules]

@@ -243,7 +243,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Dry run and trace](#dry-run-and-trace): try a config without switching anything, simulate events, see why a rule did or didn't fire
 - [AI assistants (MCP)](#ai-assistants-mcp): ask Claude & co. why a rule didn't fire, let them draft and test rules
 - [Config reload](#config-reload): changes apply on save, no restart
-- [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, `/mcp`, Prometheus `/metrics`
+- [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, `/mcp`, Prometheus `/metrics`, [dashboards](#dashboards-grafana-perses-home-assistant)
 - [Env](#env): environment variables
 - [Deploy](#deploy): Docker Compose, Helm, released images
 - [Lines, couplers and more than one interface](#lines-couplers-and-more-than-one-interface): indoor/outdoor lines, where the interface goes
@@ -2963,7 +2963,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 
 - `GET /healthz` – liveness
 - `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `sunPosition`, `dryRun`, loaded rules (incl.
-  remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
+  when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings or earthquakes to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
@@ -3014,6 +3014,48 @@ Alert ideas: `knx_actions_interface_connected == 0` for 5m, `increase(knx_action
 
 Helm adds `prometheus.io/scrape` pod annotations by default (`metrics.podAnnotations`), and can create a
 `ServiceMonitor` for the Prometheus Operator (`metrics.serviceMonitor.enabled: true`).
+
+#### Dashboards (Grafana, Perses, Home Assistant)
+
+[dashboards/](dashboards/) has the same dashboard for [Grafana](https://grafana.com) and [Perses](https://perses.dev),
+built on the metrics above. Rows: overview (uptime, rules fired, action/poll/verify errors in the last hour, dry run),
+rules (fired, skipped/canceled, cooldown left), actions (by type and result, verified writes), connections (KNX/MQTT
+connected, telegrams, MQTT messages), polls and feeds (http/modbus polls per rule, failed feed fetches), house and
+grid (grid, power limit, UPS, presence, monitors, price, renewable share), outside (warnings, Kp, aircraft), system
+(config reloads, MCP calls, variable saves). Panels of features you don't use stay empty.
+
+Prometheus has to scrape knx-actions first (`/metrics`, e.g. `scrape_interval: 30s`). Both dashboards have
+`job` and `instance` variables (default: all).
+
+- **Grafana:** Dashboards → New → Import → upload `dashboards/grafana/knx-actions.json`, then pick your Prometheus
+  data source in the `Data source` variable. Or provision the file from a folder.
+- **Perses:** the dashboard lives in a project called `knx-actions` and uses the project's (or the global) default
+  Prometheus datasource:
+
+  ```sh
+  percli login http://perses:8080
+  percli apply -f dashboards/perses/project.json
+  percli apply -f dashboards/perses/knx-actions.json
+  ```
+
+  For another project, change `metadata.project` in the file. The 1/0 states are line charts (0..1) here, since the
+  status-history panel is an optional plugin.
+
+Both JSON files are generated from one panel list, [dashboards/panels.ts](dashboards/panels.ts). Change that file and
+run `bun run dashboards`. `bun test` fails when the JSON is out of date or a panel queries a metric the server doesn't expose.
+
+**Home Assistant** reads `GET /status` instead of Prometheus: [dashboards/home-assistant/](dashboards/home-assistant/) has
+a package (REST integration, polled every 30 s) and a dashboard made of core cards only.
+
+- Sensors: version, enabled rules, rules running, rules with a poll error. Binary sensors: online (unavailable when
+  knx-actions doesn't answer), KNX connected (all interfaces), MQTT connected, dry run, grid up.
+- Dashboard: status, rule counts, a 24 h history, and a rule list (trigger, last fired, cooldown left, last poll value
+  or error).
+- Install: copy `knx-actions.yaml` to `<config>/packages/`, enable packages once in `configuration.yaml`
+  (`homeassistant: { packages: !include_dir_named packages }`), set the host in `resource`, restart. Then add a dashboard
+  and paste `dashboard.yaml` into its raw configuration editor.
+- The rule list is a big attribute that changes every poll: exclude `sensor.knx_actions_rules` from the recorder.
+- `/status` has no authentication: keep knx-actions in a trusted network, like the rest of its HTTP endpoints.
 
 ## Env
 

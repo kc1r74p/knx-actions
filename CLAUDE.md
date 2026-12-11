@@ -78,6 +78,10 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `src/index.ts` – wiring (hub, mqtt, current runtime), config reload (folder watch + `SIGHUP`, serialized, invalid file keeps the running config) + HTTP (`/healthz`, `/status`, `/trace`, `POST /simulate`, `POST /mcp`, `/metrics`).
 - `src/core/simulate.ts` – `simulate()`: a made-up event on `RuleEngine.dryRunCopy()` (live state copied, own trace, `dryRun` ctx, reads no-op, metrics untouched; `dispose()` aborts leftover delays), so it works outside dry run too. Used by `/simulate` and MCP.
 - `src/core/mcp.ts` – MCP server (Streamable HTTP, JSON replies, hand-written JSON-RPC, no SDK): on only with `mcp.token` (bearer, timing-safe; foreign `Origin` → 403). Read-only tools only: status, state, list_rules, get_rule, recent, validate_rule (`checkDraft()` = `validate()` on the running config + draft), simulate. Rules shown from the raw file (`${VAR}` unfilled, `redact()` for inline secrets); `maskEnv()` turns env values used by the config back into `${NAME}` in every reply. A tool that changes something needs its own opt-in (allowlist), never a default.
+- `dashboards/` – Grafana + Perses dashboards for `/metrics`, both generated from `panels.ts` (`bun run dashboards`;
+  the test fails on stale JSON or a metric the server doesn't expose). New metrics: add a panel there if useful.
+  `dashboards/home-assistant/`: hand-written HA package (REST sensors on `/status`) + Lovelace dashboard; renaming
+  `/status` fields breaks it.
 - `cli/` – standalone `.knxproj` → YAML importer (own package.json, not in the Docker image; `cd cli && bun test`).
   Own ZIP reader (ZipCrypto + WinZip AES) and XML reader, DPT hints from knxultimate's `dptlib`. Its test checks the
   output with the server's `parseConfig()`/`validate()`: keep both in step when the config format changes.

@@ -1,0 +1,5 @@
+{
+  "kind": "Project",
+  "metadata": { "name": "knx-actions" },
+  "spec": { "display": { "name": "knx-actions" } }
+}
