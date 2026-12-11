@@ -2044,7 +2044,8 @@ looking up registers, formats and scale factors:
 ```
 
 - `sunspec: <point>` reads from the inverter model (SunSpec 101/102/103 with scale factors, or 111/112/113 float);
-  `meter.<point>` from the meter model (201–204, 211–214). Names are SunSpec's, case-insensitive.
+  `meter.<point>` from the meter model (201–204, 211–214), `storage.<point>` from the battery storage model (124).
+  Names are SunSpec's, case-insensitive.
 - **Inverter points:** `W` (AC power, W), `WH` (lifetime energy, Wh), `DCW` / `DCV` / `DCA` (DC side), `A`, `AphA`–`AphC`,
   `PhVphA`–`PhVphC`, `PPVphAB`–`PPVphCA` (V), `Hz`, `VA`, `VAr`, `PF`, `TmpCab` / `TmpSnk` / `TmpTrns` / `TmpOt` (°C),
   `St` (state: 1 off, 2 sleeping, 3 starting, 4 producing (MPPT), 5 throttled, 6 shutting down, 7 fault, 8 standby),
@@ -2052,9 +2053,21 @@ looking up registers, formats and scale factors:
 - **Meter points:** `W`, `WphA`–`WphC`, `TotWhImp` / `TotWhExp` (+ `PhA`–`PhC`, Wh), `A`, `AphA`–`AphC`, `PhV`, `PhVphA`–`PhVphC`,
   `PPV`, `PPVphAB`–`PPVphCA`, `Hz`, `VA`, `VAR`, `PF` (each also per phase). The sign of `W` (import vs. export) differs between
   meters: check yours once in `/status`.
+- **Storage points** (model 124, hybrid inverters with a battery, e.g. Fronius GEN24 on the inverter's unit): `ChaState`
+  (state of charge, %), `ChaSt` (1 off, 2 empty, 3 discharging, 4 charging, 5 full, 6 holding, 7 testing), `InBatV` (V),
+  `StorAval` (Ah available), `WChaMax` (max charge power, W), `MinRsvPct` (reserve, %), `OutWRte` / `InWRte` (discharge/charge
+  rate limit, % of `WChaMax`), `WChaGra`, `WDisChaGra`, `VAChaMax`, `StorCtl_Mod`, `ChaGriSet`, `InOutWRte_WinTms` / `_RvrtTms` / `_RmpTms`.
+  Model 124 has no live battery power: use the inverter's `DCW` and the meter's `W`, or the vendor's own model.
+
+  ```yaml
+  - name: Battery below 20 %
+    when: { type: modbus, host: 192.168.1.70, unit: 1, sunspec: storage.ChaState, every: 1m, below: 20, for: 5m }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Battery at {{value}} %" }
+  ```
 - On the first poll knx-actions finds the SunSpec map (marker `SunS` at register 40000, 0 or 50000) and walks
   its models; the result is cached and looked up again after an error.
-- `unit` matters: SunSpec devices often use their own unit id (SMA: 126; meters behind an inverter, e.g. 240 or 200). See the
+- `unit` matters: SunSpec devices often use their own unit id (SMA: 126, Fronius: 1; meters behind an inverter, e.g. 240 or 200). See the
   device's Modbus/SunSpec documentation, and enable "Modbus TCP" / "SunSpec" in its settings first (often off by default).
 - Values the device doesn't implement (SunSpec's "not implemented" markers, e.g. at night) skip that poll, like a missing http field.
 - `register`, `kind`, `format`, `wordOrder` and `scale` can't be combined with `sunspec`. Read-only: writes (power

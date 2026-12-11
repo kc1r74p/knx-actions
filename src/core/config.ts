@@ -927,7 +927,7 @@ function checkModbusSource(w: ModbusSource, err: (m: string) => void) {
   if (!parsePoint(w.sunspec)) {
     const fam = typeof w.sunspec === "string" && w.sunspec.includes(".") ? w.sunspec.split(".")[0]!.toLowerCase() : "inverter";
     const f = FAMILIES[fam as keyof typeof FAMILIES];
-    err(f ? `unknown sunspec point "${w.sunspec}"; ${f.name} points: ${pointNames(f)}` : `sunspec "${w.sunspec}": use a point like "W", "inverter.WH" or "meter.TotWhImp"`);
+    err(f ? `unknown sunspec point "${w.sunspec}"; ${f.name} points: ${pointNames(f)}` : `sunspec "${w.sunspec}": use a point like "W", "inverter.WH", "meter.TotWhImp" or "storage.ChaState"`);
   }
 }
 

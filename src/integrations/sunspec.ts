@@ -1,7 +1,7 @@
 // SunSpec point tables (pure, no IO): where a named value like "W" sits inside a SunSpec model and which
 // scale factor belongs to it. The read itself (discovery + request) lives in modbus.ts.
 //
-// The integer models (101-103 inverter, 201-204 meter) store each value with a separate scale factor
+// The integer models (101-103 inverter, 201-204 meter, 124 storage) store each value with a separate scale factor
 // register (value = raw * 10^SF). The float models (111-113, 211-214) hold the same points in the same
 // order as float32, without the SF registers, so their layout is derived from the integer one.
 
@@ -42,6 +42,21 @@ const METER: Def[] = [
   ["TotWh_SF", "sf"],
 ];
 
+/**
+ * Storage model 124 (basic storage controls), length 24, integer only (no float variant). Fronius GEN24 and
+ * other hybrid inverters serve it on the inverter unit. ChaState = state of charge in %, ChaSt = 1 off, 2 empty,
+ * 3 discharging, 4 charging, 5 full, 6 holding, 7 testing; OutWRte/InWRte = discharge/charge rate in % of WChaMax.
+ */
+const STORAGE: Def[] = [
+  ["WChaMax", "u16", "WChaMax_SF"], ["WChaGra", "u16", "WChaDisChaGra_SF"], ["WDisChaGra", "u16", "WChaDisChaGra_SF"],
+  ["StorCtl_Mod", "enum16"], ["VAChaMax", "u16", "VAChaMax_SF"], ["MinRsvPct", "u16", "MinRsvPct_SF"],
+  ["ChaState", "u16", "ChaState_SF"], ["StorAval", "u16", "StorAval_SF"], ["InBatV", "u16", "InBatV_SF"], ["ChaSt", "enum16"],
+  ["OutWRte", "i16", "InOutWRte_SF"], ["InWRte", "i16", "InOutWRte_SF"],
+  ["InOutWRte_WinTms", "u16"], ["InOutWRte_RvrtTms", "u16"], ["InOutWRte_RmpTms", "u16"], ["ChaGriSet", "enum16"],
+  ["WChaMax_SF", "sf"], ["WChaDisChaGra_SF", "sf"], ["VAChaMax_SF", "sf"], ["MinRsvPct_SF", "sf"], ["ChaState_SF", "sf"],
+  ["StorAval_SF", "sf"], ["InBatV_SF", "sf"], ["InOutWRte_SF", "sf"],
+];
+
 export interface Point {
   name: string;
   offset: number; // registers after the model's ID and length header
@@ -76,7 +91,7 @@ function layouts(defs: Def[]) {
 }
 
 export interface Family {
-  name: "inverter" | "meter";
+  name: "inverter" | "meter" | "storage";
   int: number[]; // model ids with scale factors
   float: number[]; // float32 model ids
   points: { int: Map<string, Point>; float: Map<string, Point> };
@@ -85,9 +100,10 @@ export interface Family {
 export const FAMILIES: Record<Family["name"], Family> = {
   inverter: { name: "inverter", int: [101, 102, 103], float: [111, 112, 113], points: layouts(INVERTER) },
   meter: { name: "meter", int: [201, 202, 203, 204], float: [211, 212, 213, 214], points: layouts(METER) },
+  storage: { name: "storage", int: [124], float: [], points: layouts(STORAGE) },
 };
 
-/** "W", "inverter.W" or "meter.TotWhImp" -> family + point name; null when unknown. Names are case-insensitive. */
+/** "W", "inverter.W", "meter.TotWhImp" or "storage.ChaState" -> family + point name; null when unknown. Names are case-insensitive. */
 export function parsePoint(spec: unknown): { family: Family; point: string } | null {
   if (typeof spec !== "string") return null;
   const [fam, name] = spec.includes(".") ? spec.split(".", 2) : ["inverter", spec];
