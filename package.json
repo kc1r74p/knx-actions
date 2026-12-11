@@ -11,7 +11,9 @@
     "typecheck": "tsc --noEmit",
     "licenses": "bun scripts/check-licenses.ts",
     "hue": "bun src/integrations/hue-cli.ts",
-    "dashboards": "bun dashboards/generate.ts"
+    "dashboards": "bun dashboards/generate.ts",
+    "check": "bun src/core/check-cli.ts",
+    "config-keys": "bun scripts/gen-config-keys.ts"
   },
   "dependencies": {
     "knxultimate": "^6.4.4",

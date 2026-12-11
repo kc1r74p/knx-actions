@@ -258,6 +258,18 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 A YAML file, `CONFIG_PATH` (default `./config/config.yaml`). The commented
 [config/config.example.yaml](config/config.example.yaml) shows every feature. (`.json` files still load.)
 
+Every field is checked: an unknown one (a typo, or a field of another trigger or action) is an error with a hint,
+e.g. `rule "Garden": when: unknown field "abvoe" (did you mean "above"?)`. Free-form places are not checked: `vars`,
+webhook `body`/`headers`, MQTT `payload`, Hue/WLED `state`.
+
+**Check a config without starting anything** (no bus, no network): all problems at once, exit code 0 when valid.
+
+```sh
+bun run check config/config.yaml                  # default: $CONFIG_PATH or config/config.yaml
+bun run check config/config.yaml --allow-missing-env   # ${VAR}s you don't have here (CI): filled with "<VAR>"
+docker run --rm -v ./config:/config ghcr.io/kc1r74p/knx-actions bun src/core/check-cli.ts   # with the image
+```
+
 ```yaml
 timezone: Europe/Berlin
 
@@ -3218,6 +3230,8 @@ MIT, see [LICENSE](LICENSE).
 bun test         # rule engine tests (no KNX needed)
 bun run typecheck
 bun run licenses # all production deps (server + cli/) must be permissively licensed (MIT-compatible)
+bun run check    # validate config/config.yaml without starting
+bun run config-keys   # after changing a config type in src/core/config.ts (the test fails until you do)
 cd cli && bun test && bun run typecheck   # the .knxproj importer
 ```
 

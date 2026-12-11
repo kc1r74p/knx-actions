@@ -11,6 +11,7 @@ import { SPACE_FIELDS } from "../feeds/space";
 import { SEVERITIES, type Severity } from "../feeds/warnings";
 import { parseTarget } from "../monitors/reachability";
 import { parseDistance } from "../feeds/aircraft";
+import { DEFS, ROOT, type KeyNode } from "./config-keys";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
 
@@ -1030,7 +1031,7 @@ function checkWarningFilter(w: { severity?: unknown; match?: unknown; source?: u
 const PRICE_SOURCES = ["energy-charts", "awattar", "tibber"];
 
 export function validate(cfg: Config): Config {
-  const errs: string[] = [];
+  const errs: string[] = unknownFields(cfg);
   if (cfg.dryRun !== undefined && typeof cfg.dryRun !== "boolean") errs.push("dryRun must be true or false");
   if (cfg.timezone !== undefined) {
     try {
@@ -1590,8 +1591,9 @@ export function validate(cfg: Config): Config {
     if (!r.when || !Array.isArray(r.then)) errs.push(`${where}: needs "when" and "then"`);
     const timeErr = (t: string) => checkTimeSpec(t, !!cfg.location);
     if (r.when?.type === "schedule") {
-      const e = timeErr(r.when.at);
-      if (e) errs.push(`${where}: schedule.at ${e}`);
+      const e = r.when.at === undefined ? null : timeErr(r.when.at);
+      if (r.when.at === undefined) errs.push(`${where}: schedule needs at (once a day: at: "07:00", at: sunset-30m)`);
+      else if (e) errs.push(`${where}: schedule.at ${e}`);
     }
     if (r.when?.type === "telegram" && !knx) errs.push(`${where}: ${needsKnx("telegram trigger")}`);
     if (r.when && isValueTrigger(r.when) && r.when.since !== undefined && !knx) errs.push(`${where}: ${needsKnx("since")}`);
@@ -1816,7 +1818,6 @@ export function validate(cfg: Config): Config {
     if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
       errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);
     checkIf(r.if, where);
-    if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
     for (const a of r.then ?? []) checkAction(a, where);
   }
   if (errs.length) throw new Error("Invalid config:\n  - " + errs.join("\n  - "));
@@ -1881,4 +1882,72 @@ export async function loadConfig(path: string): Promise<Config> {
   // Bun re-reads TZ at runtime, so all Date local-time getters follow the config from here on.
   if (cfg.timezone) process.env.TZ = cfg.timezone;
   return cfg;
+}
+
+/** Edit distance with swapped neighbors as one edit ("dtp" -> "dpt"), for "did you mean" (short strings only). */
+function distance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i ? (j ? 0 : i) : j)));
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  return d[a.length]![b.length]!;
+}
+
+const isMapping = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const resolveKeys = (n: KeyNode): KeyNode => (n?.ref ? resolveKeys(DEFS[n.ref] ?? null) : n);
+
+/**
+ * Fields the config types don't have (config-keys.ts is generated from them): a typo or a field of another
+ * trigger/action would otherwise be ignored without a word. Near misses get a "did you mean".
+ */
+export function unknownFields(cfg: unknown): string[] {
+  const errs: string[] = [];
+  // label: `rule "name"` inside a rule; path: the field path below it
+  const walk = (value: unknown, node: KeyNode, label: string, path: string) => {
+    const n = resolveKeys(node);
+    if (!n) return;
+    if (Array.isArray(value)) {
+      const items = node?.items !== undefined ? node.items : n.items;
+      value.forEach((v, i) => {
+        if (label === "" && path === "rules" && isMapping(v) && typeof v.name === "string") walk(v, items ?? null, `rule "${v.name}"`, "");
+        else walk(v, items ?? null, label, `${path}[${i}]`);
+      });
+      return;
+    }
+    if (!isMapping(value)) return;
+    if (n.tag) {
+      const variant = n.variants?.[String(value[n.tag])];
+      if (variant) walk(value, variant, label, path); // unknown type/action: validate() reports it
+      return;
+    }
+    const sub = (k: string) => (path ? `${path}.${k}` : k);
+    if (n.values) {
+      for (const [k, v] of Object.entries(value)) walk(v, n.values, label, sub(k));
+      return;
+    }
+    if (!n.keys) return;
+    const allowed = Object.keys(n.keys);
+    for (const [k, v] of Object.entries(value)) {
+      if (Object.hasOwn(n.keys, k)) {
+        walk(v, n.keys[k]!, label, sub(k));
+        continue;
+      }
+      const key = k.toLowerCase();
+      const near = allowed.filter((a) => {
+        const name = a.toLowerCase();
+        return distance(name, key) <= Math.max(1, Math.min(2, Math.floor(name.length / 3))) || (key.length >= 3 && name.startsWith(key));
+      });
+      const hint = near.length
+        ? `did you mean ${near.map((a) => `"${a}"`).join(" or ")}?`
+        : allowed.length <= 15
+          ? `allowed here: ${allowed.join(", ")}`
+          : "see README for the fields";
+      const where = [label, path].filter(Boolean).join(": ") || "top level";
+      errs.push(`${where}: unknown field "${k}" (${hint})`);
+    }
+  };
+  walk(cfg, ROOT, "", "");
+  return errs;
 }

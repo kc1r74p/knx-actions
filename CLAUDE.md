@@ -8,6 +8,8 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `bun test` – unit tests (no KNX bus needed)
 - `bun run typecheck` – `tsc --noEmit`; run it and the tests after every change
 - `bun run licenses` – fails if any production dependency (transitively) isn't permissively licensed; run after adding/upgrading deps
+- `bun run config-keys` – regenerate `src/core/config-keys.ts` after changing a config type (the test fails until you do)
+- `bun run check [file]` – validate a config without starting (`src/core/check.ts`, CLI `check-cli.ts`)
 - `bun run dev` – runs with `config/config.yaml` (gitignored; copy from `config/config.example.yaml`)
 - `helm lint helm/knx-actions` – after chart changes
 - `docker build -t knx-actions .`
@@ -23,6 +25,8 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `monitors/` – local state machines with their own timers: grid, presence, reachability, power limit.
 
 - `src/core/config.ts` – config types, `parseConfig()` (YAML via built-in `Bun.YAML`, or JSON by extension), `validate()`, `parseDuration()`. All config errors are caught here at startup.
+  Unknown fields: `unknownFields()` walks the config against `config-keys.ts`, generated from the types by
+  `scripts/gen-config-keys.ts` (TypeScript compiler, dev only). Free-form fields are `unknown`/`Record<string, unknown>` in the types.
 - `src/core/engine.ts` – `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler. `src/core/events.ts` – event types
   (`KnxTelegram`, `TriggerEvent`, ...). Pure logic in `src/operators/`: `match.ts` (`matchesTelegram`, `matchesValue`, `pollStep()`),
   `conditions.ts` (`conditionFailure()`, `conditionsMet`).
@@ -93,7 +97,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - US English in all docs, comments, log and error messages (behavior, color, canceled, analyzer, fulfill). Existing identifiers like the metric `knx_actions_rule_cancelled_total` keep their names.
 - The project is MIT: new dependencies must be permissively licensed (MIT/ISC/BSD/Apache-2.0/...). No GPL/LGPL/AGPL/SSPL. Check with `bun run licenses`.
 - New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in README, update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
-- New config fields must be validated in `validate()` and documented in the README tables.
+- New config fields must be validated in `validate()` and documented in the README tables; run `bun run config-keys` (an unknown field is a config error, so a field missing from the types is refused).
 - Rule engine and actions must stay testable without KNX: inject behavior via `ActionContext`; test with stubs/fakes (see `src/core/verify.test.ts`).
 - Config is YAML, maintained by humans: keep `config.example.yaml` commented. Docs/examples use YAML; quote `{{placeholders}}`, `${VAR}` inside `{ }`, colors (`"#ff0000"`) and DPTs (`"1.001"`). `parseConfig()` rejects unquoted `{{...}}` (YAML turns it into a `[object Object]` key).
 - `${VAR}` in any config string is replaced from the environment at load (`substituteEnv`). Never put real secrets in examples; use `${VAR}`.
