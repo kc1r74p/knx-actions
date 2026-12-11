@@ -21,6 +21,8 @@ import { HolidayFeed } from "../feeds/holidays";
 import { UpsMonitor } from "../integrations/ups";
 import { WaterFeed } from "../feeds/water";
 import { StockFeed } from "../feeds/stocks";
+import { RssFeed } from "../feeds/rss";
+import { DepartureFeed } from "../feeds/departures";
 import type { Variables } from "./variables";
 import { PowerLimit } from "../monitors/powerlimit";
 
@@ -44,6 +46,8 @@ export interface Runtime {
   ups?: UpsMonitor;
   water?: WaterFeed;
   stocks?: StockFeed;
+  rss?: RssFeed;
+  departures?: DepartureFeed;
   powerLimit?: PowerLimit;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
@@ -163,6 +167,12 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const stocks = keepOrMake(prev?.stocks, !!cfg.stocks, same("stocks"), () => new StockFeed(cfg.stocks!, (name, values) => void shared.current().onSource("stock", name, values)));
 
+  const rss = keepOrMake(prev?.rss, !!cfg.rss, same("rss"), () => new RssFeed(cfg.rss!, (feed, items) => void shared.current().onRss(feed, items)));
+
+  const departures = keepOrMake(prev?.departures, !!cfg.departures, same("departures"), () =>
+    new DepartureFeed(cfg.departures!, (watch, values) => void shared.current().onSource("departure", watch, values)),
+  );
+
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
   const ctx: ActionContext = {
@@ -209,5 +219,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, powerLimit, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, powerLimit, fresh };
 }

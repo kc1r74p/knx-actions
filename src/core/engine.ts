@@ -54,7 +54,11 @@ import {
   type WeatherEvent,
   type TriggerEvent,
   type AggregateEvent,
+  type RssEvent,
+  type SourceKind,
+  type WebhookEvent,
 } from "./events";
+import { itemMatches, type RssItem } from "../feeds/rss";
 import {
   fmtDuration,
   hhmm,
@@ -745,6 +749,39 @@ export class RuleEngine {
     await Promise.all(runs);
   }
 
+  /** New items of an RSS/Atom feed (oldest first); each matching item fires the feed's rss rules. */
+  async onRss(feed: string, items: RssItem[], now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const item of items)
+      for (const r of this.active()) {
+        if (r.when.type !== "rss" || r.when.feed !== feed) continue;
+        const ev: RssEvent = { kind: "rss", feed, ...item };
+        if (!itemMatches(item, r.when.match)) {
+          this.note(r, `no match: ${item.title}`, ev);
+          continue;
+        }
+        if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+      }
+    await Promise.all(runs);
+  }
+
+  /** An incoming webhook call (POST /hooks/<hook>): fires the hook's rules, or those whose path value matches. */
+  async onWebhook(hook: string, body: unknown, query: Record<string, string>, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      const w = r.when;
+      if (w.type !== "webhook" || w.hook !== hook) continue;
+      const v = w.path ? lookup(body, w.path) : body;
+      const ev: WebhookEvent = { kind: "webhook", hook, body, query, ...(w.path && { value: v }) };
+      if ((w.value !== undefined || w.above !== undefined || w.below !== undefined) && !matchesValue(w, v)) {
+        this.note(r, `${w.path ?? "body"} is ${j(v)}`, ev);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
   /** Active official warnings. start: each new matching warning; end: the last matching one is over. First list = baseline. */
   async onWarnings(list: Warning[], now = new Date()) {
     const runs: Promise<void>[] = [];
@@ -808,23 +845,26 @@ export class RuleEngine {
   }
 
   /** Fresh values of a named source (UPS, gauge, stock): its rules fire on edges like poll triggers (first values = baseline); rise/drop on stocks. */
-  async onSource(kind: "ups" | "water" | "stock", name: string, values: Record<string, unknown>, now = new Date()) {
+  async onSource(kind: SourceKind, name: string, values: Record<string, unknown>, now = new Date()) {
     const runs: Promise<void>[] = [];
     for (const r of this.active()) {
       const w = r.when;
-      if (w.type !== kind || (w.type === "ups" ? w.ups : w.type === "water" ? w.gauge : w.type === "stock" ? w.symbol : undefined) !== name) continue;
-      const field = w.type === "ups" ? w.field : w.type === "water" ? (w.field ?? "level") : w.type === "stock" ? (w.field ?? "price") : "";
+      if (w.type !== kind) continue;
+      const source = w.type === "ups" ? w.ups : w.type === "water" ? w.gauge : w.type === "stock" ? w.symbol : w.type === "departure" ? w.stop : undefined;
+      if (source !== name) continue;
+      const field =
+        w.type === "ups" ? w.field : w.type === "water" ? (w.field ?? "level") : w.type === "stock" ? (w.field ?? "price") : w.type === "departure" ? (w.field ?? "delay") : "";
       const v = values[field];
       if (v === undefined) continue;
       if (w.type === "stock" && isRate(w)) {
-        const fireEv = this.rate(r, w, v, { kind, name, field, value: v, ...extras(values) }, now.getTime());
+        const fireEv = this.rate(r, w, v, { kind, name, field, value: v, ...extras(kind, values) }, now.getTime());
         if (fireEv && this.hit(r, now, fireEv)) runs.push(this.fire(r, fireEv));
         continue;
       }
       const prev = this.weatherStates.get(r.name) ?? { known: false, matched: false };
       const step = pollStep(w as unknown as WeatherTrigger, prev, v, now.getTime());
       this.weatherStates.set(r.name, step.state);
-      const ev: SourceEvent = { kind, name, field, value: v, ...(kind === "stock" && extras(values)) };
+      const ev: SourceEvent = { ...extras(kind, values), kind, name, field, value: v };
       if (!step.fire) {
         if (!prev.known) this.note(r, `baseline ${j(v)}`, ev);
         continue;
@@ -1018,7 +1058,12 @@ export function startScheduler(fn: (now: Date) => void) {
   }, 1000);
 }
 
-/** Stock quotes carry symbol and currency into the event (`{{symbol}}`, `{{currency}}`). */
-function extras(values: Record<string, unknown>) {
+/**
+ * Extra placeholders of a source event: stocks carry symbol and currency (`{{symbol}}`, `{{currency}}`);
+ * departures carry all their values (`{{line}}`, `{{departs}}`, `{{platform}}`, ...).
+ */
+function extras(kind: SourceKind, values: Record<string, unknown>): Record<string, unknown> {
+  if (kind === "departure") return { ...values };
+  if (kind !== "stock") return {};
   return { ...(typeof values.symbol === "string" && { symbol: values.symbol }), ...(typeof values.currency === "string" && { currency: values.currency }) };
 }

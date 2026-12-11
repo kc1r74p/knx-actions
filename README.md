@@ -154,6 +154,8 @@ What each piece can be used for:
 | [Earthquakes](#earthquakes) | `earthquake` | | | Strong quake nearby → all lights on |
 | [River levels](#river-levels) | `water` | `water` | | Rhine above 7 m → basement pump on |
 | [Stocks](#stocks-and-indices) | `stock` | `stock` | | DAX down 3 % today → LED strip red |
+| [Public transport](#public-transport-departures) | `departure` | | | Train 5 minutes late → push, hallway LED orange |
+| [News feeds](#news-feeds-rss-atom) | `rss` | | | Grid operator posts an outage → push |
 | [Aurora and the ISS](#aurora-and-the-iss) | `space` | `space` | | Aurora possible → push and a green light |
 | [Moon](#aurora-and-the-iss) | `moon` | `moon` | | Bright moon → path lights dimmer |
 | [Reachability](#reachability-internet-servers) | `reachable` | `reachable`, `unreachable` | | Internet down → LED strip red |
@@ -163,6 +165,7 @@ What each piece can be used for:
 | [Bus load](#watchdogs-and-sequences) | `busload` | | | Telegram storm (rule loop) → push |
 | [MQTT](#mqtt) | `mqtt` | `seen` | `mqtt` | Zigbee button → KNX hallway light |
 | [HTTP](#polling-http-apis) ([webhooks](#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
+| [Incoming webhooks](#incoming-webhooks) | `webhook` | | | Phone shortcut "Leaving" → house mode away |
 | [Modbus TCP](#modbus-tcp) | `modbus` (poll) | | `modbus` | PV surplus → heating rod on |
 | [WLED](#wled) | | | `wled` | Doorbell → LED strip blinks red |
 | [Philips Hue](#philips-hue) | | | `hue` | KNX scene → Hue scene Relax |
@@ -207,18 +210,22 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
   [UPS](#ups-nut) (on battery, battery low, from a NUT server),
   [Power limit (§14a)](#power-limit-14a) (grid operator's control box, EEBus via a bridge),
   [Electricity prices](#electricity-prices) (cheapest hours: energy-charts, aWATTar, Tibber),
-  [Renewable share](#renewable-share-green-hours) (greenest hours of the grid)
+  [Renewable share](#renewable-share-green-hours) (greenest hours of the grid),
+  [grid frequency](#grid-frequency-from-the-internet) from public sites
 - *Weather and nature:* [Weather and forecast](#weather-and-forecast) (storm, rain, PV forecast, air quality, pollen),
   [Official warnings](#official-warnings) (DWD, NINA, Meteoalarm, NWS), [Lightning](#lightning),
   [Earthquakes](#earthquakes) (USGS), [River levels](#river-levels) (PEGELONLINE, Environment Agency, USGS), [Aurora and the ISS](#aurora-and-the-iss) (Kp index, visible passes, moon phases)
 - *Network and sky:* [Reachability](#reachability-internet-servers) (internet or a server down / back),
   [Aircraft and drones](#aircraft-and-drones-ads-b) (ADS-B receiver, adsb.lol, OpenSky)
+- *Everyday:* [Public transport departures](#public-transport-departures) (delays, cancellations, time to leave),
+  [News feeds](#news-feeds-rss-atom) (RSS, Atom)
 
 **Integrations**
 
 - [MQTT](#mqtt): triggers, actions, mirroring the bus to a broker
 - [Home Assistant](#home-assistant): working together over MQTT and webhooks
 - [Webhooks](#webhooks) and [polling HTTP APIs](#polling-http-apis): call any endpoint, trigger on any JSON value
+- [Incoming webhooks](#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
 - [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, meters; [SunSpec](#sunspec-pv-inverters-and-meters) points by name
 - [WLED](#wled): LED controllers via their JSON API
 - [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
@@ -243,7 +250,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Dry run and trace](#dry-run-and-trace): try a config without switching anything, simulate events, see why a rule did or didn't fire
 - [AI assistants (MCP)](#ai-assistants-mcp): ask Claude & co. why a rule didn't fire, let them draft and test rules
 - [Config reload](#config-reload): changes apply on save, no restart
-- [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, `/mcp`, Prometheus `/metrics`, [dashboards](#dashboards-grafana-perses-home-assistant)
+- [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, `/hooks`, `/mcp`, Prometheus `/metrics`, [dashboards](#dashboards-grafana-perses-home-assistant)
 - [Env](#env): environment variables
 - [Deploy](#deploy): Docker Compose, Helm, released images
 - [Lines, couplers and more than one interface](#lines-couplers-and-more-than-one-interface): indoor/outdoor lines, where the interface goes
@@ -266,7 +273,7 @@ webhook `body`/`headers`, MQTT `payload`, Hue/WLED `state`.
 
 ```sh
 bun run check config/config.yaml                  # default: $CONFIG_PATH or config/config.yaml
-bun run check config/config.yaml --allow-missing-env   # ${VAR}s you don't have here (CI): filled with "<VAR>"
+bun run check config/config.yaml --allow-missing-env   # ${VAR}s you don't have here (CI): filled with a placeholder
 docker run --rm -v ./config:/config ghcr.io/kc1r74p/knx-actions bun src/core/check-cli.ts   # with the image
 ```
 
@@ -351,6 +358,9 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` limit | `event`: `start` (default) | `end` | `change`. See [Power limit](#power-limit-14a). |
 | `when` variable | `name`, `value` (optional). See [House mode](#house-mode-variables). |
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
+| `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
+| `when` rss | `feed` (a name from `rss`), `match` (text in title or summary, optional). See [News feeds](#news-feeds-rss-atom). |
+| `when` departure | `stop` (a name from `departures.stops`), `field` (`delay` minutes, default, `cancelled`, `in`), `value` / `above` / `below` + `for` (optional). See [Departures](#public-transport-departures). |
 | `when` stock | `symbol` (a name from `stocks`), `field` (`price`, default, or `change` in % against the previous close), `value` / `above` / `below` + `for`, or `rise` / `drop` (number or `"3%"`) + `within`. See [Stocks](#stocks-and-indices). |
 | `when` ups | `ups`, `field` (`onBattery`, `battery.charge`, ...), `value` / `above` / `below`, `for`. See [UPS](#ups-nut). |
 | `when` calendar | `calendar`, `match`, `event`: `start` (default) | `end`, `offset` (`"-12h"`). See [Calendars](#calendars-and-holidays). |
@@ -368,6 +378,9 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
+| `webhooks` | name → `{ token }` (at least 16 characters): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
+| `rss` | name → `{ url, every }` (`15m`, at least `5m`): RSS 2.0 or Atom. See [News feeds](#news-feeds-rss-atom). |
+| `departures` | `provider` (`motis`, default, or `hafas`), `url` (default Transitous; required for hafas), `every` (`2m`, at least `1m`), `stops` (name → `{ stop, line?, direction?, walk? }`). See [Departures](#public-transport-departures). |
 | `stocks` | `symbols` (name → Yahoo Finance symbol: `AAPL`, `SAP.DE`, `"^GDAXI"`, `EURUSD=X`, `BTC-EUR`), `every` (`5m`, at least `1m`). See [Stocks](#stocks-and-indices). |
 | `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
 | `holidays` | `country`, `region`, `school`, `every` (`1d`). See [Calendars and holidays](#calendars-and-holidays). |
@@ -1215,6 +1228,31 @@ value (`voltage: [360, 440]`). Measuring at the meter, voltage drop inside the h
 - `/status` shows `grid`: state, since when, the reason, the limits in use, each check's last value and status
   (`ok` / `off` / `fail` / `unknown`), and while waiting to come back, `upInSeconds`.
 
+#### Grid frequency from the internet
+
+Without a meter of your own, public sites publish the Continental European grid frequency (50 Hz) live. The
+[`http` trigger](#polling-http-apis) reads them, no extra feature needed. Example: netzfrequenz.info (plain number,
+no key):
+
+```yaml
+- name: Grid frequency below 49.8 Hz for 30 s -> push
+  when: { type: http, url: "https://www.netzfrequenz.info/json/act.json", every: 10s, below: 49.8, for: 30s }
+  cooldown: 1h
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Grid frequency {{value}} Hz" }
+
+- name: Grid frequency to KNX (DPT 14.033, Hz)
+  when: { type: http, url: "https://www.netzfrequenz.info/json/act.json", every: 1m }
+  then:
+    - { action: write, ga: 7/1/9, value: "{{value}}", dpt: "14.033" }
+```
+
+- Below 49.8 Hz the grid operators start their emergency plan (load shedding from 49.0 Hz), above 50.2 Hz PV
+  inverters reduce power. Single readings can spike (e.g. exactly 49 Hz now and then), so wait with `for`.
+- Other sources: Energy-Charts (Fraunhofer ISE, `api.energy-charts.info`), Gridradar (with a free token). A
+  third-party website is no safety device; for decisions in your house use your own meter (`grid.checks`).
+- Poll gently (every 10 s or slower): these are free services.
+
 ### UPS (NUT)
 
 A UPS that a NAS, a Raspberry Pi or Home Assistant already watches with [NUT](https://networkupstools.org)
@@ -1624,6 +1662,81 @@ rules:
   `{{changePercent}}`. `if.stock: [{ symbol, field?, value? | above? | below? }]`.
 - Not for trading: delayed, unofficial data and no guarantees.
 
+### Public transport departures
+
+The next departure at your stop, with its delay: the train is late or canceled, it's time to leave.
+
+```yaml
+departures:
+  # provider: motis (default): Transitous (api.transitous.org), open data for most of Europe
+  # provider: hafas + url: a hafas-rest-api instance, e.g. https://v6.vbb.transport.rest (Berlin/Brandenburg)
+  every: 2m                                      # at least 1m
+  stops:
+    work:
+      stop: "de-VBB_de:11000:900003201::5"       # the provider's stop id, here Berlin Hbf (see below)
+      line: S5                                   # optional: only this line (spaces and case ignored)
+      direction: Spandau                         # optional: text in the destination
+      walk: 6m                                   # optional: skip departures you can't reach anymore
+
+rules:
+  - name: My train is more than 5 minutes late -> push
+    when: { type: departure, stop: work, above: 5 }               # field: delay (minutes), the default
+    if: { days: [mon, tue, wed, thu, fri], between: ["06:30", "08:30"] }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "{{line}} to {{direction}} +{{value}} min, leaves {{departs}}" }
+
+  - name: Train canceled -> hallway LED orange
+    when: { type: departure, stop: work, field: cancelled, value: true }
+    then:
+      - { action: wled, host: 192.168.1.50, color: "#ff8000" }
+
+  - name: Time to leave -> hallway light blinks
+    when: { type: departure, stop: work, field: in, below: 3 }    # less than 3 minutes left (after walk)
+    if: { days: [mon, tue, wed, thu, fri], between: ["06:30", "08:30"] }
+    then:
+      - { action: repeat, times: 3, every: 1s, then: [{ action: write, ga: 1/1/2, value: true }, { action: delay, for: 500ms }, { action: write, ga: 1/1/2, value: false }] }
+```
+
+- The watched departure is the next one that matches `line` and `direction` and leaves after now + `walk`. Values:
+  `delay` (minutes, 0 without real-time data), `cancelled`, `in` (whole minutes until it leaves). `value` / `above` /
+  `below` + `for` work like a poll trigger; without them it fires on every change.
+- Placeholders: `{{name}}`, `{{value}}`, `{{line}}`, `{{direction}}`, `{{departs}}` (expected, `HH:MM`), `{{planned}}`,
+  `{{platform}}`, `{{delay}}`, `{{in}}`, `{{cancelled}}`, `{{realtime}}`.
+- **Stop ids**: Transitous: search `https://api.transitous.org/api/v1/geocode?text=Berlin Hbf` and use `id` (the
+  departures of a station's platforms may sit on its `::1`, `::2` ... ids; check them once with
+  `/api/v5/stoptimes?stopId=...&n=5`). hafas-rest-api: `<url>/locations?query=...`, use `id`.
+- **Providers**: Transitous is free for non-commercial open-source use, best effort, and asks for moderate polling;
+  knx-actions sends its name and project URL as User-Agent (their rule), nothing about you. Deutsche Bahn's own public
+  wrapper (db.transport.rest) is offline; for DB-only data run your own db-rest and point `provider: hafas` at it.
+
+### News feeds (RSS, Atom)
+
+New items of any RSS 2.0 or Atom feed: an outage notice from your grid operator, a new release of a tool you run,
+a post on a blog.
+
+```yaml
+rss:
+  bun: { url: "https://github.com/oven-sh/bun/releases.atom", every: 1h }   # every: default 15m, at least 5m
+  news: { url: "https://www.tagesschau.de/index~rss2.xml" }
+
+rules:
+  - name: New Bun release -> push
+    when: { type: rss, feed: bun }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "{{title}}: {{link}}" }
+
+  - name: Storm in the news -> log
+    when: { type: rss, feed: news, match: sturm }    # text in title or summary, case-insensitive
+    then:
+      - { action: log, message: "{{title}}" }
+```
+
+- The first fetch after a start is the baseline: only items that show up later fire, oldest first, one run per item.
+- Placeholders: `{{feed}}`, `{{title}}`, `{{link}}`, `{{summary}}` (text, tags removed, at most 500 characters),
+  `{{published}}` (ISO), `{{id}}`.
+- GitHub has Atom feeds for releases (`/releases.atom`), tags and commits; many sites link theirs as
+  `<link rel="alternate" type="application/rss+xml">` in the page head.
+
 ### Aurora and the ISS
 
 The `space` feed adds the NOAA **planetary K index** (geomagnetic activity, 0-9) and the **ISS** position,
@@ -1944,6 +2057,45 @@ The other way without MQTT (HA calling knx-actions over HTTP) isn't supported ye
 Without `body` the trigger event is sent as JSON (`{"trigger": {...}}`). Non-2xx responses and timeouts fail
 the action (logged). This covers ntfy, Gotify, Pushover, Slack/Discord/Teams webhooks, n8n, Home Assistant
 webhooks, IFTTT and the like.
+
+### Incoming webhooks
+
+Let anything start a rule with one HTTP call: an iPhone Shortcut or NFC tag automation, IFTTT, Home Assistant, a
+cron job, a script on your NAS, another service's webhook.
+
+```yaml
+webhooks:
+  doorbell: { token: "${DOORBELL_TOKEN}" }       # at least 16 characters: openssl rand -hex 32
+  phone: { token: "${PHONE_TOKEN}" }
+
+rules:
+  - name: Doorbell (from the intercom's webhook) -> lights blink
+    when: { type: webhook, hook: doorbell }       # every call
+    then:
+      - { action: repeat, times: 3, every: 1s, then: [{ action: write, ga: 1/1/2, value: true }, { action: delay, for: 500ms }, { action: write, ga: 1/1/2, value: false }] }
+
+  - name: Phone shortcut "Leaving" -> house mode away
+    when: { type: webhook, hook: phone, path: mode, value: away }   # only when the body's "mode" is "away"
+    then:
+      - { action: set, variable: mode, value: away }
+```
+
+```sh
+curl -X POST -H "Authorization: Bearer $PHONE_TOKEN" -H "content-type: application/json" \
+     -d '{"mode": "away"}' http://knx-actions:8080/hooks/phone
+```
+
+- `POST /hooks/<name>` with the hook's token, as `Authorization: Bearer <token>` or `?token=<token>` (for services
+  that can't set headers; URLs end up in logs and histories, so prefer the header). Answers `202` right away, the
+  rules run in the background; a wrong token or unknown hook gets `401`. Only POST: link previews and prefetching
+  would fire a GET by accident.
+- Body: JSON, form fields (`application/x-www-form-urlencoded`) or plain text, up to 64 KB. `path` picks a field
+  (`state`, `data.temp`), `value` / `above` / `below` filter on it; without `path` they apply to the whole body.
+- Placeholders: `{{hook}}`, `{{body}}`, `{{body.<field>}}`, `{{query.<param>}}` (URL parameters, the token left out),
+  `{{value}}` (the `path` field).
+- From outside your home network: put it behind a reverse proxy with HTTPS (Caddy, Traefik, a tunnel) and expose
+  only `/hooks/`, never `/simulate`, `/status` or `/mcp`. Each hook has its own token, so one leaked token can't
+  start the others.
 
 ### Polling HTTP APIs
 
@@ -2933,6 +3085,9 @@ curl -s localhost:8080/simulate -d '{"aircraft": [{"hex": "a1b2c3", "lat": 52.52
 curl -s localhost:8080/simulate -d '{"space": {"kp": 7}}'
 curl -s localhost:8080/simulate -d '{"warnings": [{"event": "Thunderstorm", "severity": "severe", "headline": "Severe thunderstorm"}]}'
 curl -s localhost:8080/simulate -d '{"earthquakes": [{"magnitude": 6, "distance": 80, "place": "test"}]}'
+curl -s localhost:8080/simulate -d '{"webhook": "phone", "body": {"mode": "away"}}'          # + query
+curl -s localhost:8080/simulate -d '{"rss": "news", "items": [{"title": "Outage tonight", "link": "https://x"}]}'
+curl -s localhost:8080/simulate -d '{"departure": "work", "values": {"delay": 7, "line": "S5", "direction": "Spandau"}}'
 ```
 
 ```json
@@ -3031,11 +3186,12 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
   when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
-- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings or earthquakes to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
+- `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](#incoming-webhooks))
+- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items or departures to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
 - `POST /mcp` – tools for AI assistants, with a bearer token; 404 without `mcp` in the config ([MCP](#ai-assistants-mcp))
 - `GET /metrics` – Prometheus metrics:
 
@@ -3071,7 +3227,9 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_renewable_share` | `country` | gauge, current renewable share in % (only with `renewables`) |
 | `knx_actions_kp_index` | | gauge, planetary K index (only with `space`) |
 | `knx_actions_warnings_active` | `severity` | gauge, active official warnings (only with `warnings`) |
-| `knx_actions_renewable_fetches_total`, `knx_actions_space_fetches_total`, `knx_actions_earthquake_fetches_total` | `result` | feed fetches, `result="ok"\|"error"` |
+| `knx_actions_renewable_fetches_total`, `knx_actions_space_fetches_total`, `knx_actions_earthquake_fetches_total`, `knx_actions_departure_fetches_total` | `result` | feed fetches, `result="ok"\|"error"` |
+| `knx_actions_rss_fetches_total` | `feed`, `result` | RSS/Atom fetches per feed |
+| `knx_actions_webhook_calls_total` | `hook`, `result` | [incoming webhooks](#incoming-webhooks), `result="ok"\|"unauthorized"\|"not_found"\|"bad_request"` (unknown names: empty `hook`) |
 | `knx_actions_warning_fetches_total` | `source`, `result` | warning fetches per source |
 | `knx_actions_mcp_calls_total` | `tool`, `result` | [MCP](#ai-assistants-mcp) tool calls, `result="ok"\|"error"\|"unauthorized"` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |

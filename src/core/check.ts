@@ -18,8 +18,8 @@ export function checkConfig(text: string, path: string, env: Record<string, stri
   try {
     const raw = parseConfig(text, path);
     substituteEnv(raw, env, missing);
-    // allowed missing variables become "<NAME>", not "", so required fields (hue key, tokens) still pass
-    const filled = opts.allowMissingEnv ? { ...env, ...Object.fromEntries([...missing].map((n) => [n, `<${n}>`])) } : env;
+    // allowed missing variables become "<NAME>" (padded to 32: token length rules), not "", so required fields still pass
+    const filled = opts.allowMissingEnv ? { ...env, ...Object.fromEntries([...missing].map((n) => [n, `<${n}>`.padEnd(32, ".")])) } : env;
     cfg = substituteEnv(raw, filled);
   } catch (e) {
     return { ok: false, errors: [(e as Error).message], missingEnv: [] };

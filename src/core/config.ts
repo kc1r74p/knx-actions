@@ -346,6 +346,33 @@ export interface StockTrigger extends Pick<Tracking, "for" | "rise" | "drop" | "
   below?: number;
 }
 
+/** An incoming HTTP call: POST /hooks/<hook> with the hook's token (top-level `webhooks`). Fires on every call, or when `path` matches. */
+export interface WebhookTrigger {
+  type: "webhook";
+  hook: string; // name in webhooks
+  path?: string; // field of the request body ("state", "data.temp"); without it the whole body
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** A new item of an RSS/Atom feed (top-level `rss`); the first fetch is the baseline. */
+export interface RssTrigger {
+  type: "rss";
+  feed: string; // name in rss
+  match?: string; // text in title or summary, case-insensitive, e.g. "outage"
+}
+
+/** The next departure of a watched stop (top-level `departures`); fires like a poll trigger. */
+export interface DepartureTrigger extends Pick<Tracking, "for"> {
+  type: "departure";
+  stop: string; // name in departures.stops
+  field?: "delay" | "cancelled" | "in"; // default delay (minutes)
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
 export interface StockCondition {
   symbol: string;
   field?: "price" | "change";
@@ -382,6 +409,9 @@ export interface AggregateTrigger extends AggregateSpec {
 }
 
 export type Trigger =
+  | WebhookTrigger
+  | RssTrigger
+  | DepartureTrigger
   | AggregateTrigger
   | LimitTrigger
   | VariableTrigger
@@ -749,6 +779,33 @@ export interface StocksConfig {
   every?: string; // default "5m"
 }
 
+/** An incoming webhook: POST /hooks/<name> with this token (Authorization: Bearer, or ?token=). */
+export interface WebhookConfig {
+  token: string; // at least 16 characters; use ${VAR}
+}
+
+/** An RSS 2.0 or Atom feed. */
+export interface RssFeedConfig {
+  url: string;
+  every?: string; // default "15m", at least "5m"
+}
+
+/** A stop to watch: the next departure that matches line/direction and leaves after `walk`. */
+export interface DepartureWatch {
+  stop: string; // stop id of the provider
+  line?: string; // e.g. "S5", "RE1", "M41" (case-insensitive, exact)
+  direction?: string; // text in the destination (case-insensitive)
+  walk?: string; // time to get there, e.g. "5m": departures sooner than that are skipped
+}
+
+/** Public transport departures: MOTIS (Transitous, default) or a hafas-rest-api instance (transport.rest format). */
+export interface DeparturesConfig {
+  provider?: "motis" | "hafas"; // default motis
+  url?: string; // default https://api.transitous.org (motis); required for hafas, e.g. https://v6.vbb.transport.rest
+  every?: string; // default "2m", at least "1m"
+  stops: Record<string, DepartureWatch>;
+}
+
 export interface WaterConfig {
   gauges: Record<string, WaterGauge>;
   every?: string; // default "15m"
@@ -805,6 +862,9 @@ export interface Config {
   ups?: Record<string, UpsConfig>;
   water?: WaterConfig;
   stocks?: StocksConfig;
+  webhooks?: Record<string, WebhookConfig>;
+  rss?: Record<string, RssFeedConfig>;
+  departures?: DeparturesConfig;
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
   rules: Rule[];
@@ -1254,6 +1314,47 @@ export function validate(cfg: Config): Config {
         if (!(typeof sym === "string" && sym.trim())) errs.push(`stocks.symbols.${name} must be a Yahoo Finance symbol like AAPL, SAP.DE, "^GDAXI" or BTC-EUR`);
       }
     if (!((parseDuration(st?.every ?? "5m") ?? 0) >= 60_000)) errs.push('stocks.every must be a duration of at least 1m, like "5m"');
+  }
+
+  const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  const isUrl = (v: unknown) => typeof v === "string" && /^https?:\/\/[^\s/]+/.test(v);
+  const hookNames = new Set<string>();
+  if (cfg.webhooks !== undefined) {
+    if (!isMap(cfg.webhooks)) errs.push('webhooks must be a mapping like { doorbell: { token: "${DOORBELL_TOKEN}" } }');
+    else
+      for (const [name, h] of Object.entries(cfg.webhooks)) {
+        hookNames.add(name);
+        if (!/^[A-Za-z0-9_-]+$/.test(name)) errs.push(`webhooks.${name}: the name is part of the URL (/hooks/${name}): letters, digits, - and _ only`);
+        if (!(typeof h?.token === "string" && h.token.length >= 16)) errs.push(`webhooks.${name}.token must be at least 16 characters (openssl rand -hex 32); use "\${VAR}"`);
+      }
+  }
+
+  const feedNames = new Set<string>();
+  if (cfg.rss !== undefined) {
+    if (!isMap(cfg.rss)) errs.push("rss must be a mapping like { news: { url: https://example.org/feed.xml } }");
+    else
+      for (const [name, f] of Object.entries(cfg.rss)) {
+        feedNames.add(name);
+        if (!isUrl(f?.url)) errs.push(`rss.${name}.url must be an http(s) URL of an RSS or Atom feed`);
+        if (!((parseDuration(f?.every ?? "15m") ?? 0) >= 5 * 60_000)) errs.push(`rss.${name}.every must be a duration of at least 5m, like "15m"`);
+      }
+  }
+
+  const watchNames = new Set<string>();
+  if (cfg.departures !== undefined) {
+    const d = cfg.departures;
+    if (d?.provider !== undefined && d.provider !== "motis" && d.provider !== "hafas") errs.push("departures.provider must be motis or hafas");
+    if (d?.provider === "hafas" && d.url === undefined) errs.push("departures.url is required for provider hafas, e.g. https://v6.vbb.transport.rest");
+    if (d?.url !== undefined && !isUrl(d.url)) errs.push("departures.url must be an http(s) URL");
+    if (!((parseDuration(d?.every ?? "2m") ?? 0) >= 60_000)) errs.push('departures.every must be a duration of at least 1m, like "2m"');
+    if (!isMap(d?.stops) || !Object.keys(d.stops).length) errs.push("departures.stops needs at least one stop: { name: { stop: <stop id> } }");
+    else
+      for (const [name, s] of Object.entries(d.stops)) {
+        watchNames.add(name);
+        if (!(typeof s?.stop === "string" && s.stop.trim())) errs.push(`departures.stops.${name}.stop must be the provider's stop id`);
+        for (const k of ["line", "direction"] as const) if (s?.[k] !== undefined && !(typeof s[k] === "string" && s[k].trim())) errs.push(`departures.stops.${name}.${k} must be text`);
+        if (s?.walk !== undefined && parseDuration(s.walk) === null) errs.push(`departures.stops.${name}.walk must be a duration like "5m"`);
+      }
   }
 
   const vars = (cfg.variables && typeof cfg.variables === "object" && !Array.isArray(cfg.variables) ? cfg.variables : {}) as Record<string, VariableConfig>;
@@ -1732,6 +1833,28 @@ export function validate(cfg: Config): Config {
         if (!hasCond) errs.push(`${where}: stock trigger needs value, above, below, rise or drop`);
       }
       if (w.for !== undefined && !parseDuration(w.for)) errs.push(`${where}: for must be a duration like "1h"`);
+    }
+    if (r.when?.type === "webhook") {
+      const w = r.when;
+      if (!cfg.webhooks) errs.push(`${where}: webhook trigger needs the top-level "webhooks" config`);
+      else if (!hookNames.has(w.hook)) errs.push(`${where}: unknown hook "${w.hook}" (not in webhooks)`);
+      if (w.path !== undefined && !(typeof w.path === "string" && w.path.trim())) errs.push(`${where}: webhook path must be a field name like "state" or "data.temp"`);
+      checkMatch(w, "webhook", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "rss") {
+      const w = r.when;
+      if (!cfg.rss) errs.push(`${where}: rss trigger needs the top-level "rss" config`);
+      else if (!feedNames.has(w.feed)) errs.push(`${where}: unknown feed "${w.feed}" (not in rss)`);
+      if (w.match !== undefined && !(typeof w.match === "string" && w.match.trim())) errs.push(`${where}: rss match must be text`);
+    }
+    if (r.when?.type === "departure") {
+      const w = r.when;
+      if (!cfg.departures) errs.push(`${where}: departure trigger needs the top-level "departures" config`);
+      else if (!watchNames.has(w.stop)) errs.push(`${where}: unknown stop "${w.stop}" (not in departures.stops)`);
+      if (w.field !== undefined && !["delay", "cancelled", "in"].includes(w.field)) errs.push(`${where}: departure field must be delay, cancelled, in`);
+      checkMatch(w, "departure", (m) => errs.push(`${where}: ${m}`));
+      if (w.for !== undefined && !parseDuration(w.for)) errs.push(`${where}: for must be a duration like "10m"`);
+      if (w.for !== undefined && w.value === undefined && w.above === undefined && w.below === undefined) errs.push(`${where}: for needs value, above or below`);
     }
     if (r.when?.type === "water") {
       const w = r.when;

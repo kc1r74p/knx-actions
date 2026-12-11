@@ -11,6 +11,7 @@ import { log } from "./core/log";
 import { Variables } from "./core/variables";
 import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
+import { handleWebhook } from "./core/hooks";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -170,6 +171,9 @@ const statusBody = () => ({
   ...(rt.ups && { ups: rt.ups.status() }),
   ...(rt.water && { water: rt.water.status() }),
   ...(rt.stocks && { stocks: rt.stocks.status() }),
+  ...(rt.rss && { rss: rt.rss.status() }),
+  ...(rt.departures && { departures: rt.departures.status() }),
+  ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
@@ -225,6 +229,10 @@ const server = Bun.serve({
       },
     },
     "/mcp": (req) => handleMcp(req, mcpDeps),
+    // incoming webhooks (top-level webhooks): fire the hook's rules; POST only
+    "/hooks/:name": {
+      POST: (req) => handleWebhook(req, req.params.name, { config: () => rt.config, fire: (hook, body, query) => void rt.engine.onWebhook(hook, body, query) }),
+    },
     "/status": () => Response.json(statusBody()),
   },
   fetch: () => new Response("not found", { status: 404 }),
@@ -251,6 +259,8 @@ const shutdown = async () => {
   rt.ups?.stop();
   rt.water?.stop();
   rt.stocks?.stop();
+  rt.rss?.stop();
+  rt.departures?.stop();
   rt.powerLimit?.stop();
   rt.engine.stop();
   server.stop();
