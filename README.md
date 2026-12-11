@@ -2324,8 +2324,8 @@ by mistake wears contactors and compressors, trips fuses and can overheat things
 - **Try new rules with a `log` action first**, then switch the real load.
 
 **Heat pumps have no common API.** Each brand has its own Modbus register list, often only through a gateway
-(Stiebel Eltron ISG, Daikin, Nibe and Lambda built in), or a cloud API (Viessmann, Vaillant, Panasonic) that knx-actions
-doesn't use. Easiest first:
+(Stiebel Eltron ISG, Daikin, Nibe and Lambda built in), or a cloud API (Viessmann, Vaillant, Panasonic, Buderus/Bosch)
+that knx-actions doesn't use. Buderus, Bosch, Junkers and Nefit: see [EMS-ESP](#buderus-bosch-junkers-via-ems-esp) below. Easiest first:
 
 1. **A KNX gateway for the heat pump**, if the vendor sells one: then it's plain group addresses.
 2. **SG Ready**: almost every German heat pump has it. It's just **two contacts**, so any KNX switch
@@ -2396,6 +2396,50 @@ doesn't use. Easiest first:
    write setpoints only after checking register, format and scale against the manual, and limit them with
    `above`/`below` on the trigger. Some heat pumps store holding registers in flash: don't write them every
    minute (use `cooldown`, and write only on change).
+
+#### Buderus, Bosch, Junkers via EMS-ESP
+
+Buderus heat pumps (and Bosch, Junkers, Nefit boilers and heat pumps) talk on the **EMS bus** inside the unit. Their
+LAN/internet module only connects to the vendor cloud (MyBuderus / HomeCom): no local API, no Modbus TCP. The
+open-source **[EMS-ESP](https://emsesp.org)** gateway (a small board on the EMS service jack or bus) reads that bus and
+publishes everything on **MQTT** and a **REST API**: flow/return/outdoor/hot water temperatures, compressor state and
+power, energy counters, modes. knx-actions reads both with existing triggers.
+
+Field names depend on the EMS-ESP version and on what your unit reports: check them once in the EMS-ESP web UI, or
+with an MQTT client on `ems-esp/#` (the base topic is `ems-esp` by default). The names below are examples.
+
+```yaml
+# MQTT (recommended): EMS-ESP publishes the boiler/heat pump values as one JSON message, e.g. ems-esp/boiler_data
+- name: Heat pump flow temperature
+  when: { type: mqtt, topic: ems-esp/boiler_data, path: curflowtemp }    # fires when the value changes
+  then:
+    - { action: log, message: "flow {{value}} °C" }
+
+- name: Hot water below 40 °C
+  when: { type: mqtt, topic: ems-esp/boiler_data, path: dhw.curtemp, below: 40, for: 10m }
+  cooldown: 2h
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Hot water at {{value}} °C" }
+
+- name: Heat pump energy - every kWh
+  when: { type: mqtt, topic: ems-esp/boiler_data, path: nrgconstotal, increase: 1 }   # kWh counter
+  then:
+    - { action: log, message: "heat pump used +{{increase}} kWh" }
+
+# REST, without a broker: one value per URL, the reading is in "value"
+- name: Outdoor temperature from the heat pump
+  when: { type: http, url: http://ems-esp.local/api/boiler/outdoortemp, every: 5m, path: value }
+  then:
+    - { action: log, message: "outside {{value}} °C" }
+```
+
+- `ems-esp/boiler_data` holds the boiler/heat pump values; thermostat and mixer circuits have their own topics
+  (`ems-esp/thermostat_data`, `ems-esp/mixer_data`, ...).
+- EMS-ESP also takes **commands** (setpoints, modes, one-time hot water charge) via MQTT and REST. Those change the heat
+  pump's settings, so treat them like any heavy load ([safety](#safety-with-heavy-loads)): `cooldown`, plausible values
+  only, and never work around a utility lock. Use `mqtt` / `webhook` actions with the topics and URLs from the EMS-ESP
+  docs, and try them with a `log` action first.
+- SG Ready (above) works with Buderus heat pumps too, without any gateway.
 
 **PV without Modbus:** some inverters offer a local HTTP API, which the [`http` trigger](#polling-http-apis)
 polls directly. Example: Fronius Solar API (enable it in the inverter's web UI; check the field names once in a browser):
