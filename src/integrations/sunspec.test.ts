@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createServer, type AddressInfo } from "node:net";
 import { FAMILIES, parsePoint } from "./sunspec";
-import { sunspecRead } from "./modbus";
+import { sunspecRead, sunspecWrite } from "./modbus";
+import { runAction, type ActionContext } from "../core/actions";
 import { poll } from "./poll";
 import { validate, type Config, type ModbusTrigger } from "../core/config";
 
@@ -69,6 +70,14 @@ const server = createServer((sock) => {
     req.copy(head, 0, 0, 4);
     head[6] = unit;
     const send = (pdu: Buffer) => (head.writeUInt16BE(pdu.length + 1, 4), sock.write(Buffer.concat([head, pdu])));
+    const fc = req[7]!;
+    if (fc === 6 || fc === 16) {
+      // writes: FC6 one register, FC16 several (into the unit's map)
+      const words = fc === 6 ? [req.readUInt16BE(10)] : Array.from({ length: qty }, (_, i) => req.readUInt16BE(13 + i * 2));
+      if (!regs) return send(Buffer.from([fc | 0x80, 2]));
+      words.forEach((w, i) => regs.set(addr + i, w));
+      return send(req.subarray(7, 12)); // echo: function, address and value (FC6) / quantity (FC16)
+    }
     const data = Buffer.alloc(qty * 2);
     for (let i = 0; i < qty; i++) {
       const v = regs?.get(addr + i);
@@ -140,6 +149,19 @@ describe("sunspecRead against a fake device", () => {
     expect(await sunspecRead({ host, unit: 4, sunspec: "storage.InBatV" })).toBeUndefined();
     await expect(sunspecRead({ host, unit: 1, sunspec: "storage.ChaState" })).rejects.toThrow(/no storage model \(124\)/);
   });
+  test("storage writes: scale factor applied, value read back; verify through the action", async () => {
+    expect(await sunspecWrite({ host, unit: 4, sunspec: "storage.OutWRte" }, 12.34)).toBe(12.3); // SF -1: raw 123
+    expect(await sunspecRead({ host, unit: 4, sunspec: "storage.OutWRte" })).toBe(12.3);
+    expect(await sunspecWrite({ host, unit: 4, sunspec: "storage.InOutWRte_RvrtTms" }, "900")).toBe(900); // no SF; placeholder strings ok
+    const ctx = { defaultInterface: "h", write: async () => {}, read: async () => {}, waitFor: async () => null, publish: async () => {} } as unknown as ActionContext;
+    await runAction({ action: "modbus", host, unit: 4, sunspec: "storage.InWRte", value: -50, verify: { after: "0s" } }, ctx);
+    expect(await sunspecRead({ host, unit: 4, sunspec: "storage.InWRte" })).toBe(-50);
+  });
+  test("storage writes refused: read-only point, out of range", async () => {
+    await expect(sunspecWrite({ host, unit: 4, sunspec: "storage.ChaState" }, 50)).rejects.toThrow(/read-only/);
+    await expect(sunspecWrite({ host, unit: 4, sunspec: "storage.InOutWRte_RvrtTms" }, 70000)).rejects.toThrow(/out of range/);
+    await expect(sunspecWrite({ host, unit: 4, sunspec: "storage.WChaMax" }, "lots")).rejects.toThrow(/must be a number/);
+  });
   test("no SunSpec map", async () => {
     await expect(sunspecRead({ host, unit: 3, sunspec: "W" })).rejects.toThrow(/no SunSpec map found/);
   });
@@ -164,5 +186,12 @@ describe("validate sunspec", () => {
     expect(() => validate(cfg({ sunspec: "W", register: 30775 }))).toThrow(/register can't be combined with sunspec/);
     expect(() => validate(cfg({ sunspec: "W", format: "int32" }))).toThrow(/format can't be combined/);
     expect(() => validate(cfg({}))).toThrow(/register must be an integer/);
+  });
+  test("modbus action with sunspec: only writable points", () => {
+    const act = (a: object): Config => ({ interfaces: [], rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, then: [{ action: "modbus", host: "192.168.1.70", unit: 1, value: 0, ...a }] }] }) as unknown as Config;
+    expect(() => validate(act({ sunspec: "storage.OutWRte", verify: true }))).not.toThrow();
+    expect(() => validate(act({ sunspec: "storage.ChaState" }))).toThrow(/"storage.ChaState" is read-only; writable: WChaMax/);
+    expect(() => validate(act({ sunspec: "W" }))).toThrow(/is read-only; writable: none in this model/);
+    expect(() => validate(act({ sunspec: "storage.OutWRte", register: 5 }))).toThrow(/register can't be combined with sunspec/);
   });
 });

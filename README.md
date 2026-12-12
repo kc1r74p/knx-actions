@@ -170,7 +170,7 @@ What each piece can be used for:
 | [WLED](#wled) | | | `wled` | Doorbell → LED strip blinks red |
 | [Philips Hue](#philips-hue) | | | `hue` | KNX scene → Hue scene Relax |
 | [Wake-on-LAN](#wake-on-lan) | | | `wol` | Cinema scene → wake the media PC |
-| Flow | | | `log`, [`delay`](#delays-and-run-mode), [`repeat`](#repeat-blink) | Staircase light off after 3 minutes |
+| Flow | | | `log`, [`delay`](#delays-and-run-mode), [`repeat`](#repeat-blink), [`rule`](#pause-and-resume-rules) | Staircase light off after 3 minutes |
 
 [`verify`](#verified-writes) checks a KNX actuator's status object after a `write` (retry, `onFail` actions). Other actions
 aren't verified: check their result yourself, e.g. with a trigger on the device's MQTT state topic.
@@ -189,7 +189,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 
 **Rule building blocks**
 
-- [Times](#times): fixed times, sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`), dates, months and seasons
+- [Times](#times): fixed times, intervals (`every: 15m`), sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`), dates, months and seasons
 - [Conditions on bus state](#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
 - [Aggregates](#aggregates-several-gas): `min`/`max`/`avg`/`sum`/`count` over several GAs (coldest room, 2 of 3 rain sensors)
 - [Toggle a KNX light](#toggle-a-knx-light): one button, on and off, from the actuator's status object
@@ -199,6 +199,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
 - [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
+- [Pause and resume rules](#pause-and-resume-rules): `rule` action, switch rules off and on while running (vacation, a button)
 - [Repeat](#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
 
 **Triggers and conditions from the outside world**
@@ -342,7 +343,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
 | `mcp` | `{ token }`: serves read-only tools for AI assistants at `POST /mcp`; off without it. See [AI assistants (MCP)](#ai-assistants-mcp). |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` / `rise` / `drop` + `within` ([energy counters and durations](#energy-counters-and-durations)) |
-| `when` schedule | `at`: a [time](#times), daily, in `timezone` |
+| `when` schedule | `at`: a [time](#times), daily, or `every`: `15m`, `2h` (counted from midnight), in `timezone` |
 | `when` mqtt | `topic` (filter, `+`/`#` allowed), `value` / `above` / `below`, `path` (match one field of a JSON payload, e.g. `action` or `state.temperature`). Payload is JSON-parsed when possible (`true`, `21.5`, `{...}`), else a string. `increase` / `since` / `for` as for telegrams. |
 | `when` http | `url`, `every` (e.g. `30s`, `10m`), `method` (`GET`), `headers`, `body`, `timeout` (`10s`), `path`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls the URL; see [Polling HTTP APIs](#polling-http-apis). |
 | `when` modbus | `host`, `register` or `sunspec` ([SunSpec](#sunspec-pv-inverters-and-meters)), `every`, `unit`, `kind`, `format`, `wordOrder`, `scale`, `timeout`, `value` / `above` / `below`, `increase` / `since` / `for`. Polls a register; see [Modbus TCP](#modbus-tcp). |
@@ -371,7 +372,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register, value, unit?, kind?, format?, wordOrder?, scale?, timeout?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
@@ -425,7 +426,17 @@ Compose: put them in `.env` (gitignored) and uncomment `env_file`. Helm: create 
 
 ### Times
 
-`schedule.at` and `if.between` accept:
+`schedule.at` (once a day) and `if.between` accept the times below. For intervals use `schedule.every`
+(`15m`, `2h`, whole minutes, counted from midnight: `every: 15m` fires at :00, :15, :30, :45; `every: 7h` at 0:00,
+7:00, 14:00, 21:00). `/status` shows each schedule rule's `next` run.
+
+```yaml
+- name: Every 15 minutes, during the day
+  when: { type: schedule, every: 15m }
+  if: { between: ["07:00", "22:00"] }
+  then:
+    - { action: read, ga: 2/1/1 }                          # e.g. refresh a value
+```
 
 | Time | Meaning |
 | --- | --- |
@@ -439,9 +450,9 @@ Sun times need `location` and follow the seasons; they're computed for each day 
 `/status` shows today's values. Near the poles a sun event may not happen on some days: a schedule then
 doesn't fire, and a `between` using it counts as not met.
 
-**Daylight saving time:** a schedule runs at most once per day. A time in the hour the clock skips (spring, e.g.
+**Daylight saving time:** an `at` schedule runs at most once per day. A time in the hour the clock skips (spring, e.g.
 02:30 in Europe) runs at the first minute after the jump; in the hour that repeats (autumn) it runs the first time
-only. `between`, `days` and dates follow the local clock; durations (`delay`, `for`, `cooldown`) are real time.
+only; `every` follows the local clock (no catch-up after the jump). `between`, `days` and dates follow the local clock; durations (`delay`, `for`, `cooldown`) are real time.
 
 **Dates and seasons** narrow a rule to part of the year:
 
@@ -911,6 +922,30 @@ What if the button is pressed again during those 3 minutes? That's the rule's `m
 A canceled run stops before its next action (an action already in progress, such as a webhook or a verified
 write, finishes first). `cooldown` still applies: a locked rule doesn't fire, so it doesn't restart either.
 `/status` shows `running` per rule. Delays live in memory: a restart drops runs that are waiting.
+
+### Pause and resume rules
+
+The `rule` action pauses another rule (`enabled: false`) or resumes it (`enabled: true`) while knx-actions runs,
+e.g. from a KNX button, a house mode or an [incoming webhook](#incoming-webhooks):
+
+```yaml
+- name: Vacation mode -> hallway motion light off
+  when: { type: variable, name: mode, value: vacation }
+  then:
+    - { action: rule, rule: "Hallway motion -> light", enabled: false }
+
+- name: Button 5/1/9 switches the doorbell push on/off
+  when: { type: telegram, ga: 5/1/9 }
+  then:
+    - { action: rule, rule: "Doorbell -> push", enabled: "{{value}}" }   # true resumes, false pauses
+```
+
+- Only in memory: a pause lasts until it is resumed or knx-actions restarts (then every rule runs as configured).
+  Config reloads keep it. `/status` shows `paused: true`.
+- `enabled: true` only lifts a pause: a rule with `enabled: false` in the file stays off.
+- A paused rule ignores its trigger completely (no trace entries, no counting for `increase`/`for`); after a resume it
+  goes on from the state it had.
+- `enabled` may be a `{{placeholder}}`: `true`, `1`, `"on"`, `"yes"` resume, anything else pauses.
 
 ### Repeat (blink)
 
@@ -2175,10 +2210,23 @@ knx-actions reads registers with the `modbus` trigger (polled, same firing rules
 | `wordOrder` | 32-bit values: `big` (default, high word first) or `little` (low word first). Wrong order shows as absurd numbers. |
 | `scale` | read: `raw × scale`; write: `value ÷ scale`, rounded (e.g. `0.1` for registers in tenths) |
 | `timeout` | default `5s` |
+| `verify` | action only: `true` or `{ after, tolerance, onFail }`: read the register back after `after` (`1s`) and compare it with what was written (after `scale` and rounding, ± `tolerance`, default 0); a different value or a failed read runs `onFail` (`{{error}}` holds the reason) and fails the action |
 
-The action's `value` may be a placeholder (`"{{value}}"`; numeric strings are fine). Unlike KNX writes, `modbus`
-actions have no `verify`: limit what reaches the device with `above`/`below` on the trigger, and watch the
-register with a `modbus` trigger (its value shows in `/status`). Values outside the
+The action's `value` may be a placeholder (`"{{value}}"`; numeric strings are fine). Limit what reaches the device
+with `above`/`below` on the trigger, and confirm the write with `verify`:
+
+```yaml
+- action: modbus
+  host: 192.168.1.71
+  register: 1200
+  value: "{{value}}"
+  format: int16
+  scale: 0.1
+  verify: { after: 2s, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Heat pump setpoint not taken: {{error}}" }] }
+```
+
+`verify` reads the same register (holding or coil) the action wrote; a device that clamps the value (e.g. to its
+allowed range) fails it, which is usually what you want to know. Values outside the
 format's range fail the action instead of wrapping around. Each request opens a short TCP connection, and
 requests to the same host run one at a time (many devices accept only one or two connections). Modbus has no
 authentication: keep these devices in a trusted network.
@@ -2234,8 +2282,24 @@ looking up registers, formats and scale factors:
 - `unit` matters: SunSpec devices often use their own unit id (SMA: 126, Fronius: 1; meters behind an inverter, e.g. 240 or 200). See the
   device's Modbus/SunSpec documentation, and enable "Modbus TCP" / "SunSpec" in its settings first (often off by default).
 - Values the device doesn't implement (SunSpec's "not implemented" markers, e.g. at night) skip that poll, like a missing http field.
-- `register`, `kind`, `format`, `wordOrder` and `scale` can't be combined with `sunspec`. Read-only: writes (power
-  limits) still use plain `modbus` actions with registers.
+- `register`, `kind`, `format`, `wordOrder` and `scale` can't be combined with `sunspec`.
+- **Writes by name**: a `modbus` action with `sunspec` writes a read-write point, with its scale factor, and `verify`
+  reads it back. SunSpec marks only the storage controls (model 124) writable: `WChaMax`, `WChaGra`, `WDisChaGra`,
+  `StorCtl_Mod`, `VAChaMax`, `MinRsvPct`, `OutWRte`, `InWRte`, `InOutWRte_WinTms` / `_RvrtTms` / `_RmpTms`, `ChaGriSet`;
+  inverter and meter points are read-only (use registers from the vendor's list for anything else).
+
+  ```yaml
+  - action: modbus
+    host: 192.168.1.70
+    unit: 1
+    sunspec: storage.InOutWRte_RvrtTms   # revert timer first: the battery returns to normal on its own after 15 min
+    value: 900
+  - { action: modbus, host: 192.168.1.70, unit: 1, sunspec: storage.OutWRte, value: 0, verify: true }   # discharge limit 0 %
+  ```
+
+  Battery controls interact with the inverter's own energy management and the grid operator's rules: always set the
+  revert timer (`InOutWRte_RvrtTms`) so a crash or restart can't leave the battery blocked, check your inverter's
+  manual for which `StorCtl_Mod` bits it honors, and try with `dryRun` first.
 - Not SunSpec, so use registers: Sungrow, Huawei, Growatt and most heat pumps.
 
 ### WLED
@@ -2472,7 +2536,7 @@ by mistake wears contactors and compressors, trips fuses and can overheat things
 - **Always an off rule**, plus a **maximum runtime**: a `delay` then off in the rule, and, better, the
   actuator channel's own maximum on-time / staircase function. A knx-actions restart drops a waiting `delay`;
   the actuator's timer still runs.
-- **Plausibility limits** on values written to devices: `above`/`below` on the trigger (`modbus` actions have no `verify`).
+- **Plausibility limits** on values written to devices: `above`/`below` on the trigger, and `verify` on `modbus` actions.
 - **Stay within the allowed power.** Never let rules switch on more load than the circuit, the actuator/contactor,
   the main fuse and your grid connection allow, and never switch several big loads on together beyond that.
   If a device or a combination needs more power than you're allowed, **contact your grid operator first**
@@ -3187,7 +3251,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 
 - `GET /healthz` – liveness
 - `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
-  when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
+  `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](#incoming-webhooks))
@@ -3206,6 +3270,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_actions_total` | `action`, `result` | `result="ok"\|"error"` |
 | `knx_actions_verify_total` | `result` | `confirmed`, `confirmed_by_read`, `failed` |
 | `knx_actions_verify_retries_total` | | repeated write attempts |
+| `knx_actions_modbus_verify_total` | `result` | Modbus writes read back: `confirmed`, `failed` |
 | `knx_actions_presence_scans_total` | `result` | ARP table reads for presence, `result="ok"\|"error"` |
 | `knx_actions_interface_connected` | `interface` | gauge, 1/0 |
 | `knx_actions_mqtt_connected` | | gauge, 1/0 (only with MQTT) |

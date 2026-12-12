@@ -669,7 +669,8 @@ export const DEFS: Record<string, KeyNode> = {
  "ScheduleTrigger": {
   "keys": {
    "type": null,
-   "at": null
+   "at": null,
+   "every": null
   }
  },
  "MqttTrigger": {
@@ -1102,14 +1103,25 @@ export const DEFS: Record<string, KeyNode> = {
     "keys": {
      "action": null,
      "value": null,
+     "verify": {
+      "ref": "ModbusVerify"
+     },
      "host": null,
      "unit": null,
-     "register": null,
      "kind": null,
      "format": null,
      "wordOrder": null,
      "scale": null,
-     "timeout": null
+     "timeout": null,
+     "register": null,
+     "sunspec": null
+    }
+   },
+   "rule": {
+    "keys": {
+     "action": null,
+     "rule": null,
+     "enabled": null
     }
    },
    "set": {
@@ -1135,6 +1147,17 @@ export const DEFS: Record<string, KeyNode> = {
    "timeout": null,
    "retries": null,
    "read": null,
+   "onFail": {
+    "items": {
+     "ref": "Action"
+    }
+   }
+  }
+ },
+ "ModbusVerify": {
+  "keys": {
+   "after": null,
+   "tolerance": null,
    "onFail": {
     "items": {
      "ref": "Action"

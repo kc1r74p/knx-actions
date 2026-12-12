@@ -4,7 +4,7 @@
 
 import { Socket } from "node:net";
 import { parseDuration, type ModbusFormat, type ModbusTarget } from "../core/config";
-import { decodePoint, parsePoint, span } from "./sunspec";
+import { decodePoint, encodePoint, isWritable, parsePoint, span, type Point } from "./sunspec";
 
 const WIDTH: Record<ModbusFormat, number> = { uint16: 1, int16: 1, uint32: 2, int32: 2, float32: 2, bool: 1 };
 
@@ -179,24 +179,59 @@ async function sunspecModels(host: string, unit: number, ms: number): Promise<Ma
   throw new Error(`sunspec ${host} unit ${unit}: no SunSpec map found at registers ${SUNSPEC_BASES.join(", ")}${lastErr ? ` (${lastErr})` : ""}`);
 }
 
-/** Read a SunSpec point ("W", "meter.TotWhImp"), scaled. undefined when the device doesn't implement it. */
-export async function sunspecRead(t: { host: string; unit?: number; sunspec: string; timeout?: string }): Promise<number | undefined> {
+type SunSpecRef = { host: string; unit?: number; sunspec: string; timeout?: string };
+
+/** The point (int or float variant, as the device has it) and the register its model starts at. */
+async function sunspecPoint(t: SunSpecRef): Promise<{ point: Point; base: number; unit: number }> {
   const p = parsePoint(t.sunspec);
   if (!p) throw new Error(`sunspec: unknown point "${t.sunspec}"`);
   const unit = t.unit ?? 1;
+  const models = await sunspecModels(t.host, unit, timeout(t));
+  const id = [...p.family.int, ...p.family.float].find((m) => models.has(m));
+  if (id === undefined)
+    throw new Error(`sunspec ${t.host} unit ${unit}: no ${p.family.name} model (${[...p.family.int, ...p.family.float].join("/")}); the device has ${[...models.keys()].join(", ") || "none"}`);
+  return { point: (p.family.float.includes(id) ? p.family.points.float : p.family.points.int).get(p.point)!, base: models.get(id)!, unit };
+}
+
+/** Run with the SunSpec map; on any error forget the map, so it is looked up again (firmware update, other device). */
+async function withMap<T>(t: SunSpecRef, fn: () => Promise<T>): Promise<T> {
   try {
-    const models = await sunspecModels(t.host, unit, timeout(t));
-    const id = [...p.family.int, ...p.family.float].find((m) => models.has(m));
-    if (id === undefined)
-      throw new Error(`sunspec ${t.host} unit ${unit}: no ${p.family.name} model (${[...p.family.int, ...p.family.float].join("/")}); the device has ${[...models.keys()].join(", ") || "none"}`);
-    const point = (p.family.float.includes(id) ? p.family.points.float : p.family.points.int).get(p.point)!;
-    const [from, to] = span(point);
-    const data = await readRegisters(t.host, unit, models.get(id)! + from, to - from, timeout(t));
-    return decodePoint(point, data, from);
+    return await fn();
   } catch (e) {
-    sunspecMaps.delete(`${t.host}|${unit}`); // look the map up again next time (firmware update, other device)
+    sunspecMaps.delete(`${t.host}|${t.unit ?? 1}`);
     throw e;
   }
+}
+
+/** Read a SunSpec point ("W", "meter.TotWhImp"), scaled. undefined when the device doesn't implement it. */
+export function sunspecRead(t: SunSpecRef): Promise<number | undefined> {
+  return withMap(t, async () => {
+    const { point, base, unit } = await sunspecPoint(t);
+    const [from, to] = span(point);
+    const data = await readRegisters(t.host, unit, base + from, to - from, timeout(t));
+    return decodePoint(point, data, from);
+  });
+}
+
+/**
+ * Write a read-write SunSpec point (storage controls like OutWRte, InOutWRte_RvrtTms), with its scale factor.
+ * Returns the value the registers really hold now (rounded to the scale factor), for verify.
+ */
+export function sunspecWrite(t: SunSpecRef, value: unknown): Promise<number> {
+  return withMap(t, async () => {
+    const p = parsePoint(t.sunspec);
+    if (p && !isWritable(p.family, p.point)) throw new Error(`sunspec point "${t.sunspec}" is read-only`);
+    const n = toNumber(value);
+    const { point, base, unit } = await sunspecPoint(t);
+    let sf: number | undefined;
+    if (point.sf !== undefined) {
+      sf = (await readRegisters(t.host, unit, base + point.sf, 1, timeout(t))).readInt16BE(0);
+      if (sf === -0x8000) throw new Error(`sunspec ${t.sunspec}: the device doesn't implement its scale factor`);
+    }
+    const { data, written } = encodePoint(point, n, sf);
+    await writeRegisters(t.host, unit, base + point.offset, data, timeout(t));
+    return written;
+  });
 }
 
 /** Read the value a target points at: bool for coil/discrete, else a (scaled) number. */
@@ -214,8 +249,26 @@ export async function modbusRead(t: ModbusTarget): Promise<boolean | number> {
   return t.scale === undefined ? raw : round(raw * t.scale);
 }
 
-/** Write a value: coil -> FC5, 16-bit -> FC6, 32-bit -> FC16. Numeric strings are accepted (placeholders). */
-export async function modbusWrite(t: ModbusTarget, value: unknown): Promise<void> {
+function toNumber(value: unknown): number {
+  const parsed = typeof value === "boolean" ? Number(value) : typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  if (typeof parsed !== "number" || Number.isNaN(parsed)) throw new Error(`modbus value must be a number, got ${JSON.stringify(value)}`);
+  return parsed;
+}
+
+/** FC6 for one register, FC16 for more. */
+async function writeRegisters(host: string, unit: number, register: number, data: Buffer, ms: number) {
+  const pdu =
+    data.length === 2
+      ? Buffer.concat([Buffer.from([6, register >> 8, register & 0xff]), data])
+      : Buffer.concat([Buffer.from([16, register >> 8, register & 0xff, 0, data.length / 2, data.length]), data]);
+  await request(host, unit, pdu, ms);
+}
+
+/**
+ * Write a value: coil -> FC5, 16-bit -> FC6, 32-bit -> FC16. Numeric strings are accepted (placeholders).
+ * Returns what the device should hold now (after scale and rounding), for verify.
+ */
+export async function modbusWrite(t: ModbusTarget, value: unknown): Promise<boolean | number> {
   const kind = t.kind ?? "holding";
   let pdu: Buffer;
   if (kind === "coil") {
@@ -223,18 +276,18 @@ export async function modbusWrite(t: ModbusTarget, value: unknown): Promise<void
     const off = value === false || value === 0 || value === "false" || value === "0" || value === "off" || value === "OFF";
     if (!on && !off) throw new Error(`modbus coil value must be true/false, got ${JSON.stringify(value)}`);
     pdu = Buffer.from([5, t.register >> 8, t.register & 0xff, on ? 0xff : 0, 0]);
-  } else if (kind === "holding") {
-    const format = t.format ?? "uint16";
-    const parsed = typeof value === "boolean" ? Number(value) : typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-    if (typeof parsed !== "number" || Number.isNaN(parsed)) throw new Error(`modbus value must be a number, got ${JSON.stringify(value)}`);
-    let n = parsed;
-    if (t.scale !== undefined) n = n / t.scale;
-    if (format !== "float32") n = Math.round(n);
-    const data = encodeRegisters(n, format, t.wordOrder);
-    if (data.length === 2) pdu = Buffer.concat([Buffer.from([6, t.register >> 8, t.register & 0xff]), data]);
-    else pdu = Buffer.concat([Buffer.from([16, t.register >> 8, t.register & 0xff, 0, data.length / 2, data.length]), data]);
-  } else throw new Error(`modbus ${kind} is read-only`);
-  await request(t.host, t.unit ?? 1, pdu, timeout(t));
+    await request(t.host, t.unit ?? 1, pdu, timeout(t));
+    return on;
+  }
+  if (kind !== "holding") throw new Error(`modbus ${kind} is read-only`);
+  const format = t.format ?? "uint16";
+  let n = toNumber(value);
+  if (t.scale !== undefined) n = n / t.scale;
+  if (format !== "float32") n = Math.round(n);
+  const data = encodeRegisters(n, format, t.wordOrder);
+  await writeRegisters(t.host, t.unit ?? 1, t.register, data, timeout(t));
+  const raw = decodeRegisters(data, format, t.wordOrder);
+  return t.scale === undefined ? raw : round(raw * t.scale);
 }
 
 /** Drop float noise from scaling (0.1 * 215 = 21.500000000000004). */

@@ -1,9 +1,9 @@
 // Action registry. Add a new action type: extend `Action` in config.ts and add a case here.
 
-import { parseDuration, type Action, type Verify } from "./config";
+import { parseDuration, type Action, type ModbusTarget, type Verify } from "./config";
 import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
-import { modbusWrite } from "../integrations/modbus";
+import { modbusRead, modbusWrite, sunspecRead, sunspecWrite } from "../integrations/modbus";
 import { sendWol } from "../integrations/wol";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./events";
 import { render, renderString } from "./template";
@@ -55,6 +55,10 @@ export interface ActionContext {
   variable?(name: string): unknown;
   /** Set a variable (set action); throws when the value isn't allowed. */
   setVariable?(name: string, value: unknown): void;
+  /** Names of rules paused by a rule action (the engine skips them). */
+  paused?: ReadonlySet<string>;
+  /** Pause (false) or resume (true) a rule until the next restart (rule action). */
+  setRuleEnabled?(name: string, enabled: boolean): void;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -81,11 +85,13 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
     case "wol":
       return `wol ${renderString(a.mac, trigger)}`;
     case "modbus":
-      return `modbus ${renderString(a.host, trigger)} unit ${a.unit ?? 1} ${a.kind ?? "holding"} ${a.register} = ${j(render(a.value, trigger))}`;
+      return `modbus ${renderString(a.host, trigger)} unit ${a.unit ?? 1} ${a.sunspec !== undefined ? `sunspec ${a.sunspec}` : `${a.kind ?? "holding"} ${a.register}`} = ${j(render(a.value, trigger))}${a.verify ? " (verify)" : ""}`;
     case "wled":
       return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
     case "set":
       return `set ${a.variable} = ${j(render(a.value, trigger))}`;
+    case "rule":
+      return `rule "${a.rule}" ${truthy(render(a.enabled, trigger)) ? "resume" : "pause"}`;
     case "hue": {
       const { key: _key, action: _a, bridge, ...rest } = a;
       return `hue ${bridge} ${j(render(rest, trigger))}`;
@@ -156,12 +162,16 @@ export async function runAction(
       return texts.length ? `dry run: repeat ${a.times}x: ${texts.join("; ")}` : undefined;
     }
     case "modbus":
-      return modbusWrite({ ...a, host: renderString(a.host, trigger) }, render(a.value, trigger));
+      return writeModbus(a, ctx, trigger, signal);
     case "wled": {
       return sendWled(renderString(a.host, trigger), wledState(a, trigger), a.timeout);
     }
     case "hue":
       return sendHue(a, trigger);
+    case "rule": {
+      if (!ctx.setRuleEnabled) throw new Error("rule action not available here");
+      return ctx.setRuleEnabled(a.rule, truthy(render(a.enabled, trigger)));
+    }
     case "set": {
       if (!ctx.setVariable) throw new Error("variables not configured");
       return ctx.setVariable(a.variable, render(a.value, trigger));
@@ -193,6 +203,42 @@ export async function runAction(
     default:
       throw new Error(`unknown action ${(a as { action: string }).action}`);
   }
+}
+
+const j = (v: unknown) => JSON.stringify(v);
+/** enabled from a placeholder: true, 1, "true", "on", "1" resume; anything else pauses. */
+const truthy = (v: unknown) => v === true || v === 1 || (typeof v === "string" && /^(true|on|1|yes)$/i.test(v.trim()));
+
+/** Modbus write (register or SunSpec point); with verify: read it back after `after` and compare. */
+async function writeModbus(a: Extract<Action, { action: "modbus" }>, ctx: ActionContext, trigger?: TriggerEvent | { error: string }, signal?: AbortSignal) {
+  const target = { ...a, host: renderString(a.host, trigger) };
+  const value = render(a.value, trigger);
+  const where = `modbus ${target.host} unit ${a.unit ?? 1} ${a.sunspec ?? `register ${a.register}`}`;
+  const written = a.sunspec !== undefined ? await sunspecWrite({ ...target, sunspec: a.sunspec }, value) : await modbusWrite(target as ModbusTarget, value);
+  if (!a.verify) return;
+  const v = a.verify === true ? {} : a.verify;
+  await sleep(parseDuration(v.after ?? "1s")!, signal);
+  let error: string | undefined;
+  try {
+    const got = a.sunspec !== undefined ? await sunspecRead({ ...target, sunspec: a.sunspec }) : await modbusRead(target as ModbusTarget);
+    const same = typeof written === "boolean" ? got === written : typeof got === "number" && Math.abs(got - written) <= (v.tolerance ?? 0) + 1e-9;
+    if (!same) error = `${where}: wrote ${j(written)}, read back ${j(got)}`;
+  } catch (e) {
+    error = `${where}: read back failed: ${(e as Error).message}`;
+  }
+  if (!error) {
+    metrics.modbusVerify.inc({ result: "confirmed" });
+    return log.info(`verify ${where} = ${j(written)}: confirmed`);
+  }
+  metrics.modbusVerify.inc({ result: "failed" });
+  for (const f of v.onFail ?? []) {
+    try {
+      await runAction(f, ctx, { ...trigger, error }, signal);
+    } catch (e) {
+      log.error(`verify onFail action ${f.action} failed: ${(e as Error).message}`);
+    }
+  }
+  throw new Error(error);
 }
 
 /** Write, then confirm through the status GA; retry the write on failure. Throws when all attempts fail. */

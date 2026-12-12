@@ -113,6 +113,34 @@ export function parsePoint(spec: unknown): { family: Family; point: string } | n
   return point ? { family, point } : null;
 }
 
+/** Points SunSpec marks read-write (RW). Inverter and meter models are read-only; storage (124) holds the controls. */
+const WRITABLE: Record<Family["name"], Set<string>> = {
+  inverter: new Set(),
+  meter: new Set(),
+  storage: new Set(["WChaMax", "WChaGra", "WDisChaGra", "StorCtl_Mod", "VAChaMax", "MinRsvPct", "OutWRte", "InWRte", "InOutWRte_WinTms", "InOutWRte_RvrtTms", "InOutWRte_RmpTms", "ChaGriSet"]),
+};
+export const isWritable = (f: Family, point: string) => WRITABLE[f.name].has(point);
+export const writableNames = (f: Family) => [...WRITABLE[f.name]].join(", ");
+
+/** Encode a value for a point: raw registers (scale factor applied, rounded) and the value they really stand for. */
+export function encodePoint(p: Point, value: number, sf?: number): { data: Buffer; written: number } {
+  if (p.kind === "f32") {
+    const data = Buffer.alloc(4);
+    data.writeFloatBE(value);
+    return { data, written: Math.round(data.readFloatBE(0) * 1e6) / 1e6 };
+  }
+  const raw = Math.round(sf === undefined ? value : value / 10 ** sf);
+  const data = Buffer.alloc(2);
+  if (p.kind === "i16") {
+    if (raw < -0x7fff || raw > 0x7fff) throw new Error(`${p.name} ${value} is out of range`);
+    data.writeInt16BE(raw);
+  } else if (p.kind === "u16" || p.kind === "enum16") {
+    if (raw < 0 || raw > 0xfffe) throw new Error(`${p.name} ${value} is out of range`);
+    data.writeUInt16BE(raw);
+  } else throw new Error(`${p.name} (${p.kind}) can't be written`);
+  return { data, written: Math.round((sf === undefined ? raw : raw * 10 ** sf) * 1e6) / 1e6 };
+}
+
 /** Point names per family, for error messages. */
 export const pointNames = (f: Family) => [...f.points.int.keys()].join(", ");
 

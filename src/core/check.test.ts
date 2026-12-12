@@ -28,13 +28,13 @@ test("missing env: error, or only noted with allowMissingEnv", () => {
 
 test("all problems at once, one per line", () => {
   const r = checkConfig(
-    `rules:\n  - name: a\n    when: { type: schedule, every: 1m }\n    then: [{ action: log, mesage: x }]\n`,
+    `rules:\n  - name: a\n    when: { type: schedule, interval: 1m }\n    then: [{ action: log, mesage: x }]\n`,
     "c.yaml",
     {},
   );
   expect(r.ok).toBe(false);
   expect(r.errors).toEqual([
-    'rule "a": when: unknown field "every" (allowed here: type, at)',
+    'rule "a": when: unknown field "interval" (allowed here: type, at, every)',
     'rule "a": then[0]: unknown field "mesage" (did you mean "message"?)',
     expect.stringContaining('rule "a": schedule needs at'),
   ]);

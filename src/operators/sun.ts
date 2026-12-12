@@ -28,6 +28,34 @@ export function checkTimeSpec(spec: string, hasLocation: boolean): string | null
 
 const minutesOf = (d: Date) => d.getHours() * 60 + d.getMinutes();
 
+/** Minute of the day an `every` schedule fires at: every N minutes counted from midnight. */
+export const everyMatches = (minutes: number, minuteOfDay: number) => minuteOfDay % minutes === 0;
+
+/**
+ * When a schedule fires next (local time), after the current minute: `at` today or tomorrow, `every` the next
+ * multiple of its minutes (or midnight). null when it can't be known (sun time without location, polar day/night).
+ */
+export function nextRun(w: { at?: string; every?: string }, now: Date, loc?: Location): Date | null {
+  const midnight = (offsetDays: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays);
+  const at = (base: Date, minute: number) => new Date(base.getFullYear(), base.getMonth(), base.getDate(), Math.floor(minute / 60), minute % 60);
+  const cur = minutesOf(now);
+  if (w.every !== undefined) {
+    const n = Math.round((parseDuration(w.every) ?? 0) / 60_000);
+    if (n < 1) return null;
+    const next = (Math.floor(cur / n) + 1) * n;
+    return next < 1440 ? at(midnight(0), next) : midnight(1);
+  }
+  if (w.at === undefined) return null;
+  const today = resolveTime(w.at, now, loc);
+  if (today !== null && today > cur) return at(midnight(0), today);
+  for (let d = 1; d <= 2; d++) {
+    const day = midnight(d);
+    const m = resolveTime(w.at, new Date(day.getTime() + 12 * 3_600_000), loc); // noon: the sun times of that day
+    if (m !== null) return at(day, m);
+  }
+  return null;
+}
+
 /**
  * Minutes after local midnight that `spec` means on the local day of `day`.
  * Null if the sun event doesn't happen that day (polar day/night). Offsets wrap around midnight.

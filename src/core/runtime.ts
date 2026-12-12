@@ -25,6 +25,7 @@ import { RssFeed } from "../feeds/rss";
 import { DepartureFeed } from "../feeds/departures";
 import type { Variables } from "./variables";
 import { PowerLimit } from "../monitors/powerlimit";
+import { log } from "./log";
 
 export interface Runtime {
   config: Config;
@@ -58,6 +59,8 @@ export interface Shared {
   mqtt?: Pick<MqttBridge, "publish">;
   /** Variables outlive reloads (and restarts, via STATE_PATH). */
   variables?: Pick<Variables, "get" | "set">;
+  /** Rules paused by a rule action: kept across reloads, forgotten on restart (by design). */
+  paused: Set<string>;
   /** The engine of the runtime in use: long-lived parts (grid, weather) deliver there, also after a reload. */
   current(): RuleEngine;
 }
@@ -196,6 +199,12 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     calendar: (name) => calendars?.occurrences.get(name),
     variable: (name) => shared.variables?.get(name),
     limited: () => powerLimit?.limited,
+    paused: shared.paused,
+    setRuleEnabled: (name, enabled) => {
+      if (enabled ? !shared.paused.delete(name) : shared.paused.has(name)) return;
+      if (!enabled) shared.paused.add(name);
+      log.info(`rule "${name}" ${enabled ? "resumed" : "paused until resumed or restart"}`);
+    },
     setVariable: (name, value) => {
       if (!shared.variables) throw new Error("variables not configured");
       shared.variables.set(name, value);
