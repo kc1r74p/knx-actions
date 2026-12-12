@@ -143,6 +143,16 @@ export const rows: Row[] = [
       { title: "Config reloads", kind: "timeseries", queries: [{ expr: inc("config_reloads_total", "result"), legend: "{{result}}" }] },
       { title: "MCP calls", kind: "timeseries", queries: [{ expr: inc("mcp_calls_total", "tool, result"), legend: "{{tool}} {{result}}" }] },
       { title: "Variable file saves", kind: "timeseries", queries: [{ expr: inc("state_writes_total", "result"), legend: "{{result}}" }] },
+      {
+        title: "History store",
+        kind: "timeseries",
+        description: "Values written (by result) and failures (by operation) of the history store",
+        queries: [
+          { expr: inc("history_writes_total", "result"), legend: "write {{result}}" },
+          { expr: inc("history_errors_total", "op"), legend: "error {{op}}" },
+        ],
+      },
+      { title: "History rows", kind: "timeseries", queries: [{ expr: `max(${m("history_rows")})`, legend: "rows" }] },
     ],
   },
 ];

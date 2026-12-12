@@ -1,6 +1,6 @@
 import { watch } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
-import { loadConfig, type Config } from "./core/config";
+import { basename, dirname, join, resolve } from "node:path";
+import { loadConfig, parseDuration, type Config } from "./core/config";
 import { KnxHub } from "./integrations/knx";
 import { startScheduler } from "./core/engine";
 import { MqttBridge } from "./integrations/mqtt";
@@ -11,8 +11,9 @@ import { log } from "./core/log";
 import { Variables } from "./core/variables";
 import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
-import { handleWebhook } from "./core/hooks";
+import { handleWebhook, sameToken } from "./core/hooks";
 import { UpdateCheck } from "./core/updates";
+import { History } from "./core/history";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -56,6 +57,22 @@ const statePath = process.env.STATE_PATH ?? "./data/state.json";
 const variables = new Variables(statePath || undefined, (name, value, previous) => void rt.engine.onVariable(name, value, previous));
 variables.configure(config.variables ?? {});
 const shared: Shared = { hub, mqtt, variables, paused: new Set(), current: () => rt.engine };
+// history store (top-level history): created when first configured, outlives reloads like the variables;
+// HISTORY_PATH overrides the file, STATE_PATH="" keeps it in memory
+const historyPath = process.env.HISTORY_PATH || (statePath ? join(dirname(statePath), "history.db") : ":memory:");
+let history: History | undefined;
+const configureHistory = (cfg: Config) => {
+  history?.configure(cfg.history, cfg.groupAddresses);
+  if (cfg.history && !history) {
+    history = new History(historyPath);
+    history.configure(cfg.history, cfg.groupAddresses); // before start: its first prune uses the retention
+    history.start();
+    log.info(`history: recording ${history.keys().length} value(s) to ${history.path}`);
+    shared.history = history;
+  }
+};
+configureHistory(config);
+hub.onValue = (_iface, ga, value) => history?.onGa(ga, value);
 
 const dryRunNotice = (cfg: Config) => {
   if (cfg.dryRun) log.warn("DRY RUN: actions that change something are logged, not sent (KNX writes, MQTT, webhooks, Modbus, WLED, Hue, WOL)");
@@ -111,6 +128,7 @@ updateCheck?.start();
 gauge("update_available", "1 if a newer knx-actions release exists (labels: current, latest).", () =>
   updateCheck?.status.latest ? [[{ current: version, latest: updateCheck.status.latest }, updateCheck.status.available ? 1 : 0]] : [],
 );
+gauge("history_rows", "Rows in the history store (top-level history), counted hourly plus writes since.", () => (history ? [[{}, history.rowCount()]] : []));
 gauge("dry_run", "1 while dryRun is on (actions are logged, not sent).", () => [[{}, rt.config.dryRun ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(rt.engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
@@ -135,6 +153,7 @@ async function reload(why: string) {
     const next: Config = { ...cfg, interfaces: config.interfaces, mqtt: config.mqtt, http: config.http };
     hub.reconfigure(next, readOnConnectFor(next));
     variables.configure(next.variables ?? {});
+    configureHistory(next);
     mqtt?.setTopics(mqttTopics(next));
     const prev = rt;
     rt = buildRuntime(next, shared, prev);
@@ -196,6 +215,7 @@ const statusBody = () => ({
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...(rt.appliances && { appliances: rt.appliances.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
+  ...(history && { history: rt.config.history?.token ? { rows: history.rowCount() } : history.status() }), // with a token: count only
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
   ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
   ...(updateCheck && { release: updateCheck.status }), // not "update": that name is a dict method in Jinja (HA templates)
@@ -232,6 +252,31 @@ const mcpDeps: McpDeps = {
 };
 if (config.mcp) log.info("mcp: tools served at POST /mcp (read-only, bearer token)");
 
+function historyResponse(req: Request): Response {
+  if (!history) return Response.json({ error: "history is not configured" }, { status: 404 });
+  const q = new URL(req.url).searchParams;
+  const want = rt.config.history?.token;
+  if (want) {
+    const got = /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? q.get("token") ?? "";
+    if (!sameToken(got, want)) return Response.json({ error: "unauthorized: send Authorization: Bearer <history.token> or ?token=" }, { status: 401, headers: { "www-authenticate": "Bearer" } });
+  }
+  const key = q.get("key");
+  if (!key) return Response.json(history.status());
+  const window = parseDuration(q.get("window") ?? "24h");
+  const bucket = q.get("bucket") === null ? undefined : parseDuration(q.get("bucket")!);
+  if (!window || bucket === null || (bucket !== undefined && bucket < 1000)) return Response.json({ error: 'window and bucket must be durations like "24h" and "1h"' }, { status: 400 });
+  if (bucket !== undefined && window / bucket > 10_000) return Response.json({ error: "too many buckets (at most 10000): use a larger bucket" }, { status: 400 });
+  const to = Date.now();
+  const from = to - window;
+  return Response.json({
+    key,
+    from: new Date(from).toISOString(),
+    to: new Date(to).toISOString(),
+    stats: history.stats(key, from, to) ?? null,
+    ...(bucket !== undefined && { series: history.series(key, from, to, bucket).map((b) => ({ ...b, t: new Date(b.t).toISOString() })) }),
+  });
+}
+
 const server = Bun.serve({
   port: Number(process.env.PORT ?? config.http?.port ?? 8080),
   routes: {
@@ -256,6 +301,8 @@ const server = Bun.serve({
     "/hooks/:name": (req) =>
       handleWebhook(req, req.params.name, { config: () => rt.config, fire: (hook, body, query) => void rt.engine.onWebhook(hook, body, query) }),
     "/status": () => Response.json(statusBody()),
+    // recorded values: /history lists the keys, /history?key=ga:1/2/3&window=24h[&bucket=1h] gives stats (+ series)
+    "/history": (req) => historyResponse(req),
   },
   fetch: () => new Response("not found", { status: 404 }),
 });
@@ -290,6 +337,7 @@ const shutdown = async () => {
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);
+  history?.stop(); // last: flushes the queued values
   process.exit(0);
 };
 process.on("SIGTERM", shutdown);

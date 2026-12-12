@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../operators/sun";
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
 import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
+import { HISTORY_STATS, historyKey, resolveGa, type HistoryCondition, type HistorySource } from "../operators/history";
 import { isMac } from "../integrations/wol";
 import { FAMILIES, isWritable, parsePoint, pointNames, writableNames } from "../integrations/sunspec";
 import { regionNames, type GridLimits, type Region } from "../monitors/gridlimits";
@@ -509,6 +510,7 @@ export interface Conditions {
   aggregate?: AggregateSpec[]; // e.g. { gas: [...], fn: min, below: 18 }; count + match: n of them have that value
   fired?: { rule: string; within: string }; // that rule fired within the last `within` (use not: for "didn't")
   seen?: SeenCondition[]; // each: a telegram / MQTT message (with that value) came within `within`
+  history?: HistoryCondition[]; // recorded values (top-level history): { ga: 1/2/3, window: 24h, stat: avg, above: 21 }
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
   not?: Conditions; // this block does not hold (as a whole)
 }
@@ -860,16 +862,25 @@ export interface VariableConfig {
   default?: string | number | boolean; // until the first set (and when the saved value isn't allowed anymore)
 }
 
-/**
- * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
- * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
- */
+/** History store (SQLite next to STATE_PATH): which values to record and how long to keep them. */
+export interface HistoryConfig {
+  record: HistorySource[]; // e.g. [{ ga: 1/2/3 }, { weather: temperature }, { poll: PV power }]
+  retention?: string; // delete older values, default "30d"
+  raw?: string; // keep every value this long, then only `bucket` averages (min/max/count kept); default: retention
+  bucket?: string; // downsampling bucket, default "5m"
+  token?: string; // protects GET /history (Bearer or ?token=); /status then shows only the row count
+}
+
 /** Daily check for a newer knx-actions release (GitHub tags feed); on unless check: false. */
 export interface UpdatesConfig {
   check?: boolean; // default true
   every?: string; // default "24h", at least "1h"
 }
 
+/**
+ * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
+ * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
+ */
 export interface PowerLimitConfig {
   ga?: string; // binary input of the relay contact (must be in groupAddresses)
   interface?: string;
@@ -939,6 +950,7 @@ export interface Config {
   departures?: DeparturesConfig;
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
+  history?: HistoryConfig;
   appliances?: Record<string, ApplianceConfig>;
   updates?: UpdatesConfig;
   rules: Rule[];
@@ -1501,6 +1513,70 @@ export function validate(cfg: Config): Config {
     if (p?.timeout !== undefined && !((parseDuration(p.timeout) ?? 0) >= 10_000)) errs.push('powerLimit.timeout must be a duration of at least 10s, like "2m"');
   }
 
+  /** A history source (history.record entry, if.history): exactly one of ga ... poll, and it must exist. */
+  const SOURCE_KINDS = ["ga", "weather", "space", "ups", "water", "stock", "poll"] as const;
+  const checkHistorySource = (s: HistorySource, err: (m: string) => void) => {
+    const kinds = SOURCE_KINDS.filter((k) => s[k] !== undefined);
+    if (kinds.length !== 1) return err(`needs exactly one of ${SOURCE_KINDS.join(", ")} (got ${kinds.join(", ") || "none"})`);
+    const kind = kinds[0]!;
+    const name = s[kind];
+    if (typeof name !== "string" || !name.trim()) return err(`${kind} must be text`);
+    if (s.field !== undefined && !["ups", "water", "stock"].includes(kind)) err(`field only goes with ups, water or stock`);
+    if (kind === "ga") {
+      if (!knx) err(needsKnx("a ga"));
+      const ga = resolveGa(name, cfg.groupAddresses);
+      if (!ga) err(`ga "${name}" is neither a group address nor a name in groupAddresses`);
+      else if (!cfg.groupAddresses?.[ga]) err(`${ga} must be listed in groupAddresses (its DPT decodes the value)`);
+    } else if (kind === "weather" || kind === "space") {
+      if (!cfg[kind]) err(`${kind} needs the top-level "${kind}" config`);
+      else checkWeatherField(name, cfg, err, kind);
+    } else if (kind === "ups") {
+      if (!upsNames.has(name)) err(`unknown ups "${name}" (not in ups)`);
+      if (!(typeof s.field === "string" && s.field)) err('ups needs "field", like battery.charge');
+    } else if (kind === "water") {
+      if (!gaugeNames.has(name)) err(`unknown gauge "${name}" (not in water.gauges)`);
+      if (s.field !== undefined && s.field !== "level" && s.field !== "trend") err("water field must be level or trend");
+    } else if (kind === "stock") {
+      if (!stockNames.has(name)) err(`unknown symbol "${name}" (not in stocks.symbols)`);
+      if (s.field !== undefined && s.field !== "price" && s.field !== "change") err("stock field must be price or change");
+    } else {
+      const r = (cfg.rules ?? []).find((x) => x?.name === name);
+      if (!r || (r.when?.type !== "http" && r.when?.type !== "modbus")) err(`poll: "${name}" must be the name of a rule with an http or modbus trigger`);
+    }
+  };
+  const historyKeys = new Set<string>();
+  if (cfg.history !== undefined) {
+    const h = cfg.history;
+    if (!h || typeof h !== "object" || Array.isArray(h)) errs.push("history must be a mapping like { record: [{ ga: 1/2/3 }], retention: 30d }");
+    else {
+      if (!Array.isArray(h.record) || !h.record.length) errs.push("history.record must be a list of values to record, like [{ ga: 1/2/3 }, { weather: temperature }]");
+      else
+        h.record.forEach((s, i) => {
+          if (!s || typeof s !== "object") return errs.push(`history.record[${i}] must be a mapping like { ga: 1/2/3 }`);
+          const before = errs.length;
+          checkHistorySource(s, (m) => errs.push(`history.record[${i}]: ${m}`));
+          const key = historyKey(s, cfg.groupAddresses);
+          if (errs.length > before || !key) return;
+          if (historyKeys.has(key)) errs.push(`history.record[${i}]: ${key} is recorded twice`);
+          historyKeys.add(key);
+        });
+      const dur = (k: "retention" | "raw" | "bucket", min: number, minText: string) => {
+        const v = h[k];
+        if (v === undefined) return undefined;
+        const ms = typeof v === "string" ? parseDuration(v) : null;
+        if (ms === null || ms < min) errs.push(`history.${k} must be a duration of at least ${minText}, like "${k === "bucket" ? "5m" : k === "raw" ? "7d" : "30d"}"`);
+        return ms ?? undefined;
+      };
+      if (h.token !== undefined && !(typeof h.token === "string" && h.token.length >= 16)) errs.push('history.token must be a string of at least 16 characters (e.g. token: "${HISTORY_TOKEN}", generate one with: openssl rand -hex 32)');
+      const retention = dur("retention", 3_600_000, "1h") ?? parseDuration("30d")!;
+      const raw = dur("raw", 60_000, "1m");
+      const bucket = dur("bucket", 10_000, "10s") ?? parseDuration("5m")!;
+      if (raw !== undefined && raw >= retention) errs.push("history.raw must be shorter than history.retention (older values are downsampled, then deleted)");
+      if (h.bucket !== undefined && h.raw === undefined) errs.push("history.bucket needs history.raw (how long to keep every value before downsampling)");
+      if (raw !== undefined && bucket > raw) errs.push("history.bucket must not be longer than history.raw");
+    }
+  }
+
   const applianceNames = new Set<string>();
   if (cfg.appliances !== undefined) {
     if (!isMap(cfg.appliances) || !Object.keys(cfg.appliances).length)
@@ -1766,6 +1842,27 @@ export function validate(cfg: Config): Config {
             else checkMatch(v, `if.variable ${name}`, (m) => errs.push(`${where}: ${m}`));
           } else checkVarValue(name, v, `${where}: if.variable`);
         }
+    }
+    if (cond.history !== undefined) {
+      if (!cfg.history) errs.push(`${where}: if.history needs the top-level "history" config`);
+      if (!Array.isArray(cond.history)) errs.push(`${where}: if.history must be a list like [{ ga: 1/2/3, window: 24h, stat: avg, above: 21 }]`);
+      else
+        cond.history.forEach((c, i) => {
+          const at = `${where}: if.history[${i}]`;
+          if (!c || typeof c !== "object") return errs.push(`${at} must be a mapping like { ga: 1/2/3, window: 24h, stat: avg, above: 21 }`);
+          const before = errs.length;
+          checkHistorySource(c, (m) => errs.push(`${at}: ${m}`));
+          const key = historyKey(c, cfg.groupAddresses);
+          if (errs.length === before && key && cfg.history && !historyKeys.has(key)) errs.push(`${at}: ${key} is not recorded (add it to history.record)`);
+          for (const k of ["window", "ago"] as const)
+            if (c[k] !== undefined && !(typeof c[k] === "string" && (parseDuration(c[k]) ?? 0) >= 1000)) errs.push(`${at}: ${k} must be a duration like "24h"`);
+          if (c.stat !== undefined && !(HISTORY_STATS as readonly string[]).includes(c.stat)) errs.push(`${at}: stat must be one of: ${HISTORY_STATS.join(", ")}`);
+          if (c.stat !== undefined && c.window === undefined) errs.push(`${at}: stat needs a window, like window: 24h`);
+          if (c.change !== undefined && typeof c.change !== "boolean") errs.push(`${at}: change must be true or false`);
+          if (c.change && c.ago === undefined) errs.push(`${at}: change needs ago (compare with that long ago), like ago: 24h`);
+          if (c.above === undefined && c.below === undefined) errs.push(`${at}: needs above or below`);
+          checkMatch(c, "if.history", (m) => errs.push(`${at}: ${m}`));
+        });
     }
     if (cond.state?.length && !knx) errs.push(`${where}: ${needsKnx("if.state")}`);
     if (cond.sun !== undefined) {

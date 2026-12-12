@@ -92,8 +92,13 @@ export class KnxHub {
     return out;
   }
 
+  /** Called with every new value of a GA (bus writes/responses and our own writes): the history store records it. */
+  onValue?: (iface: string, ga: string, value: unknown) => void;
+
   private remember(iface: string, ga: string, value: unknown) {
-    this.values.set(`${iface} ${ga}`, { value, at: Date.now() });
+    const at = Date.now();
+    this.values.set(`${iface} ${ga}`, { value, at });
+    this.onValue?.(iface, ga, value);
   }
 
   private async readAll(conn: Conn, gas = this.readOnConnect[conn.cfg.name] ?? []) {

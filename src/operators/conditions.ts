@@ -8,6 +8,7 @@ import { localDay } from "../feeds/holidays";
 import { matchesValue, matchingWarnings, seenKey } from "./match";
 import { inDateRange, MONTHS, parseMonths, seasonOf } from "./dates";
 import { aggregate } from "./aggregate";
+import type { HistoryCondition } from "./history";
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -39,6 +40,8 @@ export interface FeedLookups {
   /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
   publicHoliday?: (day: string) => string | undefined;
   schoolHoliday?: (day: string) => string | undefined;
+  /** The value of an if.history entry (statistic or past value); undefined when nothing is recorded. */
+  history?: (c: HistoryCondition) => number | undefined;
 }
 
 
@@ -47,6 +50,13 @@ function describeConditions(c: Conditions): string {
   return Object.entries(c)
     .map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : v}`)
     .join(", ");
+}
+
+/** "avg of ga 1/2/3 over 24h, 24h ago" for messages. */
+function historyText(h: HistoryCondition): string {
+  const src = (["ga", "weather", "space", "ups", "water", "stock", "poll"] as const).filter((k) => h[k] !== undefined).map((k) => `${k} ${h[k]}${h.field ? ` ${h.field}` : ""}`)[0] ?? "history";
+  const base = h.window ? `${h.stat ?? "avg"} of ${src} over ${h.window}` : src;
+  return h.ago ? (h.change ? `change of ${base} vs ${h.ago} ago` : `${base} ${h.ago} ago`) : base;
 }
 
 /** "= true, > 20" for messages. */
@@ -179,6 +189,12 @@ export function conditionFailure(
     const r = aggregate(a, (ga) => state?.({ ga, interface: a.interface }));
     if (r.value === undefined) return `${a.fn} of ${a.gas.join(", ")} unknown`;
     if (!matchesValue(a, r.value)) return `${a.fn} of ${a.gas.join(", ")} is ${r.value} (want ${want(a)})`;
+  }
+  for (const h of c.history ?? []) {
+    const v = feeds?.history?.(h);
+    const what = historyText(h);
+    if (v === undefined) return `${what} unknown`;
+    if (!matchesValue(h, v)) return `${what} is ${v} (want ${want(h)})`;
   }
   if (c.fired) {
     const at = feeds?.firedAt?.(c.fired.rule);

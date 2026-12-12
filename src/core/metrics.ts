@@ -90,6 +90,8 @@ export const metrics = {
   appliancePolls: reg(new Counter(`${P}_appliance_polls_total`, "Power reads of modbus/http appliances by appliance and result (ok|error).")),
   webhookCalls: reg(new Counter(`${P}_webhook_calls_total`, "Incoming webhook calls by hook and result (ok|unauthorized|not_found|bad_request).")),
   stateWrites: reg(new Counter(`${P}_state_writes_total`, "Saves of the variables file (STATE_PATH) by result (ok|error).")),
+  historyWrites: reg(new Counter(`${P}_history_writes_total`, "Values written to the history store (top-level history) by result (ok|error).")),
+  historyErrors: reg(new Counter(`${P}_history_errors_total`, "History store failures by operation (open|write|read|prune).")),
   mcpCalls: reg(new Counter(`${P}_mcp_calls_total`, "MCP tool calls by tool and result (ok|error|unauthorized).")),
   configReloads: reg(new Counter(`${P}_config_reloads_total`, "Config reloads by result (ok|error).")),
 };

@@ -1371,6 +1371,103 @@
             }
           ]
         }
+      },
+      "r7p3": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "History store",
+            "description": "Values written (by result) and failures (by operation) of the history store"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (result) (increase(knx_actions_history_writes_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "write {{result}}"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (op) (increase(knx_actions_history_errors_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "error {{op}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r7p4": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "History rows"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max(knx_actions_history_rows{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "rows"
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     "layouts": [
@@ -1721,19 +1818,37 @@
             {
               "x": 0,
               "y": 0,
-              "width": 8,
+              "width": 4,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r7p0"
               }
             },
             {
-              "x": 8,
+              "x": 4,
               "y": 0,
-              "width": 8,
+              "width": 4,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r7p1"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 4,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r7p2"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 4,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r7p3"
               }
             },
             {
@@ -1742,7 +1857,7 @@
               "width": 8,
               "height": 8,
               "content": {
-                "$ref": "#/spec/panels/r7p2"
+                "$ref": "#/spec/panels/r7p4"
               }
             }
           ]
