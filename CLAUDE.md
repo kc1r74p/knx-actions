@@ -79,6 +79,13 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   POST only unless the hook has `get: true` (intercom "Action URLs"; method checked after the token); trigger `query`
   filters on a URL parameter instead of a body field (`queryValue()` compares numbers/booleans).
   Not to be confused with the outgoing `webhook` action (`actions.ts`, tests in `webhook.test.ts`).
+- `src/integrations/notify.ts` – push providers (ntfy JSON publish, Pushover, Telegram send-only, Gotify): pure
+  `notifyRequest()` + `sendNotify()`; Pushover emergency receipt poll/cancel. `src/core/alerts.ts` – `Alerts` (owned by
+  index.ts, `Shared.alerts`): `notify` with `ack` opens one alert per rule (`ctx.rule`, set per run by the engine),
+  timers run `ack.escalate` steps (`to` / `then`, actions under the alert's own AbortController: an ack aborts them),
+  then `timeout`. Ack via `/ack/<id>?token=` (`handleAck()`: POST acks, GET only shows a confirm page), Pushover
+  receipt, or the `ack` action; events → `RuleEngine.onNotify()` (`notify` trigger). `reconcile()` on reload drops
+  alerts of changed rules; lost on restart.
 - `src/integrations/onvif.ts` – `OnvifFeed` (top-level `onvif`): per device GetSystemDateAndTime (clock offset for the
   WS-UsernameToken digest) → GetCapabilities → CreatePullPointSubscription → PullMessages long poll, Renew every 60 s
   (a refused Renew = rely on pulls), HTTP Digest on 401, backoff 5 s → 60 s. Device-reported URLs keep only path+query

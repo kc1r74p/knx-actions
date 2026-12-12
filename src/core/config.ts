@@ -420,10 +420,18 @@ export interface OnvifTrigger {
   event?: "start" | "end"; // default start
 }
 
+/** A notify alert with ack (top-level `notify`) was acknowledged, escalated a step or timed out. */
+export interface NotifyTrigger {
+  type: "notify";
+  rule?: string; // the rule whose notify action sent the alert; default: any
+  event?: "ack" | "escalate" | "timeout"; // default ack
+}
+
 export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "face", "package", "visitor", "line", "intrusion", "tamper", "input"] as const;
 export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
 
 export type Trigger =
+  | NotifyTrigger
   | OnvifTrigger
   | WebhookTrigger
   | RssTrigger
@@ -610,8 +618,96 @@ export type Action =
   | ({ action: "modbus"; value: unknown; verify?: boolean | ModbusVerify } & ModbusSource) // register, or a writable sunspec point
   | { action: "rule"; rule: string; enabled: boolean | string } // pause (false) / resume (true) a rule until restart; may be a {{placeholder}}
   | { action: "set"; variable: string; value: unknown } // set a variable (top-level `variables`); value may be a {{placeholder}}
+  | { action: "ack"; rule: string } // acknowledge the pending notify alert(s) of a rule: stops their escalation
+  | NotifyAction
   | WledAction
   | HueAction;
+
+export const NOTIFY_PRIORITIES = ["low", "normal", "high", "urgent"] as const;
+export type NotifyPriority = (typeof NOTIFY_PRIORITIES)[number];
+
+/** A push message to named targets (top-level `notify.targets`). Text fields may be {{placeholders}}. */
+export interface NotifyAction {
+  action: "notify";
+  to: string | string[]; // target name(s) in notify.targets
+  title?: string;
+  message: string;
+  priority?: NotifyPriority; // overrides the target's priority
+  click?: string; // URL to open when the message is tapped (ntfy, gotify)
+  tags?: string[]; // ntfy tags / emojis, added to the target's
+  ack?: NotifyAck;
+}
+
+/** Wait for a human to acknowledge; without an ack in time, run the escalation steps one after another. */
+export interface NotifyAck {
+  within: string; // wait before each step (and after the last one, then the alert times out), e.g. "5m"
+  escalate?: NotifyEscalation[];
+}
+
+/** One escalation step: notify more targets (`to`) or run actions (`then`), after `after` (default: ack.within). */
+export interface NotifyEscalation {
+  to?: string | string[];
+  then?: Action[];
+  after?: string;
+}
+
+/** An ntfy action button (max 3 per message, the ack button counts). */
+export interface NtfyButton {
+  action: "view" | "http";
+  label: string;
+  url: string;
+  method?: string; // http, default POST
+  headers?: Record<string, string>; // http
+  body?: string; // http
+  clear?: boolean; // dismiss the notification after the tap
+}
+
+export interface NtfyTarget {
+  url?: string; // server, default https://ntfy.sh
+  topic: string;
+  token?: string; // access token; use ${VAR}
+  priority?: number | string; // 1-5 or min, low, default, high, max, urgent
+  tags?: string[];
+  click?: string;
+  actions?: NtfyButton[];
+}
+
+export interface PushoverTarget {
+  token: string; // application token; use ${VAR}
+  user: string; // user or group key; use ${VAR}
+  device?: string;
+  sound?: string;
+  retry?: string; // emergency (ack) messages: repeat every, default "1m" (at least 30s)
+  expire?: string; // emergency: stop repeating after, default "1h" (at most 3h)
+  url?: string; // API base, default https://api.pushover.net
+}
+
+export interface TelegramTarget {
+  token: string; // bot token from @BotFather; use ${VAR}
+  chat: string | number; // chat id
+  url?: string; // API base, default https://api.telegram.org
+}
+
+export interface GotifyTarget {
+  url: string; // server
+  token: string; // application token; use ${VAR}
+  priority?: number; // 0-10
+}
+
+/** A named push target: exactly one provider. */
+export interface NotifyTargetConfig {
+  ntfy?: NtfyTarget;
+  pushover?: PushoverTarget;
+  telegram?: TelegramTarget;
+  gotify?: GotifyTarget;
+}
+
+export interface NotifyConfig {
+  /** Public base URL of this server (reverse proxy) for ack links/buttons, e.g. https://knx.example.org. */
+  ackUrl?: string;
+  timeout?: string; // per send, default "10s"
+  targets: Record<string, NotifyTargetConfig>;
+}
 
 /**
  * Philips Hue via the bridge's local v2 API. Target: light, room or zone (name or id), or a scene
@@ -909,6 +1005,8 @@ export interface Config {
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
   updates?: UpdatesConfig;
+  /** Push messages (ntfy, Pushover, Telegram, Gotify): named targets for the notify action. */
+  notify?: NotifyConfig;
   rules: Rule[];
 }
 
@@ -942,6 +1040,60 @@ function checkSecure(i: InterfaceConfig, err: (m: string) => void) {
   for (const [ga, key] of Object.entries(s.groupKeys ?? {})) {
     if (!GROUP_ADDR.test(ga)) err(`secure.groupKeys: "${ga}" is not a group address`);
     if (!isGroupKey(key)) err(`secure.groupKeys["${ga}"] must be 32 hex chars or base64 of 16 bytes`);
+  }
+}
+
+export const NOTIFY_PROVIDERS = ["ntfy", "pushover", "telegram", "gotify"] as const;
+const NTFY_PRIORITIES = ["min", "low", "default", "high", "max", "urgent"];
+
+/** A notify action with ack (escalation steps can't wait for one themselves). */
+const hasAck = (a: Action): boolean =>
+  !!a && ((a.action === "notify" && a.ack !== undefined) || (a.action === "repeat" && Array.isArray(a.then) && a.then.some(hasAck)));
+
+function checkNotifyTarget(t: NotifyTargetConfig, err: (m: string) => void) {
+  const url = (v: unknown) => typeof v === "string" && /^https?:\/\/[^\s/]+/.test(v);
+  const secret = (v: unknown, f: string) => {
+    if (!(typeof v === "string" && v.trim())) err(`needs "${f}"; use "\${VAR}"`);
+  };
+  if (t.ntfy) {
+    const n = t.ntfy;
+    if (n.url !== undefined && !url(n.url)) err("url must be the server's http(s) URL, like https://ntfy.sh");
+    if (!(typeof n.topic === "string" && n.topic.length <= 64 && /^[^\s/?#]+$/.test(n.topic))) err('needs "topic" without spaces or slashes (on ntfy.sh pick a hard to guess one)');
+    if (n.token !== undefined) secret(n.token, "token");
+    if (n.priority !== undefined && !((Number.isInteger(n.priority) && (n.priority as number) >= 1 && (n.priority as number) <= 5) || NTFY_PRIORITIES.includes(n.priority as string)))
+      err(`priority must be 1-5 or one of: ${NTFY_PRIORITIES.join(", ")}`);
+    if (n.tags !== undefined && !(Array.isArray(n.tags) && n.tags.every((x) => typeof x === "string"))) err("tags must be a list of text");
+    if (n.click !== undefined && !url(n.click)) err("click must be an http(s) URL");
+    if (n.actions !== undefined) {
+      if (!Array.isArray(n.actions) || n.actions.length > 3) err("actions must be a list of at most 3 buttons");
+      else
+        for (const b of n.actions) {
+          if (b?.action !== "view" && b?.action !== "http") err("button action must be view or http");
+          if (!(typeof b?.label === "string" && b.label)) err('button needs "label"');
+          if (!url(b?.url)) err("button url must be an http(s) URL");
+        }
+    }
+  }
+  if (t.pushover) {
+    const p = t.pushover;
+    secret(p.token, "token");
+    secret(p.user, "user");
+    if (p.url !== undefined && !url(p.url)) err("url must be an http(s) URL");
+    if (p.retry !== undefined && !((parseDuration(p.retry) ?? 0) >= 30_000)) err('retry must be a duration of at least 30s, like "1m"');
+    const exp = p.expire === undefined ? 0 : parseDuration(p.expire);
+    if (p.expire !== undefined && !(exp !== null && exp >= 30_000 && exp <= 3 * 3_600_000)) err('expire must be a duration from 30s to 3h, like "1h"');
+  }
+  if (t.telegram) {
+    const g = t.telegram;
+    secret(g.token, "token");
+    if (!(typeof g.chat === "number" || (typeof g.chat === "string" && g.chat.trim()))) err('needs "chat", the chat id; use "\${VAR}"');
+    if (g.url !== undefined && !url(g.url)) err("url must be an http(s) URL");
+  }
+  if (t.gotify) {
+    const g = t.gotify;
+    if (!url(g.url)) err("needs url, the server's http(s) URL");
+    secret(g.token, "token");
+    if (g.priority !== undefined && !(Number.isInteger(g.priority) && g.priority >= 0 && g.priority <= 10)) err("priority must be 0-10");
   }
 }
 
@@ -1397,6 +1549,30 @@ export function validate(cfg: Config): Config {
       }
   }
 
+  const targetKinds = new Map<string, string>(); // notify target -> provider
+  if (cfg.notify !== undefined) {
+    const n = cfg.notify;
+    if (!isMap(n)) errs.push('notify must be a mapping like { targets: { phone: { ntfy: { topic: "${NTFY_TOPIC}" } } } }');
+    else {
+      if (n.ackUrl !== undefined && !isUrl(n.ackUrl)) errs.push("notify.ackUrl must be the public http(s) base URL of this server, like https://knx.example.org");
+      if (n.timeout !== undefined && !parseDuration(n.timeout)) errs.push('notify.timeout must be a duration like "10s"');
+      if (!isMap(n.targets) || !Object.keys(n.targets).length) errs.push("notify.targets needs at least one target, like { phone: { ntfy: { topic: ... } } }");
+      else
+        for (const [name, t] of Object.entries(n.targets)) {
+          const where = `notify.targets.${name}`;
+          const kinds = isMap(t) ? NOTIFY_PROVIDERS.filter((k) => t[k] !== undefined) : [];
+          if (kinds.length !== 1) {
+            errs.push(`${where} needs exactly one provider: ${NOTIFY_PROVIDERS.join(", ")}`);
+            continue;
+          }
+          targetKinds.set(name, kinds[0]!);
+          checkNotifyTarget(t, (m) => errs.push(`${where}.${kinds[0]}: ${m}`));
+        }
+    }
+  }
+  // rules whose notify actions wait for an ack (ack action and notify trigger refer to them)
+  const ackRules = new Set((cfg.rules ?? []).filter((r) => Array.isArray(r.then) && r.then.some(hasAck)).map((r) => r.name));
+
   const feedNames = new Set<string>();
   if (cfg.rss !== undefined) {
     if (!isMap(cfg.rss)) errs.push("rss must be a mapping like { news: { url: https://example.org/feed.xml } }");
@@ -1529,6 +1705,57 @@ export function validate(cfg: Config): Config {
     if (a.action === "webhook") {
       if (!/^https?:\/\//.test(a.url ?? "")) errs.push(`${where}: webhook url must start with http:// or https://`);
       if (a.timeout !== undefined && !parseDuration(a.timeout)) errs.push(`${where}: webhook timeout must be a duration like "10s"`);
+    }
+    if (a.action === "notify") {
+      const err = (m: string) => errs.push(`${where}: notify ${m}`);
+      const checkTo = (to: unknown, at: string) => {
+        const list = Array.isArray(to) ? to : [to];
+        if (!list.length || list.some((x) => typeof x !== "string" || !x)) return err(`${at} must be a target name or a list of them`);
+        if (!cfg.notify) return err('needs the top-level "notify" config');
+        for (const x of list as string[]) if (!targetKinds.has(x)) err(`${at}: unknown target "${x}" (not in notify.targets)`);
+      };
+      checkTo(a.to, "to");
+      if (!(typeof a.message === "string" && a.message.trim())) err('needs "message"');
+      if (a.title !== undefined && typeof a.title !== "string") err("title must be text");
+      if (a.priority !== undefined && !NOTIFY_PRIORITIES.includes(a.priority)) err(`priority must be one of: ${NOTIFY_PRIORITIES.join(", ")}`);
+      if (a.click !== undefined && !(typeof a.click === "string" && (isPlaceholder(a.click) || isUrl(a.click)))) err("click must be an http(s) URL");
+      if (a.tags !== undefined && !(Array.isArray(a.tags) && a.tags.every((x) => typeof x === "string"))) err("tags must be a list of text");
+      if (a.ack !== undefined) {
+        const k = a.ack;
+        if (!isMap(k)) err('ack must be { within: "5m", escalate?: [...] }');
+        else {
+          if (!((parseDuration(k.within ?? "") ?? 0) >= 10_000)) err('ack.within must be a duration of at least 10s, like "5m"');
+          const targets = [a.to].flat();
+          if (k.escalate !== undefined) {
+            if (!Array.isArray(k.escalate)) err("ack.escalate must be a list of steps: { to: partner } or { then: [actions] }");
+            else
+              k.escalate.forEach((st: NotifyEscalation, i) => {
+                const at = `ack.escalate[${i}]`;
+                if (!st || typeof st !== "object" || (st.to === undefined) === (st.then === undefined)) return err(`${at} needs to (targets) or then (actions), one of them`);
+                if (st.after !== undefined && !((parseDuration(String(st.after)) ?? 0) >= 10_000)) err(`${at}.after must be a duration of at least 10s, like "5m"`);
+                if (st.to !== undefined) {
+                  checkTo(st.to, `${at}.to`);
+                  targets.push(...[st.to].flat());
+                }
+                if (st.then !== undefined) {
+                  if (!Array.isArray(st.then) || !st.then.length) err(`${at}.then must be a list of actions`);
+                  else
+                    for (const x of st.then) {
+                      if (hasAck(x)) err(`${at}.then: a notify inside an escalation can't wait for an ack itself`);
+                      checkAction(x, `${where} escalate`);
+                    }
+                }
+              });
+          }
+          const linked = targets.filter((t) => typeof t === "string" && ["ntfy", "telegram", "gotify"].includes(targetKinds.get(t) ?? ""));
+          if (linked.length && !cfg.notify?.ackUrl)
+            err(`ack with ${[...new Set(linked)].join(", ")} needs notify.ackUrl (the public URL of this server for the acknowledge link)`);
+        }
+      }
+    }
+    if (a.action === "ack") {
+      if (!ruleNames.has(a.rule)) errs.push(`${where}: ack action: unknown rule "${a.rule}"`);
+      else if (!ackRules.has(a.rule)) errs.push(`${where}: ack action: rule "${a.rule}" has no notify action with ack`);
     }
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
@@ -1940,6 +2167,12 @@ export function validate(cfg: Config): Config {
       if (w.query !== undefined && !(typeof w.query === "string" && w.query.trim() && w.query !== "token")) errs.push(`${where}: webhook query must be a URL parameter name like "event"`);
       if (w.path !== undefined && w.query !== undefined) errs.push(`${where}: webhook trigger takes path (body field) or query (URL parameter), not both`);
       checkMatch(w, "webhook", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "notify") {
+      const w = r.when;
+      if (!cfg.notify) errs.push(`${where}: notify trigger needs the top-level "notify" config`);
+      if (w.rule !== undefined && !ackRules.has(w.rule)) errs.push(`${where}: notify trigger: rule "${w.rule}" has no notify action with ack`);
+      if (w.event !== undefined && !["ack", "escalate", "timeout"].includes(w.event)) errs.push(`${where}: notify event must be ack, escalate or timeout`);
     }
     if (r.when?.type === "onvif") {
       const w = r.when;

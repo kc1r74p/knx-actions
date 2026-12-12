@@ -150,6 +150,21 @@ webhooks:
   phone: { token: "${PHONE_TOKEN}" }      # at least 16 characters: openssl rand -hex 32
   intercom: { token: "${INTERCOM_TOKEN}", get: true }   # get: true also accepts GET (door intercoms' "Action URLs")
 
+# Optional: push messages for the "notify" action (ntfy, Pushover, Telegram, Gotify). Each target has exactly one
+# provider; secrets from the environment. ackUrl: the public URL of this server (reverse proxy) for the
+# Acknowledge buttons/links of ntfy, Telegram and Gotify (Pushover acknowledges in its own app, no ackUrl needed).
+notify:
+  ackUrl: https://knx.example.org         # expose only /ack/ (and /hooks/) there, never /status or /mcp
+  # timeout: 10s                          # per send
+  targets:
+    phone:                                # ntfy app: pick a hard to guess topic on ntfy.sh, or your own server (url)
+      ntfy: { topic: "${NTFY_TOPIC}", token: "${NTFY_TOKEN}", tags: [house] }   # also: url, priority (1-5), click, actions (buttons)
+    partner:                              # Pushover: ack messages go out as emergency (repeated every retry until acknowledged)
+      pushover: { token: "${PUSHOVER_TOKEN}", user: "${PUSHOVER_USER}" }       # also: device, sound, retry (1m), expire (1h)
+    family:                               # Telegram bot (send only); chat: the chat id
+      telegram: { token: "${TELEGRAM_TOKEN}", chat: "${TELEGRAM_CHAT}" }
+    # nas: { gotify: { url: https://gotify.example.org, token: "${GOTIFY_TOKEN}", priority: 8 } }
+
 # Optional: ONVIF devices (IP cameras, NVRs, door intercoms) for "onvif" triggers: motion, person, doorbell, ...
 # knx-actions subscribes and long-polls (the device never connects back). /status lists the topics each one sent.
 onvif:
@@ -224,6 +239,9 @@ groupAddresses:
   7/4/3:  { name: Bathroom heater status,     dpt: "1.001" }
   7/5/3:  { name: Washing machine power,      dpt: "14.056" }   # same actuator type, power in W
   8/0/1:  { name: Rain sensor,                dpt: "1.005" }
+  8/0/3:  { name: Water leak basement,        dpt: "1.005" }
+  8/0/4:  { name: Basement door contact,      dpt: "1.019" }
+  1/0/0:  { name: All lights (central),       dpt: "1.001" }
   8/1/1:  { name: Hallway presence,           dpt: "1.018" }
 
 # Rules: WHEN (trigger) -> IF (optional conditions) -> THEN (actions, run in order).
@@ -699,6 +717,34 @@ rules:
       - { action: delay, for: 10s }
       - { action: wled, host: *stripe, preset: 1 }
       - { action: webhook, url: *ntfy, body: "Internet was down for {{downFor}}" }
+
+  # --- Push messages with acknowledgment and escalation (top-level notify) ---
+
+  - name: Water leak
+    when: { type: telegram, ga: 8/0/3, value: true }
+    then:
+      - action: notify
+        to: phone                             # a target name or a list
+        title: Water leak
+        message: "Basement sensor {{ga}}: water!"
+        priority: urgent                      # low | normal | high | urgent
+        ack:                                  # without it: just send
+          within: 5m                          # wait for an ack before each step and after the last (then: timeout)
+          escalate:
+            - { to: partner }                 # nobody acknowledged: the partner gets it too
+            - then:                           # still nobody: flash all lights (an ack stops it)
+                - { action: repeat, times: 100, every: 2s, then: [{ action: write, ga: 1/0/0, value: true }, { action: delay, for: 1s }, { action: write, ga: 1/0/0, value: false }] }
+    # firing again while the alert is open sends nothing new (the escalation keeps going)
+
+  - name: Basement door opened - someone is on the leak
+    when: { type: telegram, ga: 8/0/4, value: true }
+    then:
+      - { action: ack, rule: Water leak }     # acknowledge from a rule: stops the escalation
+
+  - name: Leak acknowledged - tell the family
+    when: { type: notify, rule: Water leak, event: ack }   # event: ack (default) | escalate | timeout
+    then:
+      - { action: notify, to: family, message: "Water leak acknowledged by {{by}}" }
 
   - name: "Cinema scene - wake the media PC"   # Wake-on-LAN (needs host networking, the default)
     when: { type: telegram, ga: 5/1/3, value: 2 }   # LED stripe scene 3 = 2

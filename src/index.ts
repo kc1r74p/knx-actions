@@ -13,6 +13,7 @@ import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
 import { handleWebhook } from "./core/hooks";
 import { UpdateCheck } from "./core/updates";
+import { Alerts, handleAck } from "./core/alerts";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -53,10 +54,12 @@ const hub = new KnxHub(
 const statePath = process.env.STATE_PATH ?? "./data/state.json";
 const variables = new Variables(statePath || undefined, (name, value, previous) => void rt.engine.onVariable(name, value, previous));
 variables.configure(config.variables ?? {});
-const shared: Shared = { hub, mqtt, variables, paused: new Set(), current: () => rt.engine };
+// notify alerts waiting for an ack outlive reloads (escalation actions use the current runtime), not restarts
+const alerts = new Alerts({ ctx: () => rt.ctx, event: (ev) => void rt.engine.onNotify(ev) });
+const shared: Shared = { hub, mqtt, variables, alerts, paused: new Set(), current: () => rt.engine };
 
 const dryRunNotice = (cfg: Config) => {
-  if (cfg.dryRun) log.warn("DRY RUN: actions that change something are logged, not sent (KNX writes, MQTT, webhooks, Modbus, WLED, Hue, WOL)");
+  if (cfg.dryRun) log.warn("DRY RUN: actions that change something are logged, not sent (KNX writes, MQTT, webhooks, Modbus, WLED, Hue, WOL, notify)");
 };
 rt = buildRuntime(config, shared);
 dryRunNotice(config);
@@ -103,6 +106,7 @@ updateCheck?.start();
 gauge("update_available", "1 if a newer knx-actions release exists (labels: current, latest).", () =>
   updateCheck?.status.latest ? [[{ current: version, latest: updateCheck.status.latest }, updateCheck.status.available ? 1 : 0]] : [],
 );
+gauge("alerts_pending", "Notify alerts waiting for an acknowledgment.", () => (rt.config.notify ? [[{}, alerts.size]] : []));
 gauge("dry_run", "1 while dryRun is on (actions are logged, not sent).", () => [[{}, rt.config.dryRun ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(rt.engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
@@ -129,6 +133,7 @@ async function reload(why: string) {
     variables.configure(next.variables ?? {});
     mqtt?.setTopics(mqttTopics(next));
     const prev = rt;
+    alerts.reconcile(prev.config.rules, next.rules); // alerts of changed or removed rules end here
     rt = buildRuntime(next, shared, prev);
     for (const c of rt.fresh) c.start();
     metrics.configReloads.inc({ result: "ok" });
@@ -186,6 +191,7 @@ const statusBody = () => ({
   ...(rt.onvif && { onvif: rt.onvif.status() }),
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
+  ...((rt.config.notify || alerts.size > 0) && { alerts: alerts.status() }), // notify alerts waiting for an ack
   ...(rt.config.variables && { variables: variables.status() }),
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
   ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
@@ -246,6 +252,8 @@ const server = Bun.serve({
     // incoming webhooks (top-level webhooks): fire the hook's rules; POST, GET only on hooks with get: true
     "/hooks/:name": (req) =>
       handleWebhook(req, req.params.name, { config: () => rt.config, fire: (hook, body, query) => void rt.engine.onWebhook(hook, body, query) }),
+    // acknowledge a notify alert: POST (ntfy button); GET shows a confirm page (Telegram/Gotify links)
+    "/ack/:id": (req) => handleAck(req, req.params.id, alerts),
     "/status": () => Response.json(statusBody()),
   },
   fetch: () => new Response("not found", { status: 404 }),
@@ -277,6 +285,7 @@ const shutdown = async () => {
   rt.onvif?.stop();
   rt.powerLimit?.stop();
   updateCheck?.stop();
+  alerts.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

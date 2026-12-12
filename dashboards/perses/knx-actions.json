@@ -1152,6 +1152,127 @@
         "kind": "Panel",
         "spec": {
           "display": {
+            "name": "Notifications"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (target, result) (increase(knx_actions_notifications_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{target}} {{result}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r7p1": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Alerts",
+            "description": "Notify alerts waiting for an ack; acks, escalation steps and timeouts"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max(knx_actions_alerts_pending{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "pending"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (via) (increase(knx_actions_alert_acks_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "ack via {{via}}"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum (increase(knx_actions_alert_escalations_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "escalated"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum (increase(knx_actions_alert_timeouts_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "timed out"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r8p0": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
             "name": "Config reloads"
           },
           "plugin": {
@@ -1190,7 +1311,7 @@
           ]
         }
       },
-      "r7p1": {
+      "r8p1": {
         "kind": "Panel",
         "spec": {
           "display": {
@@ -1232,7 +1353,7 @@
           ]
         }
       },
-      "r7p2": {
+      "r8p2": {
         "kind": "Panel",
         "spec": {
           "display": {
@@ -1596,6 +1717,37 @@
         "kind": "Grid",
         "spec": {
           "display": {
+            "title": "Push messages",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r7p0"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r7p1"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
             "title": "System",
             "collapse": {
               "open": true
@@ -1608,7 +1760,7 @@
               "width": 8,
               "height": 8,
               "content": {
-                "$ref": "#/spec/panels/r7p0"
+                "$ref": "#/spec/panels/r8p0"
               }
             },
             {
@@ -1617,7 +1769,7 @@
               "width": 8,
               "height": 8,
               "content": {
-                "$ref": "#/spec/panels/r7p1"
+                "$ref": "#/spec/panels/r8p1"
               }
             },
             {
@@ -1626,7 +1778,7 @@
               "width": 8,
               "height": 8,
               "content": {
-                "$ref": "#/spec/panels/r7p2"
+                "$ref": "#/spec/panels/r8p2"
               }
             }
           ]

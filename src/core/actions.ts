@@ -1,6 +1,7 @@
 // Action registry. Add a new action type: extend `Action` in config.ts and add a case here.
 
-import { parseDuration, type Action, type ModbusTarget, type Verify } from "./config";
+import { parseDuration, type Action, type ModbusTarget, type NotifyAck, type Verify } from "./config";
+import type { Outgoing } from "./alerts";
 import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
 import { modbusRead, modbusWrite, sunspecRead, sunspecWrite } from "../integrations/modbus";
@@ -59,6 +60,12 @@ export interface ActionContext {
   paused?: ReadonlySet<string>;
   /** Pause (false) or resume (true) a rule until the next restart (rule action). */
   setRuleEnabled?(name: string, enabled: boolean): void;
+  /** Name of the rule whose actions run (the engine sets it per run). */
+  rule?: string;
+  /** Send a push message (notify action); with ack: open an alert of `rule` that escalates until acknowledged. */
+  notify?(msg: Outgoing, ack: NotifyAck | undefined, rule: string, signal?: AbortSignal): Promise<string | void>;
+  /** Acknowledge the open notify alert(s) of a rule (ack action); returns how many. */
+  acknowledge?(rule: string, by: string): number;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -90,6 +97,13 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
       return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
     case "set":
       return `set ${a.variable} = ${j(render(a.value, trigger))}`;
+    case "notify": {
+      const m = notifyText(a, trigger);
+      const steps = a.ack?.escalate?.length ?? 0;
+      return `notify ${m.to.join(", ")}: ${j(m.title ? `${m.title}: ${m.message}` : m.message)}${a.ack ? ` (ack within ${a.ack.within}${steps ? `, ${steps} escalation step(s)` : ""})` : ""}`;
+    }
+    case "ack":
+      return `ack alert of rule "${a.rule}"`;
     case "rule":
       return `rule "${a.rule}" ${truthy(render(a.enabled, trigger)) ? "resume" : "pause"}`;
     case "hue": {
@@ -176,6 +190,15 @@ export async function runAction(
       if (!ctx.setVariable) throw new Error("variables not configured");
       return ctx.setVariable(a.variable, render(a.value, trigger));
     }
+    case "notify": {
+      if (!ctx.notify) throw new Error("notify not configured");
+      return ctx.notify(notifyText(a, trigger), a.ack, ctx.rule ?? "", signal);
+    }
+    case "ack": {
+      if (!ctx.acknowledge) throw new Error("notify not configured");
+      if (!ctx.acknowledge(a.rule, ctx.rule ?? "rule")) log.info(`ack: no open alert of rule "${a.rule}"`);
+      return;
+    }
     case "read":
       return ctx.read(a.interface ?? fromIface ?? ctx.defaultInterface, a.ga);
     case "log":
@@ -206,6 +229,18 @@ export async function runAction(
 }
 
 const j = (v: unknown) => JSON.stringify(v);
+
+/** The notify action's message with its {{placeholders}} filled in. */
+function notifyText(a: Extract<Action, { action: "notify" }>, trigger?: TriggerEvent | { error: string }): Outgoing {
+  return {
+    to: [a.to].flat(),
+    message: renderString(a.message, trigger),
+    ...(a.title !== undefined && { title: renderString(a.title, trigger) }),
+    ...(a.priority && { priority: a.priority }),
+    ...(a.click !== undefined && { click: renderString(a.click, trigger) }),
+    ...(a.tags && { tags: a.tags.map((t) => renderString(t, trigger)) }),
+  };
+}
 /** enabled from a placeholder: true, 1, "true", "on", "1" resume; anything else pauses. */
 const truthy = (v: unknown) => v === true || v === 1 || (typeof v === "string" && /^(true|on|1|yes)$/i.test(v.trim()));
 
