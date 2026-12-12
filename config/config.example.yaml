@@ -140,6 +140,8 @@ history:
   record:
     - { ga: Living room temperature }   # a GA address or the name of a groupAddresses entry
     - { weather: temperature }          # also: space, { ups, field }, { water }, { stock }, { poll: <rule> }
+    - { ga: House power }               # for the anomaly rule below
+    - { ga: Water flow }                # for the night leak rule below
   retention: 30d                        # delete older values
   raw: 7d                               # keep every value 7 days, then 5-minute averages (min/max kept)
   # bucket: 5m
@@ -232,9 +234,11 @@ groupAddresses:
   7/4/1:  { name: Bathroom heater,            dpt: "1.001" }
   7/4/2:  { name: Bathroom heater energy,     dpt: "13.010" }   # energy-metering switch actuator, Wh
   7/4/3:  { name: Bathroom heater status,     dpt: "1.001" }
+  7/5/1:  { name: House power,               dpt: "14.056" }   # W, from the meter
   7/5/3:  { name: Washing machine power,      dpt: "14.056" }   # same actuator type, power in W
   8/0/1:  { name: Rain sensor,                dpt: "1.005" }
   8/1/1:  { name: Hallway presence,           dpt: "1.018" }
+  8/2/1:  { name: Water flow,                 dpt: "9.025" }    # l/h, from the water meter
 
 # Rules: WHEN (trigger) -> IF (optional conditions) -> THEN (actions, run in order).
 rules:
@@ -279,6 +283,24 @@ rules:
     if: { history: [{ ga: 2/1/1, ago: 24h, change: true, above: 3 }] }   # or window: 24h, stat: avg|min|max|delta|...
     then:
       - { action: log, message: "living room is much warmer than yesterday" }
+
+  # anomaly: learns the usual value per hour of the day from the history (14 days by default; it fires only
+  # once an hour has 7 days of data). sigma: how many spreads away; min: in the value's unit (W here)
+  - name: Power draw much higher than usual - notify
+    when: { type: anomaly, ga: House power, sigma: 4, min: 500, for: 15m }   # direction: above (default), below, both
+    cooldown: 2h
+    then:
+      - { action: log, message: "power {{value}} W, usual {{expected}} W at this hour (+{{deviation}})" }
+
+  # no learning needed: the lowest flow of the last 30 minutes was above 0 = water ran all the time
+  - name: Water running at night - log it
+    when: { type: schedule, every: 5m }
+    if:
+      between: ["01:00", "05:00"]
+      history: [{ ga: Water flow, window: 30m, stat: min, above: 0 }]
+    cooldown: 4h
+    then:
+      - { action: log, message: "water ran for 30 minutes at night: leak?" }
 
   - name: Staircase light for 3 minutes
     when: { type: telegram, ga: 1/2/1, value: true }

@@ -4,6 +4,7 @@ import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../op
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
 import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
 import { HISTORY_STATS, historyKey, resolveGa, type HistoryCondition, type HistorySource } from "../operators/history";
+import { ANOMALY_DEFAULTS, ANOMALY_DIRECTIONS, anomalySamples, type AnomalySpec } from "../operators/anomaly";
 import { isMac } from "../integrations/wol";
 import { FAMILIES, isWritable, parsePoint, pointNames, writableNames } from "../integrations/sunspec";
 import { regionNames, type GridLimits, type Region } from "../monitors/gridlimits";
@@ -421,10 +422,21 @@ export interface OnvifTrigger {
   event?: "start" | "end"; // default start
 }
 
+/**
+ * A recorded value (top-level history) is far from its usual value at this hour of the day, learned from the
+ * history: start once it lasted `for`, end when it is back to normal. Checked every minute.
+ */
+export interface AnomalyTrigger extends AnomalySpec {
+  type: "anomaly";
+  for?: string; // the anomaly must last this long (checked each minute)
+  event?: "start" | "end"; // default start
+}
+
 export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "face", "package", "visitor", "line", "intrusion", "tamper", "input"] as const;
 export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
 
 export type Trigger =
+  | AnomalyTrigger
   | OnvifTrigger
   | WebhookTrigger
   | RssTrigger
@@ -502,6 +514,7 @@ export interface Conditions {
   fired?: { rule: string; within: string }; // that rule fired within the last `within` (use not: for "didn't")
   seen?: SeenCondition[]; // each: a telegram / MQTT message (with that value) came within `within`
   history?: HistoryCondition[]; // recorded values (top-level history): { ga: 1/2/3, window: 24h, stat: avg, above: 21 }
+  anomaly?: AnomalySpec[]; // each: that recorded value is unusual now, like the anomaly trigger (without for)
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
   not?: Conditions; // this block does not hold (as a whole)
 }
@@ -1550,6 +1563,32 @@ export function validate(cfg: Config): Config {
       if (raw !== undefined && bucket > raw) errs.push("history.bucket must not be longer than history.raw");
     }
   }
+  const historyRetention = (typeof cfg.history?.retention === "string" && parseDuration(cfg.history.retention)) || parseDuration("30d")!;
+
+  /** An anomaly spec (trigger or if.anomaly entry): a recorded source and how unusual is unusual. */
+  const checkAnomaly = (a: AnomalySpec, at: string) => {
+    if (!cfg.history) errs.push(`${at} needs the top-level "history" config (it learns from the recorded values)`);
+    const before = errs.length;
+    checkHistorySource(a, (m) => errs.push(`${at}: ${m}`));
+    const key = historyKey(a, cfg.groupAddresses);
+    if (errs.length === before && key && cfg.history && !historyKeys.has(key)) errs.push(`${at}: ${key} is not recorded (add it to history.record)`);
+    if (a.direction !== undefined && !ANOMALY_DIRECTIONS.includes(a.direction)) errs.push(`${at}: direction must be one of: ${ANOMALY_DIRECTIONS.join(", ")}`);
+    if (a.sigma !== undefined && !(typeof a.sigma === "number" && a.sigma > 0)) errs.push(`${at}: sigma must be a number above 0, like 3`);
+    if (a.factor !== undefined && !(typeof a.factor === "number" && a.factor > 1)) errs.push(`${at}: factor must be a number above 1, like 2`);
+    if (a.min !== undefined && !(typeof a.min === "number" && a.min >= 0)) errs.push(`${at}: min must be a number of at least 0 (in the value's unit)`);
+    if (a.weekend !== undefined && typeof a.weekend !== "boolean") errs.push(`${at}: weekend must be true or false`);
+    const window = typeof (a.window ?? ANOMALY_DEFAULTS.window) === "string" ? parseDuration(a.window ?? ANOMALY_DEFAULTS.window) : null;
+    if (!(window !== null && window >= 60_000 && window <= 86_400_000)) errs.push(`${at}: window must be a duration from 1m to 24h, like "15m"`);
+    const learn = typeof (a.learn ?? ANOMALY_DEFAULTS.learn) === "string" ? parseDuration(a.learn ?? ANOMALY_DEFAULTS.learn) : null;
+    if (!(learn !== null && learn >= 86_400_000)) return errs.push(`${at}: learn must be a duration of at least 1d, like "14d"`);
+    if (cfg.history && learn > historyRetention) errs.push(`${at}: learn (${a.learn ?? ANOMALY_DEFAULTS.learn}) is longer than history.retention: older values are deleted`);
+    const days = Math.round(learn / 86_400_000);
+    const most = a.weekend ? Math.floor((days * 2) / 7) : days; // weekend: true learns each day type from its own days only
+    const samples = anomalySamples(a);
+    if (!(Number.isInteger(samples) && samples >= 1)) errs.push(`${at}: samples must be a whole number of at least 1, like 7`);
+    else if (samples > most)
+      errs.push(`${at}: samples ${samples} can't be reached: learn ${a.learn ?? ANOMALY_DEFAULTS.learn} has ${most}${a.weekend ? " weekend" : ""} days (learn longer or lower samples)`);
+  };
 
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
@@ -1743,6 +1782,14 @@ export function validate(cfg: Config): Config {
             else checkMatch(v, `if.variable ${name}`, (m) => errs.push(`${where}: ${m}`));
           } else checkVarValue(name, v, `${where}: if.variable`);
         }
+    }
+    if (cond.anomaly !== undefined) {
+      if (!Array.isArray(cond.anomaly) || !cond.anomaly.length) errs.push(`${where}: if.anomaly must be a list like [{ ga: 4/1/1, sigma: 3 }]`);
+      else
+        cond.anomaly.forEach((a, i) => {
+          if (!a || typeof a !== "object") return errs.push(`${where}: if.anomaly[${i}] must be a mapping like { ga: 4/1/1, sigma: 3 }`);
+          checkAnomaly(a, `${where}: if.anomaly[${i}]`);
+        });
     }
     if (cond.history !== undefined) {
       if (!cfg.history) errs.push(`${where}: if.history needs the top-level "history" config`);
@@ -2043,6 +2090,12 @@ export function validate(cfg: Config): Config {
       if (w.query !== undefined && !(typeof w.query === "string" && w.query.trim() && w.query !== "token")) errs.push(`${where}: webhook query must be a URL parameter name like "event"`);
       if (w.path !== undefined && w.query !== undefined) errs.push(`${where}: webhook trigger takes path (body field) or query (URL parameter), not both`);
       checkMatch(w, "webhook", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "anomaly") {
+      const w = r.when;
+      checkAnomaly(w, `${where}: anomaly trigger`);
+      if (w.for !== undefined && !((parseDuration(w.for) ?? 0) >= 60_000)) errs.push(`${where}: anomaly for must be a duration of at least 1m, like "15m" (checked each minute)`);
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: anomaly event must be start or end`);
     }
     if (r.when?.type === "onvif") {
       const w = r.when;

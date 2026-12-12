@@ -12,6 +12,7 @@ import type { PriceSlot } from "../feeds/prices";
 import type { Warning } from "../feeds/warnings";
 import type { Occurrence } from "../feeds/calendar";
 import type { HistoryCondition } from "../operators/history";
+import type { AnomalyReading, AnomalySpec } from "../operators/anomaly";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -54,6 +55,8 @@ export interface ActionContext {
   limited?(): boolean | undefined;
   /** The value an if.history condition compares (operators/history.ts historyValue); undefined when unknown. */
   history?(c: HistoryCondition, now: Date): number | undefined;
+  /** The current value of an anomaly spec against its learned usual value (operators/anomaly.ts); undefined when unknown. */
+  anomaly?(s: AnomalySpec, now: Date): AnomalyReading | undefined;
   /** Current value of a variable (if.variable); undefined when unset. */
   variable?(name: string): unknown;
   /** Set a variable (set action); throws when the value isn't allowed. */

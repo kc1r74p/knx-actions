@@ -50,6 +50,7 @@ export const rows: Row[] = [
         ],
       },
       { title: "Cooldown remaining", kind: "timeseries", unit: "seconds", queries: [{ expr: `max by (rule) (${m("rule_locked_seconds")})`, legend: "{{rule}}" }] },
+      { title: "Anomalies", kind: "timeseries", description: "Anomalies detected by anomaly triggers (after their for)", queries: [{ expr: inc("anomalies_total", "rule"), legend: "{{rule}}" }] },
     ],
   },
   {
