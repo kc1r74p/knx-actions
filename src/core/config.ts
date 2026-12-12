@@ -729,7 +729,7 @@ export interface PresenceConfig {
   arp?: boolean; // ARP probing; default true without routers, false with
   routers?: Record<string, RouterConfig>;
   owntracks?: OwnTracksConfig;
-  people: Record<string, string[]>; // name -> MACs of the devices they carry (phones, watches, ...); [] with owntracks only
+  people: Record<string, string[]>; // name -> devices they carry (phones, watches, ...): MACs, or hostnames as the router reports them; [] with owntracks only
 }
 
 /**
@@ -744,6 +744,7 @@ export interface OwnTracksConfig {
   maxAccuracy?: number; // m, default 200: fixes less accurate than this are ignored
   keepFor?: string; // a fix inside home counts this long without a newer message, default "1d"
   zones?: Record<string, OwnTracksZone>; // "home" is always there (default: location, radius 100)
+  distance?: boolean; // /status shows distance from home, age, battery and accuracy of the last fix; default false (privacy)
   coordinates?: boolean; // /status shows latitude/longitude of the last fix; default false (privacy)
 }
 
@@ -768,6 +769,7 @@ export interface RouterConfig {
   site?: string; // unifi: site name or internal reference, default "default"
   every?: string; // poll interval, default "30s", at least "10s"
   keepFor?: string; // while the router fails, its last list still counts this long; default "5m"
+  leases?: boolean; // openwrt: also count devices with a DHCP lease (wired ones), default true
   onFail?: "away" | "home"; // after keepFor: devices age out (away, default) or everyone counts as home
 }
 
@@ -1237,6 +1239,8 @@ function checkRouter(where: string, r: RouterConfig | undefined, awayAfter: numb
   else if (awayAfter !== null && awayAfter < 2 * every) err(`${where}.every: presence.awayAfter must be at least twice the router's every (one missed poll must not mean away)`);
   if (parseDuration(r.keepFor ?? "5m") === null) err(`${where}.keepFor must be a duration like "5m" (or "0s")`);
   if (r.onFail !== undefined && r.onFail !== "away" && r.onFail !== "home") err(`${where}.onFail must be away or home`);
+  if (r.leases !== undefined && typeof r.leases !== "boolean") err(`${where}.leases must be true or false`);
+  else if (r.leases !== undefined && r.type !== "openwrt") err(`${where}: leases not used by ${r.type}`);
 }
 
 /** presence.owntracks: users map to known people, a transport (MQTT or HTTP), zones with a center and radius. */
@@ -1266,6 +1270,7 @@ function checkOwnTracks(cfg: Config, people: Set<string>, err: (m: string) => vo
   if (o.maxAccuracy !== undefined && !(typeof o.maxAccuracy === "number" && o.maxAccuracy > 0)) err(`${w}.maxAccuracy must be a number of meters, like 200`);
   if (o.keepFor !== undefined && !((parseDuration(o.keepFor) ?? 0) >= 60_000)) err(`${w}.keepFor must be a duration of at least 1m, like "1d"`);
   if (o.coordinates !== undefined && typeof o.coordinates !== "boolean") err(`${w}.coordinates must be true or false`);
+  if (o.distance !== undefined && typeof o.distance !== "boolean") err(`${w}.distance must be true or false`);
   if (o.zones !== undefined && (!o.zones || typeof o.zones !== "object" || Array.isArray(o.zones))) return err(`${w}.zones must map names to { latitude, longitude, radius }`);
   for (const [name, z] of Object.entries<OwnTracksZone>({ home: {}, ...o.zones })) {
     const where = `${w}.zones.${name}`;
@@ -1345,8 +1350,12 @@ export function validate(cfg: Config): Config {
       for (const [name, macs] of Object.entries(p.people)) {
         people.add(name);
         if (!Array.isArray(macs) || (!macs.length && !p.owntracks))
-          errs.push(`presence.people.${name} must be a list of MAC addresses, like ["aa:bb:cc:dd:ee:01"]${p.owntracks ? " ([] for OwnTracks only)" : ""}`);
-        else for (const m of macs) if (!isMac(m)) errs.push(`presence.people.${name}: "${m}" is not a MAC address like aa:bb:cc:dd:ee:ff`);
+          errs.push(`presence.people.${name} must be a list of MAC addresses or hostnames, like ["aa:bb:cc:dd:ee:01", "annas-iphone"]${p.owntracks ? " ([] for OwnTracks only)" : ""}`);
+        else
+          for (const m of macs) {
+            if (typeof m !== "string" || !(isMac(m) || /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(m)))
+              errs.push(`presence.people.${name}: "${m}" is neither a MAC address like aa:bb:cc:dd:ee:ff nor a hostname like annas-iphone`);
+          }
       }
     if (p?.arp !== undefined && typeof p.arp !== "boolean") errs.push("presence.arp must be true or false");
     if (p?.routers !== undefined) {

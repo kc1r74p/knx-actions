@@ -1,7 +1,9 @@
 // OpenWrt (and access points running it) over ubus JSON-RPC at /ubus (uhttpd-mod-ubus, installed with LuCI):
 // `session login` -> ubus_rpc_session, then `iwinfo devices` and `iwinfo assoclist` per radio: the Wi-Fi clients
 // associated right now. `luci-rpc getHostHints` adds names and IPs (optional: missing rights only lose the names).
-// Only Wi-Fi clients: a wired device isn't "associated". Sessions expire (300 s idle): access denied logs in again.
+// Wired devices aren't "associated": `luci-rpc getDHCPLeases` adds the clients with a DHCP lease (unless `leases: false`).
+// A lease outlives the device by up to the lease time (often 12 h), so it is a weaker sign than a Wi-Fi association.
+// Sessions expire (300 s idle): access denied logs in again.
 
 import type { RouterConfig } from "../core/config";
 import { baseUrl, httpError, json, type HttpIO, type RouterClient, type RouterSource } from "./routers";
@@ -27,6 +29,16 @@ export function parseAssoc(lists: any[], hints: any = {}): RouterClient[] {
       out.set(s.mac.toLowerCase(), { mac: s.mac, ip: Array.isArray(h?.ipaddrs) ? h.ipaddrs[0] : undefined, name: typeof h?.name === "string" ? h.name : undefined });
     }
   return [...out.values()];
+}
+
+/** getDHCPLeases result -> clients with a lease (expires = seconds left; 0 = over, -1 = static). IPv6 leases left out. */
+export function parseLeases(res: any): RouterClient[] {
+  const out: RouterClient[] = [];
+  for (const l of Array.isArray(res?.dhcp_leases) ? res.dhcp_leases : []) {
+    if (typeof l?.macaddr !== "string" || l.expires === 0) continue;
+    out.push({ mac: l.macaddr, ip: typeof l.ipaddr === "string" ? l.ipaddr : undefined, name: typeof l.hostname === "string" && l.hostname !== "*" ? l.hostname : undefined });
+  }
+  return out;
 }
 
 export function openwrt(cfg: RouterConfig, io: HttpIO): RouterSource {
@@ -61,7 +73,11 @@ export function openwrt(cfg: RouterConfig, io: HttpIO): RouterSource {
     const devices: string[] = (await call(sid!, "iwinfo", "devices")).devices ?? [];
     const lists = await Promise.all(devices.map((d) => call(sid!, "iwinfo", "assoclist", { device: d })));
     const hints = await call(sid!, "luci-rpc", "getHostHints").catch(() => ({})); // names only
-    return parseAssoc(lists, hints);
+    const wifi = parseAssoc(lists, hints);
+    if (cfg.leases === false) return wifi;
+    const leases = parseLeases(await call(sid!, "luci-rpc", "getDHCPLeases").catch(() => ({}))); // optional: no rights = Wi-Fi only
+    const known = new Set(wifi.map((c) => c.mac.toLowerCase()));
+    return [...wifi, ...leases.filter((c) => !known.has(c.mac.toLowerCase()))];
   }
 
   return {

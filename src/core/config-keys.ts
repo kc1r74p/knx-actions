@@ -104,6 +104,7 @@ export const DEFS: Record<string, KeyNode> = {
    "site": null,
    "every": null,
    "keepFor": null,
+   "leases": null,
    "onFail": null
   }
  },
@@ -123,6 +124,7 @@ export const DEFS: Record<string, KeyNode> = {
      "ref": "OwnTracksZone"
     }
    },
+   "distance": null,
    "coordinates": null
   }
  },

@@ -16,6 +16,7 @@ import { createSocket } from "node:dgram";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { parseDuration, type PresenceConfig, type RouterConfig } from "../core/config";
+import { isMac } from "../integrations/wol";
 import { createRouter, type RouterSource } from "../integrations/routers";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
@@ -26,6 +27,9 @@ const PROBE = Buffer.from([0]);
 /** "AA-BB-CC-DD-EE-FF" / "aabbccddeeff" -> "aa:bb:cc:dd:ee:ff" */
 export const normMac = (m: string) =>
   m.trim().toLowerCase().replace(/[:-]/g, "").match(/../g)!.join(":");
+
+/** A people entry: a MAC (normalized) or a hostname (lower case, as the router reports it). */
+const deviceKey = (d: string) => (isMac(d) ? normMac(d) : d.trim().toLowerCase());
 
 /** /proc/net/arp -> MAC -> IP of the complete entries (flag 0x2; failed/incomplete ones have 0x0). */
 export function parseArp(text: string): Map<string, string> {
@@ -106,7 +110,7 @@ export class Presence {
   private names = new Map<string, string>(); // mac -> name the router knows it by
   private via = new Map<string, string>(); // mac -> source that saw it last
   private personSeen = new Map<string, Map<string, { at: number; until: number }>>(); // person -> source -> direct sighting
-  private forgotAt = new Map<string, { at: number; via: string }>(); // person -> last forget()
+  private noGrace = new Set<string>(); // people without devices whose source said they left: no start grace
   private started: number;
   private lastSweep = -Infinity;
   private failing = false;
@@ -121,7 +125,7 @@ export class Presence {
     private io: PresenceIO = realIO,
     makeRouter: (cfg: RouterConfig) => RouterSource = (c) => createRouter(c),
   ) {
-    this.people = Object.entries(cfg.people).map(([name, macs]) => [name, macs.map(normMac)]);
+    this.people = Object.entries(cfg.people).map(([name, devs]) => [name, devs.map(deviceKey)]);
     this.awayAfter = parseDuration(cfg.awayAfter ?? "10m")!;
     this.started = io.now(); // everyone counts as home for awayAfter after start: no alerts on a restart
     // people without MACs (OwnTracks only) need no ARP
@@ -136,8 +140,13 @@ export class Presence {
     }));
   }
 
-  private macs() {
+  private keys() {
     return this.people.flatMap(([, m]) => m);
+  }
+
+  /** The MAC entries only: ARP can't look up a hostname. */
+  private macs() {
+    return this.keys().filter(isMac);
   }
 
   private here(mac: string, now: number) {
@@ -146,18 +155,17 @@ export class Presence {
 
   /**
    * true while any of the person's devices was seen within awayAfter, or a source reported the person directly
-   * (and that hasn't run out). Sightings from before the person's last forget() don't count. Nothing seen (a table
+   * (and that hasn't run out, unless that source called forget()). Nothing seen (a table
    * that can't be read, a dead router) means away: fail-safe for alarms.
    */
   isHome(person: string): boolean | undefined {
     const macs = this.people.find(([n]) => n === person)?.[1];
     if (!macs) return undefined;
     const now = this.io.now();
-    const forgot = this.forgotAt.get(person)?.at ?? -Infinity;
-    const recent = (at: number) => at > forgot && now - at < this.awayAfter;
+    const recent = (at: number) => now - at < this.awayAfter;
     if (macs.some((m) => recent(this.seen.get(m) ?? this.started))) return true;
-    if (!macs.length && recent(this.started)) return true; // no devices (OwnTracks only): the same grace after a start
-    for (const s of this.personSeen.get(person)?.values() ?? []) if (s.at > forgot && now < s.until) return true;
+    if (!macs.length && !this.noGrace.has(person) && recent(this.started)) return true; // no devices (OwnTracks only): the same grace after a start
+    for (const s of this.personSeen.get(person)?.values() ?? []) if (now < s.until) return true;
     return false;
   }
 
@@ -167,7 +175,7 @@ export class Presence {
    * `keep`: a person sighting counts this long instead of awayAfter (a geofence that only speaks on changes).
    */
   report(source: string, sightings: Sighting[], now = this.io.now(), keep = this.awayAfter) {
-    const wanted = new Set(this.macs());
+    const wanted = new Set(this.keys());
     const people = new Set(this.people.map(([n]) => n));
     for (const s of sightings) {
       if (s.person !== undefined && people.has(s.person)) {
@@ -175,30 +183,34 @@ export class Presence {
         if (!bySource) this.personSeen.set(s.person, (bySource = new Map()));
         bySource.set(source, { at: now, until: now + keep });
       }
-      if (s.mac === undefined) continue;
-      let mac: string;
-      try {
-        mac = normMac(s.mac);
-      } catch {
-        continue; // not a MAC
+      const keys: string[] = [];
+      if (s.mac !== undefined) {
+        try {
+          keys.push(normMac(s.mac));
+        } catch {
+          // not a MAC
+        }
       }
-      if (!wanted.has(mac)) continue;
-      this.seen.set(mac, now);
-      this.via.set(mac, source);
-      if (s.ip) this.ips.set(mac, s.ip);
-      if (s.name) this.names.set(mac, s.name);
+      if (s.name) keys.push(s.name.trim().toLowerCase()); // a hostname entry matches the router-reported name
+      for (const key of keys) {
+        if (!wanted.has(key)) continue;
+        this.seen.set(key, now);
+        this.via.set(key, source);
+        if (s.ip && isMac(key)) this.ips.set(key, s.ip); // IPs feed the ARP probes: MACs only
+        if (s.name) this.names.set(key, s.name);
+      }
     }
   }
 
   /**
-   * A source knows the person left (a geofence: outside the home zone). Everything seen of the person up to now
-   * stops counting: their devices' and direct sightings of every source, and the grace after a start. So the
-   * person is away at once, without waiting for awayAfter, unless a source sees them again afterwards (the next
-   * ARP scan or router poll that still finds the phone makes them home again, for awayAfter as usual).
+   * A source knows the person left (a geofence: outside the home zone): only that source's own report stops
+   * counting. Other sources (Wi-Fi, routers, ARP) age out normally, so the person is away once the last of them
+   * is older than awayAfter (a device still seen keeps them home). A person without devices has no other source, so
+   * the grace after a start ends for them too. So "away" takes up to awayAfter.
    */
-  forget(person: string, source: string, now = this.io.now()) {
-    if (!this.people.some(([n]) => n === person)) return;
-    this.forgotAt.set(person, { at: now, via: source });
+  forget(person: string, source: string, _now = this.io.now()) {
+    this.personSeen.get(person)?.delete(source);
+    if (this.people.some(([n, d]) => n === person && !d.length)) this.noGrace.add(person); // nobody else could have seen them
   }
 
   async scan() {
@@ -250,7 +262,7 @@ export class Presence {
       if (r.error !== msg) log.warn(`presence: router ${name}: ${msg}`);
       r.error = msg;
       if (now - (r.lastOk ?? this.started) < r.keepFor) this.report(name, r.last, now);
-      else if (r.cfg.onFail === "home") this.report(name, this.macs().map((mac) => ({ mac })), now);
+      else if (r.cfg.onFail === "home") this.report(name, this.keys().map((k) => (isMac(k) ? { mac: k } : { name: k })), now);
     }
   }
 
@@ -287,10 +299,10 @@ export class Presence {
         name,
         {
           home: this.isHome(name),
-          ...(this.forgotAt.has(name) && { left: new Date(this.forgotAt.get(name)!.at).toISOString(), leftVia: this.forgotAt.get(name)!.via }),
           devices: macs.map((mac) => {
+            const id = isMac(mac) ? { mac } : { hostname: mac };
             const at = this.seen.get(mac);
-            return { mac, ip: this.ips.get(mac), name: this.names.get(mac), via: this.via.get(mac), lastSeen: at && new Date(at).toISOString(), here: this.here(mac, now) };
+            return { ...id, ip: this.ips.get(mac), name: this.names.get(mac), via: this.via.get(mac), lastSeen: at && new Date(at).toISOString(), here: this.here(mac, now) };
           }),
         },
       ]),

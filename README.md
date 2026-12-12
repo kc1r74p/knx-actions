@@ -397,7 +397,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `stocks` | `symbols` (name → Yahoo Finance symbol: `AAPL`, `SAP.DE`, `"^GDAXI"`, `EURUSD=X`, `BTC-EUR`), `every` (`5m`, at least `1m`). See [Stocks](#stocks-and-indices). |
 | `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
 | `holidays` | `country`, `region`, `school`, `every` (`1d`). See [Calendars and holidays](#calendars-and-holidays). |
-| `presence` | `people` (name → list of device MACs), `every` (`15s`, ARP probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every` and twice each router's `every`), `arp` (default `true` without routers, `false` with), `routers` (name → `{ type, host, user?, password?, apiKey?, apiSecret?, site?, every?, keepFor?, onFail? }`, see [Presence from routers](#presence-from-routers)), `owntracks` (`users` (user or user/device → person), `topic` (`owntracks`), `http` (user → password, enables `POST /owntracks`), `zones` (name → `{ latitude?, longitude?, radius? }`, `home` defaults to `location`, radius `100`), `maxAccuracy` (`200` m), `keepFor` (`1d`), `coordinates` (`false`); see [OwnTracks](#owntracks-geofencing); a person may have `[]` MACs then). See [Presence](#presence-who-is-home). |
+| `presence` | `people` (name → list of device MACs), `every` (`15s`, ARP probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every` and twice each router's `every`), `arp` (default `true` without routers, `false` with), `routers` (name → `{ type, host, user?, password?, apiKey?, apiSecret?, site?, every?, keepFor?, onFail? }`, see [Presence from routers](#presence-from-routers)), `owntracks` (`users` (user or user/device → person), `topic` (`owntracks`), `http` (user → password, enables `POST /owntracks`), `zones` (name → `{ latitude?, longitude?, radius? }`, `home` defaults to `location`, radius `100`), `maxAccuracy` (`200` m), `keepFor` (`1d`), `distance` (`false`), `coordinates` (`false`); see [OwnTracks](#owntracks-geofencing); a person may have `[]` MACs then). See [Presence](#presence-who-is-home). |
 | `callMonitor` | `host` (the FRITZ!Box), `port` (`1012`). See [Phone calls](#phone-calls-fritzbox-call-monitor). |
 | `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
 | `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
@@ -1031,7 +1031,7 @@ presence:
   awayAfter: 10m                                          # no answer for this long = away (default)
   people:
     anna: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]      # phone, watch
-    ben:  ["aa:bb:cc:dd:ee:03"]
+    ben:  ["aa:bb:cc:dd:ee:03", "bens-pixel"]             # a MAC, or a hostname as a router reports it
     kids: ["aa:bb:cc:dd:ee:04", "aa:bb:cc:dd:ee:05"]      # a "person" can be a group of devices
 
 rules:
@@ -1053,6 +1053,10 @@ rules:
   now and then; `awayAfter` bridges that. Keep it at minutes, not seconds.
 - **Only list devices that leave with the person** (phone, watch). A laptop or tablet left at home keeps
   its owner "home" and silences the alarm.
+- **Hostnames:** an entry that isn't a MAC is a hostname, matched case-insensitively against the name a
+  [router](#presence-from-routers) reports for the device (`"Annas-iPhone"` matches `annas-iphone`). Handy when
+  the MAC rotates. ARP can't look up a name: hostname entries need a router source. `/status` shows them as
+  `hostname`.
 - **Fixed MACs:** iOS "Private Wi-Fi Address" must be **Fixed** (not *Rotating*) for your home network;
   Android keeps one random MAC per network, which is fine. Take the MAC from the phone's Wi-Fi details or
   your router's device list.
@@ -1091,7 +1095,7 @@ presence:
 | `unifi` | Integration API (`/proxy/network/integration/v1/sites/{site}/clients`), header `X-API-KEY` | `apiKey` (UniFi Network → Settings → Control Plane → Integrations), `site` (`default`, or its name) | connected clients |
 | `unifi` (older) | web UI API (`/api/auth/login`, `stat/sta`; self-hosted controllers: `/api/login`, host `https://host:8443`) | `user` + `password` of a local admin (read-only is enough) | connected stations |
 | `glinet` | firmware 4.x JSON-RPC (`/rpc`: `challenge`, `login`, `clients.get_list`) | `password` of the web admin (`user` `root`) | clients marked online |
-| `openwrt` | ubus over HTTP (`/ubus`: `session.login`, `iwinfo.assoclist`, names from `luci-rpc.getHostHints`), needs LuCI | `password` (`user` `root`, or a user with rights for `iwinfo`) | Wi-Fi clients associated now (wired devices: not seen) |
+| `openwrt` | ubus over HTTP (`/ubus`: `session.login`, `iwinfo.assoclist`, `luci-rpc.getDHCPLeases`, names from `luci-rpc.getHostHints`), needs LuCI | `password` (`user` `root`, or a user with rights for `iwinfo` and `luci-rpc`) | Wi-Fi clients associated now, plus devices with a DHCP lease (wired ones; `leases: false` = Wi-Fi only) |
 | `pfsense` | [pfREST](https://pfrest.org) package (`GET /api/v2/diagnostics/arp_table`), header `X-API-Key` | `apiKey` (enable "API Key" authentication in the package settings) | ARP entries |
 | `opnsense` | built-in API (`GET /api/diagnostics/interface/get_arp`), Basic auth | `apiKey` + `apiSecret` (System → Access → Users → API keys; privilege "Diagnostics: ARP Table") | ARP entries not expired |
 
@@ -1108,6 +1112,9 @@ presence:
 - Firewalls (`pfsense`, `opnsense`) see devices through their ARP table, whose entries outlive a device that left
   (pfSense: up to 20 minutes): leaving shows up later than with an access point. Several access points: list
   each one; a device seen by any of them counts.
+- OpenWrt DHCP leases outlive a device by up to the lease time (often 12 h), so a wired device looks home that
+  long after it left. Use `leases: false` if you only want Wi-Fi presence, and shorten the lease time for
+  devices you track. Without rights for `luci-rpc getDHCPLeases` only Wi-Fi clients are seen.
 - Use a separate user or key with as few rights as possible. Credentials go in `${VAR}`.
 - Tested against fake devices built from the vendors' documentation, not yet on every brand's hardware: please
   report what your router answers when something doesn't match.
@@ -1178,6 +1185,7 @@ presence:
       work: { latitude: 52.50, longitude: 13.30, radius: 300 }
     # maxAccuracy: 200                                  # m: less accurate fixes are ignored
     # keepFor: 1d                                       # a fix inside home counts this long without news
+    # distance: false                                   # true: /status shows distance, age, battery, accuracy
     # coordinates: false                                # true: /status shows the last latitude/longitude
 
 rules:
@@ -1230,15 +1238,15 @@ rules:
   last one (`tst`: queued messages arrive late, QoS 1 resends): an old fix can't move anyone back.
 - **Presence:** a fix inside the home zone counts as a sighting for `keepFor` (`1d`: OwnTracks may not send
   anything while the phone lies still). A fix outside home after being inside (or the first fix after a start)
-  calls *forget*: the person is **away at once**, and earlier sightings of every source (Wi-Fi, routers, the
-  grace after a start) stop counting. A source that sees them again afterwards (the phone still in the Wi-Fi,
-  a router whose list lags) makes them home again for `awayAfter`, as usual. People without MACs (`ben: []`) work
+  calls *forget*: only OwnTracks' own report stops counting. Other sources (Wi-Fi, routers, ARP, the grace
+  after a start) age out normally, so the person is away once none of them has seen them for `awayAfter`
+  (up to `awayAfter` later; at once if OwnTracks was the only source). A phone still in the Wi-Fi keeps them home. People without MACs (`ben: []`) work
   with OwnTracks only; ARP is then off unless another person has MACs or `arp: true`.
 - Map only the phone the person carries: a tablet at home with OwnTracks would keep them home.
 - **Privacy:** coordinates are never logged (the MQTT log line for OwnTracks topics is skipped), never put into
-  events, `/trace` or actions, and `/status` (`owntracks`: per person `zones`, `distance`, `lastFix`, `age`,
-  `battery`, `accuracy`, `device`) leaves them out unless `coordinates: true`. `/status` has no login: keep the
-  port in your LAN. Distances from home are on `/status`; leave `owntracks` out if that's too much.
+  events, `/trace` or actions, and `/status` (`owntracks`: per person `zones`; with `distance: true` also `distance`, `lastFix`, `age`,
+  `battery`, `accuracy`, `device`) leaves coordinates out unless `coordinates: true`. `/status` has no login: keep the
+  port in your LAN. Distances are on `/status` only with `distance: true`.
 - `knx_actions_owntracks_messages_total{result}`: `accepted`, `inaccurate`, `stale`, `unknown` (user/device not
   in `users`), `invalid`, `unauthorized` (HTTP).
 
@@ -2404,6 +2412,10 @@ rules:
   `{{extension}}`, `{{duration}}`, `{{answered}}`, `{{id}}` (the box's connection id), `{{time}}`.
 - A lost connection is retried (5 s, doubling up to a minute); `knx_actions_callmonitor_connected` is 1 while it's
   open, `knx_actions_calls_total` counts events. `/status` `calls` shows the calls going on and the last event.
+- **Numbers are masked** wherever the server shows them without a login (`/status`, `/trace`): first 3 and last 3
+  characters stay, the rest becomes `*` (`030****567`; numbers of up to 8 characters are fully masked, `anonymous`
+  and hidden numbers stay as they are). Rules and their placeholders (`{{caller}}`) get the real number; in dry
+  run, the rendered action text in `/trace` shows what you put into the action.
 - A call that started before the connection: its `disconnect` is not reported (nothing known about it).
 
 Simulate: `curl -X POST -d '{"call": "disconnect", "caller": "0301234567", "answered": false}' http://knx-actions:8080/simulate`.
@@ -3600,7 +3612,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`, with `left`/`leftVia` after a geofence leave), presence routers (`routers`), OwnTracks zones and distance per person (`owntracks`, no coordinates by default), FRITZ!Box calls (`calls`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), presence routers (`routers`), OwnTracks zone names per person (`owntracks`; distance, age, battery and accuracy only with `presence.owntracks.distance: true`, coordinates only with `coordinates: true`), FRITZ!Box calls (`calls`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))

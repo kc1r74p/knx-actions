@@ -72,8 +72,18 @@ export class CallTracker {
 
   /** Calls going on now (for /status). */
   open() {
-    return [...this.calls].map(([id, c]) => ({ id, ...c }));
+    return [...this.calls].map(([id, c]) => ({ id, ...c, caller: maskNumber(c.caller), callee: maskNumber(c.callee) }));
   }
+}
+
+/**
+ * For anything shown without a login (/status, /trace): keep the first 3 and last 3 characters, the middle becomes
+ * `*`. Numbers of 8 characters or fewer are masked completely (keeping 6 would reveal most of them). Empty
+ * (hidden) numbers and "anonymous" stay as they are. Rule placeholders ({{caller}}) are not masked.
+ */
+export function maskNumber(n: string): string {
+  if (!n || n === "anonymous") return n;
+  return n.length <= 8 ? "*".repeat(n.length) : `${n.slice(0, 3)}${"*".repeat(n.length - 6)}${n.slice(-3)}`;
 }
 
 const digits = (n: string) => n.replace(/[\s()/-]/g, "");
@@ -91,8 +101,8 @@ export function numberMatches(number: string, patterns: string | string[]): bool
 /** Why a call event doesn't match the trigger (for the trace), or undefined when it does. */
 export function callMismatch(ev: CallEvent, w: CallTrigger): string | undefined {
   if ((w.event ?? "ring") !== ev.event) return `${ev.event}`;
-  if (w.from !== undefined && !numberMatches(ev.caller, w.from)) return `${ev.event} from ${ev.caller || "anonymous"}`;
-  if (w.to !== undefined && !numberMatches(ev.callee, w.to)) return `${ev.event} to ${ev.callee || "unknown"}`;
+  if (w.from !== undefined && !numberMatches(ev.caller, w.from)) return `${ev.event} from ${maskNumber(ev.caller) || "anonymous"}`;
+  if (w.to !== undefined && !numberMatches(ev.callee, w.to)) return `${ev.event} to ${maskNumber(ev.callee) || "unknown"}`;
   if (w.answered !== undefined && ev.answered !== w.answered) return `${ev.event}, ${ev.answered ? "answered" : "not answered"}`;
   return undefined;
 }
@@ -201,7 +211,7 @@ export class CallMonitor {
     return {
       connected: this.connected,
       ...(this.error && { error: this.error }),
-      ...(this.last && { last: this.last }),
+      ...(this.last && { last: { ...this.last, caller: maskNumber(this.last.caller), callee: maskNumber(this.last.callee) } }),
       calls: this.tracker.open(),
     };
   }

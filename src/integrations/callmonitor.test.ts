@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createServer, type Socket } from "node:net";
-import { CallMonitor, CallTracker, callMismatch, numberMatches } from "./callmonitor";
+import { CallMonitor, CallTracker, callMismatch, maskNumber, numberMatches } from "./callmonitor";
 import { RuleEngine } from "../core/engine";
 import { validate, type Config, type Rule } from "../core/config";
 import type { ActionContext } from "../core/actions";
 import type { CallEvent } from "../core/events";
+import { describeEvent } from "../core/trace";
 
 // made-up numbers (German drama range 0301234...) only
 const T = "12.12.26 18:30:05";
@@ -43,7 +44,7 @@ test("callMismatch", () => {
   const ev: CallEvent = { kind: "call", event: "disconnect", id: "0", time: T, direction: "in", caller: "0301234567", callee: "0309876543", duration: 0, answered: false };
   expect(callMismatch(ev, { type: "call", event: "disconnect", answered: false, to: "0309876543" })).toBeUndefined();
   expect(callMismatch(ev, { type: "call" })).toBe("disconnect");
-  expect(callMismatch(ev, { type: "call", event: "disconnect", from: "0171*" })).toBe("disconnect from 0301234567");
+  expect(callMismatch(ev, { type: "call", event: "disconnect", from: "0171*" })).toBe("disconnect from 030****567");
   expect(callMismatch(ev, { type: "call", event: "disconnect", answered: true })).toBe("disconnect, not answered");
 });
 
@@ -101,7 +102,8 @@ describe("CallMonitor against a fake box", () => {
       sockets[0]!.write(`76543;SIP0;\r\n${T};CONNECT;0;10;0301234567;\r\n`);
       await until(() => events.length === 2);
       expect(events.map((e) => [e.event, e.callee])).toEqual([["ring", "0309876543"], ["connect", "0309876543"]]);
-      expect(m.status()).toMatchObject({ connected: true, calls: [{ id: "0", answered: true }] });
+      expect(m.status()).toMatchObject({ connected: true, calls: [{ id: "0", answered: true }], last: { caller: "030****567", callee: "030****543" } });
+      expect(events[0]!.caller).toBe("0301234567"); // only the shown copy is masked
       sockets[0]!.destroy(); // box rebooted
       await until(() => sockets.length === 2 && m.connected);
       sockets[1]!.write(`${T};DISCONNECT;0;12;\n`); // a call from before the reconnect is still known
@@ -126,4 +128,26 @@ describe("CallMonitor against a fake box", () => {
     m.stop();
     expect(m.status().error).toContain("#96*5*");
   });
+});
+
+test("maskNumber keeps the first and last 3 characters; short, empty and anonymous numbers are safe", () => {
+  expect(maskNumber("0301234567")).toBe("030****567");
+  expect(maskNumber("+493012345678")).toBe("+49*******678");
+  expect(maskNumber("112")).toBe("***");
+  expect(maskNumber("12345678")).toBe("********");
+  expect(maskNumber("")).toBe("");
+  expect(maskNumber("anonymous")).toBe("anonymous");
+});
+
+test("status() and trace lines mask the numbers; events and placeholders keep them", () => {
+  const events: CallEvent[] = [];
+  const m = new CallMonitor({ host: "127.0.0.1" }, (ev) => void events.push(ev));
+  const t = new CallTracker();
+  const ev = t.feed(`${T};RING;0;0301234567;0309876543;SIP0;`)!;
+  expect(ev.caller).toBe("0301234567"); // the rule sees the real number
+  expect(describeEvent(ev)).not.toContain("0301234567");
+  expect(describeEvent(ev)).toContain("030****567");
+  expect(JSON.stringify(t.open().map((c) => [c.caller, c.callee]))).toBe('[["030****567","030****543"]]');
+  expect(callMismatch(ev, { type: "call", from: "0999*" })).toBe("ring from 030****567");
+  expect(m.status().last).toBeUndefined();
 });

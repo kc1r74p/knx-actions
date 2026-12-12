@@ -80,14 +80,13 @@ describe("OwnTracks", () => {
     expect(ot.handle("ben", "phone", loc(0, s(clock.t)))).toBe("accepted");
   });
 
-  test("presence: inside home = home (for keepFor), leaving = away at once", () => {
+  test("presence: inside home = home (for keepFor), leaving ends only its own report", () => {
     const { clock, presence, ot } = setup({ ...cfg, keepFor: "2h" });
     ot.handle("anna", "phone", loc(20, s(clock.t)));
     clock.t += 90 * 60_000; // no message for 1.5 h: still home (awayAfter is 10m)
     expect(presence.isHome("anna")).toBe(true);
     ot.handle("anna", "phone", loc(400, s(clock.t)));
-    expect(presence.isHome("anna")).toBe(false);
-    expect(presence.status().anna).toMatchObject({ leftVia: "owntracks" });
+    expect(presence.isHome("anna")).toBe(false); // no other source: away at once
     clock.t += 60_000;
     ot.handle("anna", "phone", loc(10, s(clock.t)));
     expect(presence.isHome("anna")).toBe(true);
@@ -132,17 +131,22 @@ describe("OwnTracks", () => {
     expect(events.map((e) => e.event + ":" + e.zone)).toEqual(["move:", "enter:Gym"]);
   });
 
-  test("status: zones, distance and age; coordinates only when opted in", () => {
+  test("status: zones only; distance and fix details, coordinates only when opted in", () => {
     const { clock, ot } = setup();
     ot.handle("anna", "phone", loc(5000, s(clock.t)));
     clock.t += 5 * 60_000;
     const st = ot.status();
-    expect(st.anna).toMatchObject({ zones: [], distance: 5000, age: "5m", battery: 80, accuracy: 10, device: "phone" });
+    expect(st.anna).toEqual({ zones: [] });
     expect(st.ben).toEqual({ zones: [] });
-    expect(JSON.stringify(st)).not.toContain("latitude");
+    const dist = setup({ ...cfg, distance: true });
+    dist.ot.handle("anna", "phone", loc(5000, s(dist.clock.t)));
+    dist.clock.t += 5 * 60_000;
+    expect(dist.ot.status().anna).toMatchObject({ zones: [], distance: 5000, age: "5m", battery: 80, accuracy: 10, device: "phone" });
+    expect(JSON.stringify(dist.ot.status())).not.toContain("latitude");
     const open = setup({ ...cfg, coordinates: true });
     open.ot.handle("anna", "phone", loc(0, s(open.clock.t)));
     expect(open.ot.status().anna).toMatchObject({ latitude: HOME.latitude, longitude: HOME.longitude });
+    expect(open.ot.status().anna).not.toHaveProperty("distance");
   });
 });
 

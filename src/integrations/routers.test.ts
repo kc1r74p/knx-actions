@@ -251,7 +251,7 @@ describe("UniFi", () => {
 });
 
 describe("OpenWrt (ubus)", () => {
-  function owrt(expireWith: "denied" | "status6" = "denied") {
+  function owrt(expireWith: "denied" | "status6" = "denied", noLeases = false) {
     let sid = "s1";
     let logins = 0;
     const d = device((url, req) => {
@@ -268,6 +268,16 @@ describe("OpenWrt (ubus)", () => {
       if (obj === "iwinfo" && method === "assoclist")
         return ok({ results: args.device === "phy0-ap0" ? [{ mac: "AA:BB:CC:DD:EE:01", signal: -50 }] : [{ mac: "AA:BB:CC:DD:EE:02" }, { mac: "AA:BB:CC:DD:EE:01" }] });
       if (obj === "luci-rpc" && method === "getHostHints") return ok({ "AA:BB:CC:DD:EE:01": { ipaddrs: ["192.168.1.20"], name: "phone" } });
+      if (obj === "luci-rpc" && method === "getDHCPLeases" && !noLeases)
+        return ok({
+          dhcp_leases: [
+            { macaddr: "aa:bb:cc:dd:ee:01", ipaddr: "192.168.1.20", hostname: "phone", expires: 3000 },
+            { macaddr: "aa:bb:cc:dd:ee:10", ipaddr: "192.168.1.30", hostname: "nas", expires: 40000 },
+            { macaddr: "aa:bb:cc:dd:ee:11", ipaddr: "192.168.1.31", hostname: "*", expires: -1 },
+            { macaddr: "aa:bb:cc:dd:ee:12", ipaddr: "192.168.1.32", hostname: "gone", expires: 0 },
+          ],
+          dhcp6_leases: [{ duid: "x", ip6addr: "fd00::1" }],
+        });
       return { body: { jsonrpc: "2.0", id, result: [3] } };
     });
     return { ...d, expire: () => (sid = "old") };
@@ -276,10 +286,19 @@ describe("OpenWrt (ubus)", () => {
   test("login, associated clients of all radios (deduplicated), names from host hints", async () => {
     const d = owrt();
     const r = router({ type: "openwrt", password: "pw" }, d.io);
-    expect(await r.list()).toEqual([
+    expect((await router({ type: "openwrt", password: "pw", leases: false }, d.io).list())).toEqual([
       { mac: "AA:BB:CC:DD:EE:01", ip: "192.168.1.20", name: "phone" },
       { mac: "AA:BB:CC:DD:EE:02", ip: undefined, name: undefined },
     ]);
+  });
+
+  test("DHCP leases add wired devices (expired ones left out); leases: false or no rights = Wi-Fi only", async () => {
+    const r = router({ type: "openwrt", password: "pw" }, owrt().io);
+    expect(macs(await r.list())).toEqual(["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:10", "aa:bb:cc:dd:ee:11"]);
+    expect((await r.list()).find((c) => c.mac === "aa:bb:cc:dd:ee:10")).toEqual({ mac: "aa:bb:cc:dd:ee:10", ip: "192.168.1.30", name: "nas" });
+    expect((await r.list()).find((c) => c.mac === "aa:bb:cc:dd:ee:11")!.name).toBeUndefined();
+    expect((await router({ type: "openwrt", password: "pw", leases: false }, owrt().io).list()).length).toBe(2);
+    expect((await router({ type: "openwrt", password: "pw" }, owrt("denied", true).io).list()).length).toBe(2);
   });
 
   test("an expired session logs in again (both error shapes)", async () => {
@@ -288,7 +307,7 @@ describe("OpenWrt (ubus)", () => {
       const r = router({ type: "openwrt", password: "pw" }, d.io);
       await r.list();
       d.expire();
-      expect((await r.list()).length).toBe(2);
+      expect((await r.list()).length).toBe(4);
     }
   });
 

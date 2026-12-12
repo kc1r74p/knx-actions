@@ -9,7 +9,7 @@
 // - Presence: inside home -> Presence.report(person) for keepFor; leaving home -> Presence.forget(person): away at
 //   once, unless another source sees them again.
 // Privacy: coordinates are never logged, never put into events (/trace, actions) and only shown on /status with
-// `coordinates: true`.
+// `coordinates: true` (distance and fix details: `distance: true`).
 
 import { distanceM } from "../feeds/aircraft";
 import { parseDuration, type OwnTracksConfig, type OwnTracksZone } from "../core/config";
@@ -220,7 +220,7 @@ export class OwnTracks {
     return this.people.get(person)?.distance;
   }
 
-  /** For /status: per person zones, distance, age of the last fix. Coordinates only with `coordinates: true`. */
+  /** For /status: per person the zones; distance, age, battery, accuracy only with `distance: true`, coordinates only with `coordinates: true`. */
   status() {
     const now = this.now();
     const people = [...new Set(Object.values(this.cfg.users))];
@@ -228,15 +228,16 @@ export class OwnTracks {
       people.map((p) => {
         const st = this.people.get(p);
         if (!st) return [p, { zones: [] }];
+        const details = this.cfg.distance === true;
         return [
           p,
           {
             zones: this.zonesNow(st),
-            device: st.device,
-            ...(st.distance !== undefined && { distance: st.distance }),
-            ...(st.tst !== undefined && { lastFix: new Date(st.tst).toISOString(), age: fmtDuration(Math.max(0, now - st.tst)) }),
-            ...(st.accuracy !== undefined && { accuracy: st.accuracy }),
-            ...(st.battery !== undefined && { battery: st.battery }),
+            ...(details && st.device !== undefined && { device: st.device }),
+            ...(details && st.distance !== undefined && { distance: st.distance }),
+            ...(details && st.tst !== undefined && { lastFix: new Date(st.tst).toISOString(), age: fmtDuration(Math.max(0, now - st.tst)) }),
+            ...(details && st.accuracy !== undefined && { accuracy: st.accuracy }),
+            ...(details && st.battery !== undefined && { battery: st.battery }),
             ...(this.cfg.coordinates === true && st.latitude !== undefined && { latitude: st.latitude, longitude: st.longitude }),
           },
         ];

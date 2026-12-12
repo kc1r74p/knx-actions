@@ -52,13 +52,13 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   `presence.routers` entry, own `every`; a failure re-reports the last list for `keepFor`, then `onFail: away` (age out) or
   `home` (report all MACs)). A new source calls `report()` from its own feed (`keep` = how long a person sighting counts,
   default `awayAfter`) and validates its config in the `presence` block. `forget(person, source)`: a source knows the person
-  left: every sighting up to now stops counting (also other sources' and the start grace), a later one counts again.
+  left: only that source's own report stops counting; other sources (Wi-Fi/router/ARP, start grace) age out normally (away takes up to `awayAfter`; a person without devices has no other source, so they're away at once).
   ARP is on by default only without routers and with at least one MAC. IO injected (`PresenceIO`, router factory) for tests.
 - `src/integrations/owntracks.ts` – `OwnTracks` (`presence.owntracks`): messages from MQTT (`onMqtt()`, `<topic>/<user>/<device>[/event]`,
   index.ts hands every message over; the bridge never logs payloads of `ownTracksTopics()`) or `POST /owntracks`
   (`handleOwnTracksHttp()`, Basic auth per user, reply `[]`). Per person: last fix (`tst` out-of-order and `acc` > `maxAccuracy`
   dropped), zones (config circles with hysteresis: leave only when the accuracy circle is outside; app regions via `transition`),
-  distance from home (`distanceM()` from `feeds/aircraft.ts`). Home zone → `Presence.report(keep: keepFor)`, leaving → `forget()`.
+  distance from home (`distanceM()` from `feeds/aircraft.ts`). Home zone → `Presence.report(keep: keepFor)`, leaving → `forget()`. `/status.owntracks`: zone names only; flags `distance`/`coordinates` (default false) add fix details.
   Emits `ZoneEvent` (no coordinates) → `RuleEngine.onZone()`: `zone` triggers (enter/leave; `distance` edges via `pollStep()`,
   per rule+person, first fix = baseline); `if.zone`/`if.distance` via `ctx.zones`/`ctx.distance`. Rebuilt with presence or `location`.
 - `src/integrations/routers.ts` – `RouterSource` (`list()` → connected `RouterClient[]`), `createRouter()` per `type`, injectable
