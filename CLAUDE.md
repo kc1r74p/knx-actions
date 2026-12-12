@@ -77,6 +77,9 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `src/core/hooks.ts` – incoming webhooks `POST /hooks/<name>` (`handleWebhook()`): per-hook token (Bearer or `?token=`,
   timing-safe; unknown hook = 401 too, empty metric label), JSON/form/text body ≤ 64 KB, 202 then `RuleEngine.onWebhook()`.
   Not to be confused with the outgoing `webhook` action (`actions.ts`, tests in `webhook.test.ts`).
+- `src/core/updates.ts` – `UpdateCheck`: daily GET of the repo's `tags.atom` (parsed with `feeds/rss.ts`), newest semver vs
+  `APP_VERSION` → `/status.release` (not `update`: a dict method in Jinja/HA templates), gauge `update_available`. Owned by
+  index.ts; `updates` is a restart field. Dev builds don't check.
 - `src/core/variables.ts` – `Variables` (house mode etc.): owned by index.ts (outlives reloads, `Shared.variables`), saved
   atomically to `STATE_PATH`; `set` action, `if.variable`, `RuleEngine.onVariable()`.
 - `src/monitors/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT
@@ -145,6 +148,11 @@ Examples: `feat(grid): add unstable state with per-region limits`, `fix(modbus):
 - `.github/workflows/ci.yml`: PRs run tests + typecheck + licenses + cli tests + helm lint + docker build; every push to `main` also releases: next version `X.Y.<patch+1>` (X.Y from package.json `version`, patch from the last `vX.Y.*` tag), multi-arch image and Helm chart to GHCR, then the git tag. Bump minor/major only via package.json.
 - Dependabot (`.github/dependabot.yml`: bun `/` and `/cli`, docker, github-actions) + the `automerge` job: green Dependabot PRs merge themselves; runtime-dependency majors are held for a human (`HOLD_RUNTIME_MAJORS`). A daily scheduled run releases untagged `main` (merges via `GITHUB_TOKEN` don't trigger workflows). The Bun version comes from the Dockerfile `FROM oven/bun:<x.y.z>-slim` (pinned so Dependabot can bump it); keep it pinned.
 - Claude: `claude-code-review.yml` reviews PRs (code-review plugin, `--comment`; skips Dependabot/fork PRs), `claude.yml` answers `@claude` mentions. Auth: `CLAUDE_CODE_OAUTH_TOKEN` secret + Claude GitHub App. Both follow this file.
+- Security: PR images are scanned with Trivy (fixable CRITICAL fails), the `scan` job scans the released `:latest` after
+  each release and daily → SARIF to code scanning. Third-party actions with a history of hijacked tags are pinned by
+  commit SHA (trivy-action). Releases: buildx SBOM + provenance, `actions/attest-build-provenance`. The Dockerfile runs
+  `apt-get upgrade` (Debian fixes). Compose/Helm run hardened (read-only rootfs, `cap_drop: ALL`, no-new-privileges,
+  uid 1000 + fsGroup); keep new features within that (write only to `/data` or `/tmp`).
 - `cleanup` job: keeps the newest `KEEP` (5) releases in GHCR. Image via `dataaxiom/ghcr-cleanup-action` (multi-arch aware; `actions/delete-package-versions` would count per-platform manifests as versions and can break kept images), chart via `actions/delete-package-versions`.
 - The image gets the version as build arg `VERSION` → env `APP_VERSION` (startup log, `/status`).
 

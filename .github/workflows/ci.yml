@@ -1,5 +1,5 @@
 # CI + release + dependency auto-merge. Hands-off by design:
-#   Pull requests:  tests, typecheck, license check, importer CLI, helm lint, Docker build (not pushed).
+#   Pull requests:  tests, typecheck, license check, importer CLI, helm lint, Docker build (not pushed) + Trivy scan.
 #   Dependabot PRs: merged automatically once all of that is green (see "automerge" for the policy).
 #   main (push, daily schedule, manual): if HEAD isn't released yet, release it:
 #     - git tag vX.Y.Z (X.Y from package.json "version", Z = next patch for that X.Y)
@@ -9,6 +9,10 @@
 #   auto-merged dependency updates are released by the next scheduled run (and main is re-tested daily).
 #   Bump major/minor by editing "version" in package.json (e.g. 0.2.0); patches count up by themselves.
 #   Bun version: taken from the Dockerfile base image (one place, bumped by Dependabot).
+#   Security: releases carry an SBOM + provenance (buildx) and a signed GitHub build attestation
+#   (gh attestation verify oci://ghcr.io/<owner>/knx-actions:<version> --owner <owner>); the "scan" job checks the
+#   released :latest image daily with Trivy and reports to the repo's Security tab (code scanning), so new CVEs in
+#   an image that runs for months show up there.
 
 name: ci
 
@@ -56,8 +60,31 @@ jobs:
         with:
           context: .
           push: false
+          load: true # into the runner's Docker, for the scan
+          tags: knx-actions:pr
           build-args: VERSION=pr-${{ github.event.number }}
           cache-from: type=gha
+      # report fixable HIGH/CRITICAL; only fixable CRITICAL fails the PR (a base image finding without a fix
+      # can't block every PR; the daily scan keeps showing it in the Security tab)
+      - name: vulnerability report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (pinned by commit: its tags were hijacked in 2026)
+        with:
+          image-ref: knx-actions:pr
+          version: v0.77.0
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: "0"
+      - name: vulnerability gate (fixable CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (pinned by commit: its tags were hijacked in 2026)
+        with:
+          image-ref: knx-actions:pr
+          version: v0.77.0
+          skip-setup-trivy: true
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "1"
 
   # Dependabot PRs merge themselves when test + build pass. Policy:
   #   patch/minor: always. major: GitHub Actions, Docker base image and dev dependencies too;
@@ -135,6 +162,8 @@ jobs:
     permissions:
       contents: write # push the version tag
       packages: write # push image + chart to ghcr.io
+      id-token: write # sign the build attestation (Sigstore, keyless)
+      attestations: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       SERIES: ${{ needs.version.outputs.series }}
@@ -155,10 +184,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: docker/build-push-action@v7
+        id: build
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          sbom: true # SPDX SBOM and build provenance as attestations in the image index
+          provenance: mode=max
           build-args: VERSION=${{ env.VERSION }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -170,6 +202,13 @@ jobs:
             ${{ steps.names.outputs.image }}:sha-${{ steps.names.outputs.short }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # signed statement "this image was built from this commit by this workflow", kept by GitHub (no extra registry tags)
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ steps.names.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
 
       - uses: azure/setup-helm@v5
       - name: helm chart
@@ -186,6 +225,35 @@ jobs:
           echo "### released v$VERSION" >> "$GITHUB_STEP_SUMMARY"
           echo "- image: \`${{ steps.names.outputs.image }}:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- chart: \`${{ steps.names.outputs.charts }}/knx-actions --version $VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Vulnerabilities of the released image: after a release and every day (new CVEs appear in old images too).
+  # Results go to the Security tab (code scanning, category "image"); fixed findings close themselves.
+  scan:
+    needs: [version, release]
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.release.result != 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+      - id: names
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/knx-actions:latest" >> "$GITHUB_OUTPUT"
+      - name: scan :latest
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (pinned by commit: its tags were hijacked in 2026)
+        with:
+          image-ref: ${{ steps.names.outputs.image }}
+          version: v0.77.0
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true # only what a rebuild or update can fix: a finding means "release a new image"
+          format: sarif
+          output: trivy.sarif
+          exit-code: "0"
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy.sarif
+          category: image
 
   # Housekeeping: GHCR keeps every version forever. After each successful release keep only the newest
   # KEEP releases of the image and the chart (git tags stay: they cost nothing and keep the history).

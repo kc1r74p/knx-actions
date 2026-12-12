@@ -34,6 +34,7 @@ export const rows: Row[] = [
       { title: "Poll errors (1h)", kind: "stat", queries: [{ expr: total1h("polls_total", 'result="error"') }] },
       { title: "Failed verifies (1h)", kind: "stat", queries: [{ expr: total1h("verify_total", 'result="failed"') }] },
       { title: "Dry run", kind: "stat", description: "1 = actions are only logged", queries: [{ expr: `max(${m("dry_run")})` }] },
+      { title: "Update available", kind: "stat", description: "1 = a newer release exists (see the latest label)", queries: [{ expr: `max by (latest) (${m("update_available")})`, legend: "{{latest}}" }] },
     ],
   },
   {

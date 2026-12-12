@@ -58,6 +58,11 @@ rest:
         icon: mdi:test-tube
         value_template: "{{ value_json.dryRun | default(false) }}"
 
+      - name: knx-actions update available           # newer release on GitHub (off with updates.check: false)
+        unique_id: knx_actions_update_available
+        device_class: update
+        value_template: "{{ value_json.release.available | default(false) if value_json.release is defined else false }}"
+
       - name: knx-actions grid up                  # only with a grid monitor (top-level grid)
         unique_id: knx_actions_grid_up
         device_class: power

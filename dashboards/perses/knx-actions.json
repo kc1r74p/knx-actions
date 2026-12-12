@@ -247,6 +247,39 @@
           ]
         }
       },
+      "r0p6": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Update available",
+            "description": "1 = a newer release exists (see the latest label)"
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last-number",
+              "format": {
+                "unit": "decimal"
+              },
+              "sparkline": {}
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (latest) (knx_actions_update_available{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{latest}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
       "r1p0": {
         "kind": "Panel",
         "spec": {
@@ -1244,55 +1277,64 @@
             {
               "x": 0,
               "y": 0,
-              "width": 4,
+              "width": 3,
               "height": 4,
               "content": {
                 "$ref": "#/spec/panels/r0p0"
               }
             },
             {
-              "x": 4,
+              "x": 3,
               "y": 0,
-              "width": 4,
+              "width": 3,
               "height": 4,
               "content": {
                 "$ref": "#/spec/panels/r0p1"
               }
             },
             {
-              "x": 8,
+              "x": 6,
               "y": 0,
-              "width": 4,
+              "width": 3,
               "height": 4,
               "content": {
                 "$ref": "#/spec/panels/r0p2"
               }
             },
             {
-              "x": 12,
+              "x": 9,
               "y": 0,
-              "width": 4,
+              "width": 3,
               "height": 4,
               "content": {
                 "$ref": "#/spec/panels/r0p3"
               }
             },
             {
-              "x": 16,
+              "x": 12,
               "y": 0,
-              "width": 4,
+              "width": 3,
               "height": 4,
               "content": {
                 "$ref": "#/spec/panels/r0p4"
               }
             },
             {
-              "x": 20,
+              "x": 15,
               "y": 0,
-              "width": 4,
+              "width": 3,
               "height": 4,
               "content": {
                 "$ref": "#/spec/panels/r0p5"
+              }
+            },
+            {
+              "x": 18,
+              "y": 0,
+              "width": 6,
+              "height": 4,
+              "content": {
+                "$ref": "#/spec/panels/r0p6"
               }
             }
           ]

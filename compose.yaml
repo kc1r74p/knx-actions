@@ -3,6 +3,11 @@ services:
     image: ghcr.io/kc1r74p/knx-actions:latest   # pin a version (e.g. :0.1) for fewer surprises
     build: .                                     # docker compose up --build: use your local checkout instead
     restart: unless-stopped
+    # hardening: the image only writes /data (and /tmp); it needs no Linux capabilities (no ICMP, no raw sockets)
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     # Required for Multicast (routing). Tunnelling uses NAT mode and should also work
     # without it (not yet verified on hardware) - see README "Networking note".
     network_mode: host         # presence (ARP) also works with a macvlan network: README "LAN requirement"

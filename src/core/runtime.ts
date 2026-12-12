@@ -68,7 +68,7 @@ export interface Shared {
 const j = (v: unknown) => JSON.stringify(v);
 
 /** Top-level fields a reload can't apply (the connections would have to be rebuilt): they need a restart. */
-export const RESTART_FIELDS = ["interfaces", "mqtt", "http"] as const;
+export const RESTART_FIELDS = ["interfaces", "mqtt", "http", "updates"] as const;
 
 export function restartNeeded(before: Config, after: Config): string[] {
   return RESTART_FIELDS.filter((k) => j(before[k]) !== j(after[k]));

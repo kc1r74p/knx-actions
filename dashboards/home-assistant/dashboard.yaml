@@ -23,6 +23,8 @@ views:
             name: Dry run
           - entity: binary_sensor.knx_actions_grid_up
             name: Grid
+          - entity: binary_sensor.knx_actions_update_available
+            name: Update
 
       - type: glance
         title: Rules
