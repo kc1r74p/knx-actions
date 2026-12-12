@@ -46,6 +46,8 @@ export class Pollers {
     private rules: Rule[],
     private onFire: (rule: Rule, ev: PollEvent) => void,
     private pollFn: (t: PollTrigger) => Promise<PollEvent> = poll,
+    /** Every polled value (the path field for http), fired or not: the history store records it. */
+    private onValue: (rule: Rule, value: unknown) => void = () => {},
   ) {}
 
   start() {
@@ -63,6 +65,7 @@ export class Pollers {
           state = step.state;
           Object.assign(st, { value: step.state.value, at: new Date().toISOString(), error: undefined });
           metrics.polls.inc({ rule: r.name, result: "ok" });
+          this.onValue(r, step.state.value);
           if (step.fire) this.onFire(r, ev);
         } catch (e) {
           st.error = (e as Error).message;

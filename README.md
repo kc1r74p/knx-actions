@@ -197,6 +197,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Combining conditions](#combining-conditions-any-not): `if.any` (or) and `if.not`
 - [Recent events](#recent-events-fired-seen): `if.seen` (motion within 10 minutes), `if.fired` (a rule ran recently)
 - [House mode (variables)](#house-mode-variables): `variables`, `set` action, `if.variable`, `variable` trigger (home, away, vacation, party, sleep)
+- [History](#history-recorded-values): `history` records values over time (SQLite), `if.history` (average of the last 24 h, warmer than yesterday)
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
 - [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
@@ -375,13 +376,14 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` aggregate | `gas` (2+), `interface`, `fn`: `min` | `max` | `avg` | `sum` | `count` (+ `match`), `value` / `above` / `below`, `for`. See [Aggregates](#aggregates-several-gas). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `history: [{ga | weather | space | ups | water | stock | poll, field?, window?, stat?, ago?, change?, above? | below?}]` ([history](#history-recorded-values)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
 | `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
+| `history` | `record` (list of `{ ga }` (address or name), `{ weather }`, `{ space }`, `{ ups, field }`, `{ water, field? }`, `{ stock, field? }`, `{ poll: <rule> }`), `retention` (`30d`), `raw` (keep every value this long, then averages; default: `retention`), `bucket` (`5m`). Saved next to `STATE_PATH`. See [History](#history-recorded-values). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
 | `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
@@ -730,6 +732,73 @@ rules:
   falls back to `default` on reload.
 - In a [dry run](#dry-run-and-trace), `set` is only logged (the variable keeps its value).
 - Publish the mode for other systems with an `mqtt` action in a `variable` rule (retained).
+
+### History (recorded values)
+
+knx-actions can record values over time in a small SQLite database (built into Bun, no extra service) and
+check them in rules: "the average of the last 24 hours", "warmer than this time yesterday", "the heating ran
+more than 6 hours today".
+
+```yaml
+history:
+  retention: 90d        # delete older values (default 30d)
+  raw: 7d               # keep every value 7 days, then only 5-minute averages (min/max/count kept)
+  bucket: 5m
+  record:
+    - { ga: 1/2/3 }                         # a GA (in groupAddresses: its DPT decodes the value)
+    - { ga: Living room temperature }       # or the name of a groupAddresses entry
+    - { ga: 3/1/1 }                         # a switch: on/off is stored as 1/0
+    - { weather: temperature }              # a weather / space field
+    - { ups: main, field: battery.charge }  # a UPS, water gauge or stock value
+    - { poll: PV power }                    # every value of an http/modbus trigger rule
+
+rules:
+  - name: Cold week -> start the heating season early
+    when: { type: schedule, at: "07:00" }
+    if:
+      history:
+        - { weather: temperature, window: 72h, stat: avg, below: 12 }
+    then:
+      - { action: write, ga: 3/0/1, value: true }
+
+  - name: Living room much warmer than yesterday at this time -> notify
+    when: { type: schedule, every: 30m }
+    if:
+      history:
+        - { ga: 1/2/3, ago: 24h, change: true, above: 3 }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Living room 3 °C warmer than yesterday" }
+
+  - name: Heating ran more than 6 h today -> log
+    when: { type: schedule, at: "22:00" }
+    if:
+      history:
+        - { ga: 3/1/1, window: 22h, stat: avg, above: 0.27 }   # on 27 % of the time
+    then:
+      - { action: log, message: "heating on for more than 6 hours" }
+```
+
+| `if.history` field | Meaning |
+| --- | --- |
+| source | One of `ga`, `weather`, `space`, `ups` + `field`, `water` (+ `field`), `stock` (+ `field`), `poll` (a rule name), as in `record`. It must be recorded. |
+| `window` | The statistic over that span, like `24h`. Without: the value at that time. |
+| `stat` | `avg` (default; time-weighted: each value holds until the next), `mean` (plain average of the values), `min`, `max`, `sum`, `count`, `first`, `last`, `delta` (last - first, e.g. a meter's consumption). |
+| `ago` | Shift back: the window ends (or the value is taken) that long ago, e.g. `ago: 24h` = same time yesterday. |
+| `change` | With `ago`: compare now with `ago` earlier (now minus then); with a `window`, the statistic of both windows. |
+| `above` / `below` | The comparison. Nothing recorded (yet) = unknown: doesn't hold. |
+
+- Saved to `history.db` next to `STATE_PATH` (in the image `/data/history.db`), or `HISTORY_PATH`. Mount `/data`
+  as a volume, like for the [variables](#house-mode-variables). With `STATE_PATH=""` the history stays in memory.
+- Values are written once a second in one transaction, so a busy bus doesn't wear out an SD card; old ones are
+  downsampled and deleted hourly. Only numbers and true/false (1/0) are recorded.
+- A damaged database file is moved aside (`history.db.corrupt-<time>`) and a new one started; a file that can't
+  be opened at all leaves the history in memory. Errors are logged and counted (`knx_actions_history_errors_total`),
+  rules keep running.
+- GAs are recorded from the bus (writes and responses) and from knx-actions' own writes. Renaming a GA in
+  `groupAddresses` keeps its history (stored by address).
+- `GET /history` lists the recorded keys and the row count; `GET /history?key=ga:1/2/3&window=24h&bucket=1h` gives
+  the statistics of the window and averages per bucket. Keys: `ga:1/2/3`, `weather:temperature`, `space:kp`,
+  `ups:main:battery.charge`, `water:rhine:level`, `stock:dax:price`, `poll:<rule>`.
 
 ### Energy counters and durations
 
@@ -3386,6 +3455,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 - `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
+- `GET /history` – recorded keys and row count; `?key=ga:1/2/3&window=24h&bucket=1h`: statistics and averages per bucket ([history](#history-recorded-values))
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](#incoming-webhooks))
 - `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items or departures to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
@@ -3431,6 +3501,9 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_warning_fetches_total` | `source`, `result` | warning fetches per source |
 | `knx_actions_mcp_calls_total` | `tool`, `result` | [MCP](#ai-assistants-mcp) tool calls, `result="ok"\|"error"\|"unauthorized"` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
+| `knx_actions_history_writes_total` | `result` | values written to the [history](#history-recorded-values), `result="ok"\|"error"` |
+| `knx_actions_history_errors_total` | `op` | history store failures, `op="open"\|"write"\|"read"\|"prune"` |
+| `knx_actions_history_rows` | | gauge, rows in the history store (only with `history`) |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_update_available` | `current`, `latest` | gauge, 1 when a newer release exists ([update check](#security-and-updates)) |
 | `knx_actions_start_time_seconds` | | gauge |
@@ -3448,7 +3521,7 @@ built on the metrics above. Rows: overview (uptime, rules fired, action/poll/ver
 rules (fired, skipped/canceled, cooldown left), actions (by type and result, verified writes), connections (KNX/MQTT
 connected, telegrams, MQTT messages), polls and feeds (http/modbus polls per rule, failed feed fetches), house and
 grid (grid, power limit, UPS, presence, monitors, price, renewable share), outside (warnings, Kp, aircraft), system
-(config reloads, MCP calls, variable saves). Panels of features you don't use stay empty.
+(config reloads, MCP calls, variable saves, history writes and rows). Panels of features you don't use stay empty.
 
 Prometheus has to scrape knx-actions first (`/metrics`, e.g. `scrape_interval: 30s`). Both dashboards have
 `job` and `instance` variables (default: all).
@@ -3493,6 +3566,7 @@ a package (REST integration, polled every 30 s) and a dashboard made of core car
 | `KNX_LOGLEVEL` | `error` | knxultimate internal logs |
 | `DRY_RUN` | | `true`: [dry run](#dry-run-and-trace) regardless of the config |
 | `STATE_PATH` | `./data/state.json` (image: `/data/state.json`) | where [variables](#house-mode-variables) are saved; empty: memory only |
+| `HISTORY_PATH` | `history.db` next to `STATE_PATH` | the [history](#history-recorded-values) database; memory only when `STATE_PATH` is empty |
 | `CONFIG_WATCH` | `true` | `false`: don't watch the config file ([reload](#config-reload) with `SIGHUP` only) |
 
 ## Deploy

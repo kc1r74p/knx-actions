@@ -90,6 +90,18 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   index.ts; `updates` is a restart field. Dev builds don't check.
 - `src/core/variables.ts` – `Variables` (house mode etc.): owned by index.ts (outlives reloads, `Shared.variables`), saved
   atomically to `STATE_PATH`; `set` action, `if.variable`, `RuleEngine.onVariable()`.
+- `src/core/history.ts` – `History` (top-level `history`): values over time in `bun:sqlite`, owned by index.ts (outlives
+  reloads, `Shared.history`), file `HISTORY_PATH` or `history.db` next to `STATE_PATH` (`:memory:` in tests / when
+  unusable; a damaged file is moved aside). Fed by `KnxHub.onValue` (bus + own writes), feed callbacks in runtime.ts
+  (`onValues`) and `Pollers` (`onPoll`, every polled value). Writes queued, flushed per second in one transaction
+  (queries flush first); hourly `prune()` folds rows older than `raw` into `bucket` averages, deletes past `retention`.
+  Read API (epoch ms): `stats(key, from, to)` (count/sum/mean, time-weighted `avg`, min/max/first/last/delta),
+  `valueAt(key, at)`, `points(key, from, to)`, `series(key, from, to, bucketMs)`; `record(key, value, at?)` for any
+  key; `getModel(name)`/`setModel(name, json)` for learned parameters. Keys via `historyKey()` (`ga:1/2/3`,
+  `weather:<f>`, `poll:<rule>`, ...). Pure parts in `src/operators/history.ts` (`summarize()`, `historyValue()` for
+  `if.history`, reached through `ActionContext.history`). Errors never throw: logged once, `history_errors_total`.
+  Statements are prepared and finalized by hand (`Database.transaction()`/`query()` keep the file locked on Windows).
+  `GET /history` in index.ts.
 - `src/monitors/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT
   before the engine; `RuleEngine.onLimit()` (start/end cancel each other), `if.limited`. No EEBus (SHIP needs client certs).
 - `src/core/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `operators/conditions.ts` (`conditionsMet` = no failure).

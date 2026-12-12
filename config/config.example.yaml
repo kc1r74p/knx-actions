@@ -134,6 +134,16 @@ ups:
 variables:
   mode: { values: [home, away, vacation, party, sleep], default: home }
 
+# Optional: record values over time (SQLite, history.db next to STATE_PATH) for if.history
+# ("average of the last 24 h", "warmer than this time yesterday"). GET /history shows what is stored.
+history:
+  record:
+    - { ga: Living room temperature }   # a GA address or the name of a groupAddresses entry
+    - { weather: temperature }          # also: space, { ups, field }, { water }, { stock }, { poll: <rule> }
+  retention: 30d                        # delete older values
+  raw: 7d                               # keep every value 7 days, then 5-minute averages (min/max kept)
+  # bucket: 5m
+
 # Optional: river/lake gauges for "water" triggers / if.water (level in cm).
 water:
   gauges:
@@ -263,6 +273,12 @@ rules:
     if: { aggregate: [{ gas: [2/1/1, 2/1/5], fn: min, below: 18 }] }   # unknown values are left out
     then:
       - { action: log, message: "a room is below 18 °C" }
+
+  - name: Living room 3 degrees warmer than this time yesterday - log it
+    when: { type: schedule, every: 1h }
+    if: { history: [{ ga: 2/1/1, ago: 24h, change: true, above: 3 }] }   # or window: 24h, stat: avg|min|max|delta|...
+    then:
+      - { action: log, message: "living room is much warmer than yesterday" }
 
   - name: Staircase light for 3 minutes
     when: { type: telegram, ga: 1/2/1, value: true }

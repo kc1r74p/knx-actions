@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"updates":{"ref":"UpdatesConfig"},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"updates":{"ref":"UpdatesConfig"},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -326,6 +326,30 @@ export const DEFS: Record<string, KeyNode> = {
    "limit": null,
    "timeout": null,
    "failsafe": null
+  }
+ },
+ "HistoryConfig": {
+  "keys": {
+   "record": {
+    "items": {
+     "ref": "HistorySource"
+    }
+   },
+   "retention": null,
+   "raw": null,
+   "bucket": null
+  }
+ },
+ "HistorySource": {
+  "keys": {
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
   }
  },
  "UpdatesConfig": {
@@ -977,6 +1001,11 @@ export const DEFS: Record<string, KeyNode> = {
      "ref": "SeenCondition"
     }
    },
+   "history": {
+    "items": {
+     "ref": "HistoryCondition"
+    }
+   },
    "any": {
     "items": {
      "ref": "Conditions"
@@ -1052,6 +1081,24 @@ export const DEFS: Record<string, KeyNode> = {
    "path": null,
    "value": null,
    "within": null
+  }
+ },
+ "HistoryCondition": {
+  "keys": {
+   "window": null,
+   "stat": null,
+   "ago": null,
+   "change": null,
+   "above": null,
+   "below": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
   }
  },
  "Action": {

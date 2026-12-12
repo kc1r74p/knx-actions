@@ -11,6 +11,7 @@ import type { PublishOptions } from "../integrations/mqtt";
 import type { PriceSlot } from "../feeds/prices";
 import type { Warning } from "../feeds/warnings";
 import type { Occurrence } from "../feeds/calendar";
+import type { HistoryCondition } from "../operators/history";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -51,6 +52,8 @@ export interface ActionContext {
   reachable?(monitor: string): boolean | undefined;
   /** The grid operator's power limit is active (if.limited); undefined while unknown or not configured. */
   limited?(): boolean | undefined;
+  /** The value an if.history condition compares (operators/history.ts historyValue); undefined when unknown. */
+  history?(c: HistoryCondition, now: Date): number | undefined;
   /** Current value of a variable (if.variable); undefined when unset. */
   variable?(name: string): unknown;
   /** Set a variable (set action); throws when the value isn't allowed. */

@@ -185,6 +185,7 @@ export class RuleEngine {
         source: (k, n, f) => this.ctx.source?.(k, n, f),
         publicHoliday: (d) => this.ctx.publicHoliday?.(d),
         schoolHoliday: (d) => this.ctx.schoolHoliday?.(d),
+        history: (h) => this.ctx.history?.(h, now),
       },
     );
   }
