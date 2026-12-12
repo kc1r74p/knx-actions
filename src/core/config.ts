@@ -730,7 +730,7 @@ export interface RouterConfig {
   site?: string; // unifi: site name or internal reference, default "default"
   every?: string; // poll interval, default "30s", at least "10s"
   keepFor?: string; // while the router fails, its last list still counts this long; default "5m"
-  leases?: boolean; // openwrt: also count devices with a DHCP lease (wired ones), default true
+  leases?: boolean; // openwrt: also count devices with a DHCP lease (wired ones), default false
   onFail?: "away" | "home"; // after keepFor: devices age out (away, default) or everyone counts as home
 }
 

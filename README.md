@@ -1092,7 +1092,7 @@ presence:
 | `unifi` | Integration API (`/proxy/network/integration/v1/sites/{site}/clients`), header `X-API-KEY` | `apiKey` (UniFi Network → Settings → Control Plane → Integrations), `site` (`default`, or its name) | connected clients |
 | `unifi` (older) | web UI API (`/api/auth/login`, `stat/sta`; self-hosted controllers: `/api/login`, host `https://host:8443`) | `user` + `password` of a local admin (read-only is enough) | connected stations |
 | `glinet` | firmware 4.x JSON-RPC (`/rpc`: `challenge`, `login`, `clients.get_list`) | `password` of the web admin (`user` `root`) | clients marked online |
-| `openwrt` | ubus over HTTP (`/ubus`: `session.login`, `iwinfo.assoclist`, `luci-rpc.getDHCPLeases`, names from `luci-rpc.getHostHints`), needs LuCI | `password` (`user` `root`, or a user with rights for `iwinfo` and `luci-rpc`) | Wi-Fi clients associated now, plus devices with a DHCP lease (wired ones; `leases: false` = Wi-Fi only) |
+| `openwrt` | ubus over HTTP (`/ubus`: `session.login`, `iwinfo.assoclist`, `luci-rpc.getDHCPLeases`, names from `luci-rpc.getHostHints`), needs LuCI | `password` (`user` `root`, or a user with rights for `iwinfo` and `luci-rpc`) | Wi-Fi clients associated now, plus, with `leases: true`, devices with a DHCP lease (wired ones) |
 | `pfsense` | [pfREST](https://pfrest.org) package (`GET /api/v2/diagnostics/arp_table`), header `X-API-Key` | `apiKey` (enable "API Key" authentication in the package settings) | ARP entries |
 | `opnsense` | built-in API (`GET /api/diagnostics/interface/get_arp`), Basic auth | `apiKey` + `apiSecret` (System → Access → Users → API keys; privilege "Diagnostics: ARP Table") | ARP entries not expired |
 
@@ -1110,8 +1110,8 @@ presence:
   (pfSense: up to 20 minutes): leaving shows up later than with an access point. Several access points: list
   each one; a device seen by any of them counts.
 - OpenWrt DHCP leases outlive a device by up to the lease time (often 12 h), so a wired device looks home that
-  long after it left. Use `leases: false` if you only want Wi-Fi presence, and shorten the lease time for
-  devices you track. Without rights for `luci-rpc getDHCPLeases` only Wi-Fi clients are seen.
+  long after it left. That is why `leases` is off by default: set `leases: true` to see wired devices, and shorten the lease
+  time for devices you track. Without rights for `luci-rpc getDHCPLeases` only Wi-Fi clients are seen.
 - Use a separate user or key with as few rights as possible. Credentials go in `${VAR}`.
 - Tested against fake devices built from the vendors' documentation, not yet on every brand's hardware: please
   report what your router answers when something doesn't match.
