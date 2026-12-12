@@ -430,6 +430,7 @@ export interface AnomalyTrigger extends AnomalySpec {
   type: "anomaly";
   for?: string; // the anomaly must last this long (checked each minute)
   event?: "start" | "end"; // default start
+  immediate?: boolean; // an anomaly already going on at the first check (start/reload) fires right away (default: baseline)
 }
 
 export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "face", "package", "visitor", "line", "intrusion", "tamper", "input"] as const;
@@ -2090,6 +2091,7 @@ export function validate(cfg: Config): Config {
       checkAnomaly(w, `${where}: anomaly trigger`);
       if (w.for !== undefined && !((parseDuration(w.for) ?? 0) >= 60_000)) errs.push(`${where}: anomaly for must be a duration of at least 1m, like "15m" (checked each minute)`);
       if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: anomaly event must be start or end`);
+      if (w.immediate !== undefined && typeof w.immediate !== "boolean") errs.push(`${where}: anomaly immediate must be true or false`);
     }
     if (r.when?.type === "onvif") {
       const w = r.when;

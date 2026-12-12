@@ -170,6 +170,23 @@ describe("anomaly trigger and if.anomaly", () => {
     expect(out).toMatchObject([{ event: "end", value: 200 }]);
   });
 
+  test("immediate: unusual at the first check fires right away (after for), once", async () => {
+    const odd: AnomalyReading = { ...base(), value: 900, deviation: 700, sigmas: 70 };
+    const { e, out } = engine({ immediate: true }, () => odd);
+    await e.onTick(new Date(day(15, 3, 0)));
+    expect(out).toMatchObject([{ event: "start", value: 900 }]);
+    await e.onTick(new Date(day(15, 3, 1)));
+    expect(out).toHaveLength(1);
+    const late = engine({ immediate: true, for: "10m" }, () => odd);
+    await late.e.onTick(new Date(day(15, 3, 0)));
+    expect(late.out).toHaveLength(0);
+    await late.e.onTick(new Date(day(15, 3, 10)));
+    expect(late.out).toHaveLength(1);
+    const normal = engine({ immediate: true }, () => base());
+    await normal.e.onTick(new Date(day(15, 3, 0)));
+    expect(normal.out).toHaveLength(0);
+  });
+
   test("learning: never fires", async () => {
     const { e, out } = engine({}, () => ({ ...base(), value: 900, deviation: 700, sigmas: 70, days: 2, armed: false }));
     await e.onTick(new Date(day(15, 3, 0)));
@@ -232,6 +249,7 @@ describe("anomaly trigger and if.anomaly", () => {
     expect(() => validate(cfg({ ga: "4/1/1", learn: "14d", weekend: true, samples: 5 }))).toThrow(/has 4 weekend days/);
     expect(() => validate(cfg({ ga: "4/1/1", samples: 1.5 }))).toThrow(/samples must be a whole number/);
     expect(() => validate(cfg({ ga: "4/1/1", for: "10s" }))).toThrow(/for must be a duration of at least 1m/);
+    expect(() => validate(cfg({ ga: "4/1/1", immediate: "yes" }))).toThrow(/anomaly immediate must be true or false/);
     expect(() => validate(cfg({ ga: "4/1/1", event: "change" }))).toThrow(/anomaly event must be start or end/);
     expect(() => validate(cfg({ ga: "4/1/1", above: 3 }))).toThrow(/above/); // unknown field
     expect(() => validate(cfg({ ga: "4/1/1" }, { ga: "4/1/1", for: "10m" }))).toThrow(/for/); // no for on the condition

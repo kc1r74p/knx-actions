@@ -532,7 +532,7 @@ export class RuleEngine {
       const rd = this.ctx.anomaly?.(w, now);
       if (!rd) continue; // nothing recorded lately: keep the state
       const inside = isAnomalous(w, rd);
-      const st = this.anomalyRuns.get(r.name);
+      let st = this.anomalyRuns.get(r.name);
       const ev = (event: "start" | "end"): AnomalyEvent => ({
         kind: "anomaly",
         event,
@@ -544,10 +544,12 @@ export class RuleEngine {
         days: rd.days,
       });
       if (!st) {
-        this.anomalyRuns.set(r.name, { inside, ...(inside && { since: t, done: true }), armed: rd.armed });
+        const now1 = inside && w.immediate; // unusual at the first check and asked to fire anyway
+        this.anomalyRuns.set(r.name, { inside, ...(inside && { since: t, done: !now1, started: false }), armed: rd.armed });
         if (!rd.armed) this.note(r, `learning: ${rd.days} day(s) of data for this hour`, ev("start"));
-        else if (inside) this.note(r, "baseline: unusual already (fires after it was normal again)", ev("start"));
-        continue;
+        else if (inside && !now1) this.note(r, "baseline: unusual already (fires after it was normal again)", ev("start"));
+        if (!now1) continue;
+        st = this.anomalyRuns.get(r.name)!;
       }
       if (rd.armed !== st.armed) this.note(r, rd.armed ? `armed: learned ${rd.days} days for this hour` : `learning: ${rd.days} day(s) of data for this hour`, ev("start"));
       st.armed = rd.armed;

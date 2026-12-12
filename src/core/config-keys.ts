@@ -481,6 +481,7 @@ export const DEFS: Record<string, KeyNode> = {
    "type": null,
    "for": null,
    "event": null,
+   "immediate": null,
    "direction": null,
    "sigma": null,
    "factor": null,
