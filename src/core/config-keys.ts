@@ -337,7 +337,8 @@ export const DEFS: Record<string, KeyNode> = {
    },
    "retention": null,
    "raw": null,
-   "bucket": null
+   "bucket": null,
+   "token": null
   }
  },
  "HistorySource": {
