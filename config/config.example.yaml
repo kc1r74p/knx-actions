@@ -174,6 +174,7 @@ mail:
     user: alerts@example.com                 # login for smtp and imap (smtp/imap can set their own user/password)
     password: "${MAIL_PASSWORD}"
     from: "House <alerts@example.com>"        # default: user
+    # ca: /config/mail-ca.pem                 # PEM file of a private CA / self-signed certificate (also allowed in smtp/imap); certificates are always verified
     smtp: { host: smtp.example.com, port: 465 }   # tls: implicit (465, default) | starttls (587) | none (local relay, no password)
     imap: { host: imap.example.com }              # port 993; idle: false polls instead, every: 1m (default)
 

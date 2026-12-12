@@ -1,5 +1,9 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createServer, type Server, type Socket } from "node:net";
+import { resolveServer } from "./mail";
 import { MailFeed, mutf7, parseFetch, parseImap, watchedMailboxes, type MailFollowUp, type MailMessage } from "./imap";
 import { RuleEngine } from "../core/engine";
 import { validate, type MailAccountConfig, type Rule } from "../core/config";
@@ -226,5 +230,36 @@ describe("mail rules", () => {
     expect(v({ type: "mail", moveTo: "INBOX" })).toThrow(/watched mailbox itself/);
     expect(v({ type: "mail" }, { mail: { ...mail, two: { user: "t@example.com", password: "p", imap: { host: "h" } } } })).toThrow(/needs "account": one of home, two/);
     expect(v({ type: "mail" }, { mail: { home: { user: "u", imap: { host: "h", every: "1s" } } } })).toThrow(/every must be a duration of at least 10s/);
+  });
+});
+
+describe("mail ca option", () => {
+  const dir = mkdtempSync(join(tmpdir(), "knx-ca-"));
+  const pem = join(dir, "ca.pem");
+  // public test certificate text is not needed: only the "BEGIN CERTIFICATE" marker is checked at startup
+  writeFileSync(pem, "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n");
+  const base = { mail: { home: { user: "a@example.com", password: "x", imap: { host: "imap.example.com" } } } };
+  const errs = (mail: unknown): string[] => {
+    try {
+      validate({ interfaces: [], rules: [], ...base, mail } as never);
+      return [];
+    } catch (e) {
+      return (e as Error).message.split("\n").filter((l) => l.includes(".ca"));
+    }
+  };
+
+  test("resolveServer passes the CA on; the server one wins; no ca = defaults", () => {
+    const acc = { user: "a@b.c", ca: pem, imap: { host: "h" }, smtp: { host: "h", ca: pem } } as MailAccountConfig;
+    expect(resolveServer(acc, acc.imap!, "imap").tlsOptions?.ca).toBeDefined();
+    expect(resolveServer({ imap: { host: "h" } } as MailAccountConfig, { host: "h" }, "imap").tlsOptions).toBeUndefined();
+    expect(JSON.stringify(resolveServer(acc, acc.smtp!, "smtp").tlsOptions)).not.toContain("rejectUnauthorized");
+  });
+  test("validate: readable PEM file required, per account and per server", () => {
+    expect(errs({ home: { ...base.mail.home, ca: pem } })).toEqual([]);
+    expect(errs({ home: { ...base.mail.home, imap: { host: "h", ca: pem } } })).toEqual([]);
+    expect(errs({ home: { ...base.mail.home, ca: join(dir, "missing.pem") } })[0]).toContain("can't be read");
+    expect(errs({ home: { ...base.mail.home, imap: { host: "h", ca: 5 } } })[0]).toContain("path of a PEM file");
+    writeFileSync(join(dir, "bad.pem"), "nope");
+    expect(errs({ home: { ...base.mail.home, ca: join(dir, "bad.pem") } })[0]).toContain("no PEM certificate");
   });
 });

@@ -391,7 +391,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
 | `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
-| `mail` | name → `user`, `password`, `from`, `smtp` and/or `imap` (`host`, `port`, `tls`: `implicit` \| `starttls` \| `none`, `user?`, `password?`, `timeout` (`30s`); imap also `idle` (`true`), `every` (`1m`)): accounts for `email` actions and `mail` triggers. See [Email](#email-smtp-imap). |
+| `mail` | name → `user`, `password`, `from`, `ca?`, `smtp` and/or `imap` (`host`, `port`, `tls`: `implicit` \| `starttls` \| `none`, `user?`, `password?`, `ca?`, `timeout` (`30s`); imap also `idle` (`true`), `every` (`1m`)): accounts for `email` actions and `mail` triggers. See [Email](#email-smtp-imap). |
 | `rss` | name → `{ url, every }` (`15m`, at least `5m`): RSS 2.0 or Atom. See [News feeds](#news-feeds-rss-atom). |
 | `onvif` | name → `{ host, port?, user?, password?, path? }` (port `80`, path `/onvif/device_service`): ONVIF devices whose events `onvif` triggers use. See [ONVIF events](#onvif-events). |
 | `departures` | `provider` (`motis`, default, or `hafas`), `url` (default Transitous; required for hafas), `every` (`2m`, at least `1m`), `stops` (name → `{ stop, line?, direction?, walk? }`). See [Departures](#public-transport-departures). |
@@ -2323,8 +2323,10 @@ rules:
 
 - Accounts: `smtp` (for `email` actions) and/or `imap` (for `mail` triggers). `tls`: `implicit` (default; ports
   465/993), `starttls` (587/143) or `none` (only for a local relay without a password: a password over `none` is
-  refused). The port follows `tls` and the other way round. Certificates are checked. `smtp`/`imap` can set their
-  own `user` and `password`; `timeout` per command (`30s`).
+  refused). The port follows `tls` and the other way round. Certificates are always checked (there is no switch to
+  turn that off). `smtp`/`imap` can set their own `user` and `password`; `ca` is the path of a PEM file with the CA
+  that signed the server certificate (private CA or self-signed certificate: use that certificate itself). Set it on
+  the account or per `smtp`/`imap`; the file must be readable at startup. With `ca` only that CA is trusted; `timeout` per command (`30s`).
 - `email`: `to` is an address, a list, or comma-separated (`{{placeholders}}` allowed), `subject`, `body` (plain
   text), `account` (needed when more than one account has `smtp`). Sent as UTF-8 text (quoted-printable), with
   Date and Message-ID; one connection per mail, AUTH PLAIN or LOGIN. A dry run logs the recipients and subject.

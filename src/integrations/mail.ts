@@ -2,6 +2,7 @@
 // the MIME bits: RFC 2047 encoded words, quoted-printable, base64, charsets, addresses, a small body decoder
 // (multipart: the first text/plain part, else text/html without tags). Hand-written, no mail library.
 
+import { readFileSync } from "node:fs";
 import { connect as netConnect, isIP, type Socket } from "node:net";
 import { connect as tlsConnect, type ConnectionOptions } from "node:tls";
 import type { MailAccountConfig, MailServerConfig } from "../core/config";
@@ -29,7 +30,8 @@ export function resolveServer(acc: MailAccountConfig, s: MailServerConfig, kind:
   const port = s.port ?? (tls === "implicit" ? implicitPort : tls === "starttls" ? plainPort : kind === "smtp" ? 25 : 143);
   const user = s.user ?? acc.user;
   const password = s.password ?? acc.password;
-  return { host: s.host, port, tls, ...(user !== undefined && { user }), ...(password !== undefined && { password }), timeoutMs: parseDuration(s.timeout ?? "30s")! };
+  const ca = s.ca ?? acc.ca; // a PEM file; verification stays on, the file only says whom to trust
+  return { host: s.host, port, tls, ...(ca !== undefined && { tlsOptions: { ca: readFileSync(ca) } }), ...(user !== undefined && { user }), ...(password !== undefined && { password }), timeoutMs: parseDuration(s.timeout ?? "30s")! };
 }
 
 export class TimeoutError extends Error {}

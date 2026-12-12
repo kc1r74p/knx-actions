@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../operators/sun";
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
@@ -852,6 +852,18 @@ export interface OnvifConfig {
   path?: string; // device service, default "/onvif/device_service"
 }
 
+/** Why a `ca` file can't be used (null = fine): must be a readable PEM file with a certificate. */
+export function caFileError(path: unknown): string | null {
+  if (typeof path !== "string" || !path.trim()) return "must be the path of a PEM file";
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    return `file "${path}" can't be read (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`;
+  }
+  return text.includes("-----BEGIN CERTIFICATE-----") ? null : `file "${path}" has no PEM certificate (-----BEGIN CERTIFICATE-----)`;
+}
+
 /** A mail server (smtp or imap section of a mail account). */
 export interface MailServerConfig {
   host: string;
@@ -860,6 +872,7 @@ export interface MailServerConfig {
   user?: string; // instead of the account's user
   password?: string; // use ${VAR}
   timeout?: string; // per command, default "30s"
+  ca?: string; // PEM file of the CA that signed the server certificate (private CA / self-signed); instead of the account's ca
 }
 
 export interface ImapServerConfig extends MailServerConfig {
@@ -872,6 +885,7 @@ export interface MailAccountConfig {
   user?: string; // login for smtp and imap, usually the address
   password?: string; // use ${VAR}
   from?: string; // sender, "KNX <alerts@example.com>"; default user
+  ca?: string; // PEM file of a private CA for smtp and imap; certificates are always verified
   smtp?: MailServerConfig;
   imap?: ImapServerConfig;
 }
@@ -1478,6 +1492,10 @@ export function validate(cfg: Config): Config {
           errs.push(`${where} must be a mapping with smtp and/or imap`);
           continue;
         }
+        if (a.ca !== undefined) {
+          const e = caFileError(a.ca);
+          if (e) errs.push(`${where}.ca ${e}`);
+        }
         if (!isMap(a.smtp) && !isMap(a.imap)) errs.push(`${where} needs smtp (for the email action) and/or imap (for mail triggers), like smtp: { host: smtp.example.com }`);
         if (a.user !== undefined && typeof a.user !== "string") errs.push(`${where}.user must be text`);
         if (a.password !== undefined && typeof a.password !== "string") errs.push(`${where}.password must be text; use "\${VAR}"`);
@@ -1498,6 +1516,10 @@ export function validate(cfg: Config): Config {
           if (sv.user !== undefined && typeof sv.user !== "string") errs.push(`${at}.user must be text`);
           if (sv.password !== undefined && typeof sv.password !== "string") errs.push(`${at}.password must be text; use "\${VAR}"`);
           if (sv.timeout !== undefined && !((parseDuration(sv.timeout) ?? 0) >= 1000)) errs.push(`${at}.timeout must be a duration like "30s"`);
+          if (sv.ca !== undefined) {
+            const e = caFileError(sv.ca);
+            if (e) errs.push(`${at}.ca ${e}`);
+          }
           const password = sv.password ?? a.password;
           const user = sv.user ?? a.user;
           if (password !== undefined && user === undefined) errs.push(`${at}: password without user`);

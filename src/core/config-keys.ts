@@ -252,6 +252,7 @@ export const DEFS: Record<string, KeyNode> = {
    "user": null,
    "password": null,
    "from": null,
+   "ca": null,
    "smtp": {
     "ref": "MailServerConfig"
    },
@@ -267,7 +268,8 @@ export const DEFS: Record<string, KeyNode> = {
    "tls": null,
    "user": null,
    "password": null,
-   "timeout": null
+   "timeout": null,
+   "ca": null
   }
  },
  "ImapServerConfig": {
@@ -279,7 +281,8 @@ export const DEFS: Record<string, KeyNode> = {
    "tls": null,
    "user": null,
    "password": null,
-   "timeout": null
+   "timeout": null,
+   "ca": null
   }
  },
  "WaterConfig": {
