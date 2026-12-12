@@ -24,6 +24,8 @@ import { StockFeed } from "../feeds/stocks";
 import { RssFeed } from "../feeds/rss";
 import { DepartureFeed } from "../feeds/departures";
 import { OnvifFeed } from "../integrations/onvif";
+import { MailFeed } from "../integrations/imap";
+import { sendMail } from "../integrations/smtp";
 import type { Variables } from "./variables";
 import { PowerLimit } from "../monitors/powerlimit";
 import { Appliances } from "../monitors/appliance";
@@ -52,6 +54,7 @@ export interface Runtime {
   rss?: RssFeed;
   departures?: DepartureFeed;
   onvif?: OnvifFeed;
+  mail?: MailFeed;
   powerLimit?: PowerLimit;
   appliances?: Appliances;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
@@ -184,6 +187,10 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const onvif = keepOrMake(prev?.onvif, !!cfg.onvif, same("onvif"), () => new OnvifFeed(cfg.onvif!, (ev) => void shared.current().onOnvif(ev)));
 
+  // one connection per watched account + mailbox: kept while accounts and watched mailboxes stay the same
+  const mailFeed = cfg.mail ? new MailFeed(cfg.mail, cfg.rules, (m) => shared.current().onMail(m)) : undefined;
+  const mail = keepOrMake(prev?.mail, !!mailFeed?.watches.length, prev?.mail?.key === mailFeed?.key, () => mailFeed!);
+
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
   // appliances: a changed config builds a new set, but unchanged appliances keep their state (a run, a done waiting)
@@ -229,6 +236,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
       kind === "ups" ? ups?.values.get(name)?.[field] : kind === "stock" ? stocks?.quotes.get(name)?.[field as "price"] : water?.readings.get(name)?.[field as "level"],
     publicHoliday: (day) => holidays?.publicHoliday(day),
     schoolHoliday: (day) => holidays?.schoolHoliday(day),
+    sendMail: (account, m) => sendMail(cfg.mail, account, m),
     dryRun: cfg.dryRun === true,
   };
 
@@ -244,5 +252,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, powerLimit, appliances, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, mail, powerLimit, appliances, fresh };
 }

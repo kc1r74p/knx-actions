@@ -93,6 +93,9 @@ gauge("warnings_active", "Active official warnings by severity (top-level warnin
 gauge("onvif_connected", "1 while the ONVIF event subscription of a device (top-level onvif) works.", () =>
   (rt.onvif?.connected() ?? []).map(([camera, up]) => [{ camera }, up ? 1 : 0]),
 );
+gauge("mail_connected", "1 while the IMAP connection of a watched mailbox (top-level mail) works.", () =>
+  (rt.mail?.connected() ?? []).map(([account, mailbox, up]) => [{ account, mailbox }, up ? 1 : 0]),
+);
 gauge("ups_on_battery", "1 while the UPS runs on battery (top-level ups, NUT).", () =>
   [...(rt.ups?.values ?? [])].flatMap(([ups, v]) => (typeof v.onBattery === "boolean" ? [[{ ups }, v.onBattery ? 1 : 0]] : [])),
 );
@@ -192,6 +195,7 @@ const statusBody = () => ({
   ...(rt.rss && { rss: rt.rss.status() }),
   ...(rt.departures && { departures: rt.departures.status() }),
   ...(rt.onvif && { onvif: rt.onvif.status() }),
+  ...(rt.mail && { mail: rt.mail.status() }),
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...(rt.appliances && { appliances: rt.appliances.status() }),
@@ -284,6 +288,7 @@ const shutdown = async () => {
   rt.rss?.stop();
   rt.departures?.stop();
   rt.onvif?.stop();
+  rt.mail?.stop();
   rt.powerLimit?.stop();
   rt.appliances?.stop();
   updateCheck?.stop();

@@ -168,6 +168,7 @@ What each piece can be used for:
 | [HTTP](#polling-http-apis) ([webhooks](#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
 | [Incoming webhooks](#incoming-webhooks) | `webhook` | | | Phone shortcut "Leaving" → house mode away |
 | [ONVIF events](#onvif-events) (cameras, NVRs, intercoms) | `onvif` | | | Person at the front door → hall light on |
+| [Email](#email-smtp-imap) (SMTP, IMAP) | `mail` | | `email` | Alarm system mail → KNX alarm; water alarm → email |
 | [Modbus TCP](#modbus-tcp) | `modbus` (poll) | | `modbus` | PV surplus → heating rod on |
 | [WLED](#wled) | | | `wled` | Doorbell → LED strip blinks red |
 | [Philips Hue](#philips-hue) | | | `hue` | KNX scene → Hue scene Relax |
@@ -231,6 +232,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Incoming webhooks](#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
 - [ONVIF events](#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
   [door intercoms and cameras](#recipes-door-intercoms-and-cameras) (Reolink, Akuvox, ...)
+- [Email](#email-smtp-imap): send mail (SMTP), start rules on incoming mail (IMAP IDLE): parcel notices, alarm systems, invoices
 - [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, meters; [SunSpec](#sunspec-pv-inverters-and-meters) points by name
 - [WLED](#wled): LED controllers via their JSON API
 - [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
@@ -366,6 +368,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
 | `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional) or `query` (URL parameter, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
 | `when` onvif | `camera` (a name from `onvif`), `detect` (`motion`, `person`, `vehicle`, `animal`, `face`, `package`, `visitor`, `line`, `intrusion`, `tamper`, `input`, `any`; default any), `topic` (text in the topic, optional), `source` (a source value such as an NVR channel's token, optional), `event` (`start`, default, or `end`). See [ONVIF events](#onvif-events). |
+| `when` mail | `account` (a name from `mail`; needed with several imap accounts), `mailbox` (`INBOX`), `from` / `subject` / `body` (text, case-insensitive, or a `/regex/`; optional), `markSeen` (`false`), `moveTo` (a folder, optional). See [Email](#email-smtp-imap). |
 | `when` rss | `feed` (a name from `rss`), `match` (text in title or summary, optional). See [News feeds](#news-feeds-rss-atom). |
 | `when` departure | `stop` (a name from `departures.stops`), `field` (`delay` minutes, default, `cancelled`, `in`), `value` / `above` / `below` + `for` (optional). See [Departures](#public-transport-departures). |
 | `when` stock | `symbol` (a name from `stocks`), `field` (`price`, default, or `change` in % against the previous close), `value` / `above` / `below` + `for`, or `rise` / `drop` (number or `"3%"`) + `within`. See [Stocks](#stocks-and-indices). |
@@ -378,7 +381,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)), `email {to, subject, body?, account?}` ([email](#email-smtp-imap)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
@@ -388,6 +391,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
 | `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
+| `mail` | name → `user`, `password`, `from`, `smtp` and/or `imap` (`host`, `port`, `tls`: `implicit` \| `starttls` \| `none`, `user?`, `password?`, `timeout` (`30s`); imap also `idle` (`true`), `every` (`1m`)): accounts for `email` actions and `mail` triggers. See [Email](#email-smtp-imap). |
 | `rss` | name → `{ url, every }` (`15m`, at least `5m`): RSS 2.0 or Atom. See [News feeds](#news-feeds-rss-atom). |
 | `onvif` | name → `{ host, port?, user?, password?, path? }` (port `80`, path `/onvif/device_service`): ONVIF devices whose events `onvif` triggers use. See [ONVIF events](#onvif-events). |
 | `departures` | `provider` (`motis`, default, or `hafas`), `url` (default Transitous; required for hafas), `every` (`2m`, at least `1m`), `stops` (name → `{ stop, line?, direction?, walk? }`). See [Departures](#public-transport-departures). |
@@ -2274,6 +2278,75 @@ rules:
 
 Simulate: `curl -X POST -d '{"onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start"}' http://knx-actions:8080/simulate`.
 
+### Email (SMTP, IMAP)
+
+Send mail with the `email` action, and start rules on incoming mail with a `mail` trigger: the parcel service's
+"out for delivery" mail, an alarm system or a device that can only send mail, an invoice. Both talk to your mail
+server directly (no mail library, no cloud service in between).
+
+```yaml
+mail:
+  home:
+    user: alerts@example.com                  # login for smtp and imap
+    password: "${MAIL_PASSWORD}"              # an app password where the provider has them
+    from: "House <alerts@example.com>"         # default: user
+    smtp: { host: smtp.example.com }           # port 465, implicit TLS
+    imap: { host: imap.example.com }           # port 993, IMAP IDLE
+
+rules:
+  - name: Parcel out for delivery -> porch light and push
+    when: { type: mail, from: "@parcels.example.com", subject: "out for delivery" }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "{{subject}}: {{text}}" }
+
+  - name: Alarm system mail -> KNX alarm
+    when: { type: mail, from: alarm@example.org, subject: "/^ALARM zone \\d+/", markSeen: true }
+    then:
+      - { action: write, ga: 7/0/1, value: true }
+
+  - name: Invoice -> log and file it
+    when: { type: mail, subject: "/invoice|rechnung/i", moveTo: Invoices }
+    then:
+      - { action: log, message: "invoice from {{from}}: {{subject}}" }
+
+  - name: Water alarm -> email
+    when: { type: telegram, ga: 6/0/1, value: true }
+    then:
+      - action: email
+        to: [owner@example.org, "Neighbor <neighbor@example.org>"]
+        subject: "Water alarm in the basement"
+        body: |
+          The water sensor ({{ga}}) reported water.
+          Main valve is being closed.
+```
+
+- Accounts: `smtp` (for `email` actions) and/or `imap` (for `mail` triggers). `tls`: `implicit` (default; ports
+  465/993), `starttls` (587/143) or `none` (only for a local relay without a password: a password over `none` is
+  refused). The port follows `tls` and the other way round. Certificates are checked. `smtp`/`imap` can set their
+  own `user` and `password`; `timeout` per command (`30s`).
+- `email`: `to` is an address, a list, or comma-separated (`{{placeholders}}` allowed), `subject`, `body` (plain
+  text), `account` (needed when more than one account has `smtp`). Sent as UTF-8 text (quoted-printable), with
+  Date and Message-ID; one connection per mail, AUTH PLAIN or LOGIN. A dry run logs the recipients and subject.
+- `mail` trigger: `account` (needed when more than one account has `imap`), `mailbox` (`INBOX`), filters `from`
+  (sender as `Name <address>`), `subject`, `body` (the decoded text, first 16 KB): text, case-insensitive, or a
+  `/regex/` (with flags: `/alarm/i`). All given filters must match. One run per message.
+- After a rule fired: `markSeen: true` marks the message read, `moveTo: Folder` moves it (off by default; not in a
+  dry run). Without them the mail stays unread: messages are fetched with `BODY.PEEK`.
+- The first connect after a start is the baseline: only mail that arrives later fires (like [RSS](#news-feeds-rss-atom)).
+  Mail that arrives while the connection is down fires after the reconnect (backoff 5 s up to 5 minutes).
+- New mail is noticed at once with IMAP IDLE (re-sent every 10 minutes); servers without IDLE are polled every
+  `imap.every` (`1m`, at least `10s`), `idle: false` polls anyway. One connection per watched account and mailbox.
+- Placeholders: `{{from}}` (`Name <address>`), `{{address}}`, `{{subject}}`, `{{text}}` (the text, whitespace
+  collapsed, at most 500 characters; HTML mail is turned into text), `{{date}}` (ISO), `{{mailbox}}`, `{{account}}`,
+  `{{uid}}`.
+- Use a separate mailbox or an app password: the password sits in the environment of the container. Gmail,
+  Outlook.com and iCloud need an app password (or OAuth, which isn't supported).
+- `/status` `mail` shows per account and mailbox whether it is connected, `idle` or `poll`, the last message and
+  errors; `knx_actions_mail_connected` is 1 per working mailbox.
+
+Simulate: `curl -X POST -d '{"mail": "home", "from": "Parcel <noreply@example.com>", "subject": "Out for delivery", "text": "Arrives 10-12"}' http://knx-actions:8080/simulate`.
+
 ### Polling HTTP APIs
 
 The `http` trigger fetches a URL every `every` and fires on **changes**, so weather services, electricity
@@ -3102,6 +3175,8 @@ Cameras behind a Reolink NVR or Home Hub don't send webhooks: use [ONVIF events]
 All of these are a `webhook` with the right URL and body. Secrets come from the environment; quote them
 when they sit inside `{ }`.
 
+Plain email has its own action: [`email`](#email-smtp-imap).
+
 **Push apps:**
 
 ```yaml
@@ -3367,6 +3442,7 @@ curl -s localhost:8080/simulate -d '{"warnings": [{"event": "Thunderstorm", "sev
 curl -s localhost:8080/simulate -d '{"earthquakes": [{"magnitude": 6, "distance": 80, "place": "test"}]}'
 curl -s localhost:8080/simulate -d '{"webhook": "phone", "body": {"mode": "away"}}'          # + query
 curl -s localhost:8080/simulate -d '{"rss": "news", "items": [{"title": "Outage tonight", "link": "https://x"}]}'
+curl -s localhost:8080/simulate -d '{"mail": "home", "from": "alarm@example.org", "subject": "ALARM zone 3", "text": "Burglary"}'
 curl -s localhost:8080/simulate -d '{"departure": "work", "values": {"delay": 7, "line": "S5", "direction": "Spandau"}}'
 ```
 
@@ -3466,12 +3542,12 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `mail` (IMAP connection per account and mailbox), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](#incoming-webhooks))
-- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items or departures to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
+- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items, a mail or departures to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
 - `POST /mcp` – tools for AI assistants, with a bearer token; 404 without `mcp` in the config ([MCP](#ai-assistants-mcp))
 - `GET /metrics` – Prometheus metrics:
 
@@ -3515,6 +3591,10 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_renewable_fetches_total`, `knx_actions_space_fetches_total`, `knx_actions_earthquake_fetches_total`, `knx_actions_departure_fetches_total` | `result` | feed fetches, `result="ok"\|"error"` |
 | `knx_actions_rss_fetches_total` | `feed`, `result` | RSS/Atom fetches per feed |
 | `knx_actions_webhook_calls_total` | `hook`, `result` | [incoming webhooks](#incoming-webhooks), `result="ok"\|"unauthorized"\|"not_found"\|"bad_request"` (unknown names: empty `hook`) |
+| `knx_actions_mail_sent_total` | `account`, `result` | mails sent by `email` actions, `result="ok"\|"error"` |
+| `knx_actions_mail_received_total`, `knx_actions_mail_matched_total` | `account` | new messages in watched mailboxes; those that fired a `mail` rule |
+| `knx_actions_mail_connection_errors_total` | `account`, `protocol` | connect, TLS, login and timeout errors, `protocol="smtp"\|"imap"` |
+| `knx_actions_mail_connected` | `account`, `mailbox` | gauge, 1 while the IMAP connection works (only with `mail` triggers) |
 | `knx_actions_warning_fetches_total` | `source`, `result` | warning fetches per source |
 | `knx_actions_mcp_calls_total` | `tool`, `result` | [MCP](#ai-assistants-mcp) tool calls, `result="ok"\|"error"\|"unauthorized"` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |

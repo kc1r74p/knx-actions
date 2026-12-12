@@ -57,14 +57,17 @@ import {
   type AggregateEvent,
   type RssEvent,
   type OnvifEvent,
+  type MailEvent,
   type SourceKind,
   type WebhookEvent,
 } from "./events";
 import { onvifMatches } from "../integrations/onvif";
+import type { MailFollowUp, MailMessage } from "../integrations/imap";
 import { itemMatches, type RssItem } from "../feeds/rss";
 import {
   fmtDuration,
   hhmm,
+  mailMatches,
   matchesValue,
   matchingWarnings,
   mqttValue,
@@ -797,6 +800,37 @@ export class RuleEngine {
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
+  }
+
+  /**
+   * A new mail (MailFeed): fires the mail rules of its account and mailbox whose from/subject/body filters match.
+   * Returns at once what the fired rules want done with the message (markSeen, moveTo; nothing in a dry run) and
+   * `done` for their actions.
+   */
+  onMail(m: MailMessage, now = new Date()): MailFollowUp & { done: Promise<void> } {
+    const runs: Promise<void>[] = [];
+    const next: MailFollowUp = {};
+    const { body: _body, ...rest } = m;
+    const ev: MailEvent = { kind: "mail", ...rest };
+    for (const r of this.active()) {
+      const w = r.when;
+      if (w.type !== "mail" || (w.account !== undefined && w.account !== m.account)) continue;
+      if ((!w.mailbox || w.mailbox.toUpperCase() === "INBOX" ? "INBOX" : w.mailbox) !== m.mailbox) continue;
+      if (!mailMatches(m, w)) {
+        this.note(r, `no match: ${m.subject}`, ev);
+        continue;
+      }
+      if (!this.hit(r, now, ev)) continue;
+      runs.push(this.fire(r, ev));
+      if (w.markSeen) next.seen = true;
+      next.moveTo ??= w.moveTo;
+    }
+    if (runs.length) metrics.mailMatched.inc({ account: m.account });
+    if (this.ctx.dryRun && (next.seen || next.moveTo)) {
+      log.info(`dry run: mail ${m.account} ${m.mailbox} ${m.uid}:${next.seen ? " mark seen" : ""}${next.moveTo ? ` move to ${next.moveTo}` : ""}`);
+      return { done: Promise.all(runs).then(() => {}) };
+    }
+    return { ...next, done: Promise.all(runs).then(() => {}) };
   }
 
   /** An ONVIF event edge (OnvifFeed): fires the camera's onvif rules whose detect/topic/source and event match. */

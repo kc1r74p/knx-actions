@@ -741,6 +741,85 @@
         "kind": "Panel",
         "spec": {
           "display": {
+            "name": "Mail",
+            "description": "Emails sent, new messages in watched mailboxes and those that fired a rule, connection errors"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (account, result) (increase(knx_actions_mail_sent_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{account}} sent {{result}}"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (account) (increase(knx_actions_mail_received_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{account}} received"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (account) (increase(knx_actions_mail_matched_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{account}} matched"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (account, protocol) (increase(knx_actions_mail_connection_errors_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{account}} {{protocol}} errors"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r4p2": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
             "name": "Feed errors",
             "description": "Failed fetches of every internet feed (prices, weather, warnings, ...), UPS polls and ONVIF pulls"
           },
@@ -888,6 +967,18 @@
                   "spec": {
                     "query": "max by (appliance) (knx_actions_appliance_running{job=~\"$job\", instance=~\"$instance\"})",
                     "seriesNameFormat": "{{appliance}} running"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (account, mailbox) (knx_actions_mail_connected{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{account}} {{mailbox}} (IMAP)"
                   }
                 }
               }
@@ -1583,19 +1674,28 @@
             {
               "x": 0,
               "y": 0,
-              "width": 12,
+              "width": 8,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r4p0"
               }
             },
             {
-              "x": 12,
+              "x": 8,
               "y": 0,
-              "width": 12,
+              "width": 8,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r4p1"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r4p2"
               }
             }
           ]

@@ -8,7 +8,7 @@ import type { AircraftFeed } from "../feeds/aircraft";
 import type { Rule } from "./config";
 
 export const SIMULATE_HELP =
-  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start" }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "appliance": "washer", "event": "done" }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
+  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start" }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "mail": "home", "from": "Parcel <noreply@example.com>", "subject": "Out for delivery", "text": "..." }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "appliance": "washer", "event": "done" }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
 
 export interface SimulateDeps {
   engine: RuleEngine; // the live engine; it is copied, never changed
@@ -54,7 +54,21 @@ export async function simulate(body: any, deps: SimulateDeps, rules?: Rule[]): P
       source: b.source && typeof b.source === "object" ? b.source : {},
       data: b.data && typeof b.data === "object" ? b.data : {},
     });
-  else if (typeof b?.webhook === "string") run = e.onWebhook(b.webhook, b.body, b.query && typeof b.query === "object" ? b.query : {});
+  else if (typeof b?.mail === "string") {
+    const text = typeof b.text === "string" ? b.text : "";
+    const from = typeof b.from === "string" ? b.from : "sender@example.com";
+    run = e.onMail({
+      account: b.mail,
+      mailbox: typeof b.mailbox === "string" ? b.mailbox : "INBOX",
+      uid: 0,
+      from,
+      address: /<([^>]+)>/.exec(from)?.[1] ?? from,
+      subject: typeof b.subject === "string" ? b.subject : "",
+      date: new Date().toISOString(),
+      text: text.replace(/\s+/g, " ").trim().slice(0, 500),
+      body: text,
+    }).done;
+  } else if (typeof b?.webhook === "string") run = e.onWebhook(b.webhook, b.body, b.query && typeof b.query === "object" ? b.query : {});
   else if (typeof b?.rss === "string" && Array.isArray(b.items))
     run = e.onRss(b.rss, b.items.map((i: any, n: number) => ({ id: `sim-${n}`, title: "Simulated item", ...i })));
   else if (Array.isArray(b?.warnings))

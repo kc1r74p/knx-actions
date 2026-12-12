@@ -87,6 +87,17 @@ export const rows: Row[] = [
     panels: [
       { title: "http/modbus polls", kind: "timeseries", queries: [{ expr: inc("polls_total", "rule, result"), legend: "{{rule}} {{result}}" }] },
       {
+        title: "Mail",
+        kind: "timeseries",
+        description: "Emails sent, new messages in watched mailboxes and those that fired a rule, connection errors",
+        queries: [
+          { expr: inc("mail_sent_total", "account, result"), legend: "{{account}} sent {{result}}" },
+          { expr: inc("mail_received_total", "account"), legend: "{{account}} received" },
+          { expr: inc("mail_matched_total", "account"), legend: "{{account}} matched" },
+          { expr: inc("mail_connection_errors_total", "account, protocol"), legend: "{{account}} {{protocol}} errors" },
+        ],
+      },
+      {
         title: "Feed errors",
         kind: "timeseries",
         description: "Failed fetches of every internet feed (prices, weather, warnings, ...), UPS polls and ONVIF pulls",
@@ -113,6 +124,7 @@ export const rows: Row[] = [
           { expr: `max by (monitor) (${m("monitor_up")})`, legend: "{{monitor}} reachable" },
           { expr: `max by (camera) (${m("onvif_connected")})`, legend: "{{camera}} events (ONVIF)" },
           { expr: `max by (appliance) (${m("appliance_running")})`, legend: "{{appliance}} running" },
+          { expr: `max by (account, mailbox) (${m("mail_connected")})`, legend: "{{account}} {{mailbox}} (IMAP)" },
         ],
       },
       {

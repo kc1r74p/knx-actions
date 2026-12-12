@@ -167,6 +167,16 @@ webhooks:
 onvif:
   frontdoor: { host: 192.168.1.50, port: 8000, user: knx, password: "${FRONTDOOR_PASSWORD}" }   # port: default 80 (Reolink: 8000)
 
+# Optional: mail accounts. smtp: for "email" actions; imap: for "mail" triggers (new messages, watched with IMAP
+# IDLE; the first connect after a start is the baseline, old mail never fires). Both, or just one of them.
+mail:
+  home:
+    user: alerts@example.com                 # login for smtp and imap (smtp/imap can set their own user/password)
+    password: "${MAIL_PASSWORD}"
+    from: "House <alerts@example.com>"        # default: user
+    smtp: { host: smtp.example.com, port: 465 }   # tls: implicit (465, default) | starttls (587) | none (local relay, no password)
+    imap: { host: imap.example.com }              # port 993; idle: false polls instead, every: 1m (default)
+
 # Optional: RSS/Atom feeds for "rss" triggers (new items; the first fetch after a start is the baseline).
 rss:
   bun: { url: "https://github.com/oven-sh/bun/releases.atom", every: 1h }   # every: default 15m, at least 5m
@@ -659,6 +669,18 @@ rules:
     when: { type: onvif, camera: frontdoor, detect: person }   # event: end for "detection over"; topic: "..." for others
     then:
       - { action: write, ga: 1/1/2, value: true }
+
+  - name: Parcel out for delivery - porch light         # from/subject/body: text (case-insensitive) or a /regex/
+    when: { type: mail, subject: "out for delivery", markSeen: true }   # account: needed with several imap accounts
+    if: { between: [sunset, "22:00"] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Alarm system mail - KNX alarm                   # mailbox: default INBOX; moveTo: "Archive" files it after
+    when: { type: mail, from: "alarm@example.org", subject: "/^ALARM zone \\d+/" }
+    then:
+      - { action: write, ga: 1/1/1, value: true }
+      - { action: email, to: [owner@example.org], subject: "Alarm: {{subject}}", body: "{{text}}\n\nReceived {{date}}" }
 
   - name: New Bun release - push
     when: { type: rss, feed: bun }                      # match: "text" to filter by title/summary
