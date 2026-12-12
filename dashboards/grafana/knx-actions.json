@@ -526,7 +526,7 @@
       "gridPos": {
         "x": 0,
         "y": 6,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -575,9 +575,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 8,
+        "x": 6,
         "y": 6,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -635,9 +635,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 16,
+        "x": 12,
         "y": 6,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -678,6 +678,57 @@
     },
     {
       "id": 13,
+      "type": "timeseries",
+      "title": "Anomalies",
+      "description": "Anomalies detected by anomaly triggers (after their for)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 6,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (rule) (increase(knx_actions_anomalies_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{rule}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
       "type": "row",
       "title": "Actions",
       "collapsed": false,
@@ -690,7 +741,7 @@
       "panels": []
     },
     {
-      "id": 14,
+      "id": 15,
       "type": "timeseries",
       "title": "Actions by type and result",
       "description": "",
@@ -741,7 +792,7 @@
       }
     },
     {
-      "id": 15,
+      "id": 16,
       "type": "timeseries",
       "title": "Verified writes",
       "description": "",
@@ -801,7 +852,7 @@
       }
     },
     {
-      "id": 16,
+      "id": 17,
       "type": "timeseries",
       "title": "Dry-run actions",
       "description": "",
@@ -852,7 +903,7 @@
       }
     },
     {
-      "id": 17,
+      "id": 18,
       "type": "row",
       "title": "Connections and input",
       "collapsed": false,
@@ -865,7 +916,7 @@
       "panels": []
     },
     {
-      "id": 18,
+      "id": 19,
       "type": "state-timeline",
       "title": "Connected",
       "description": "",
@@ -950,7 +1001,7 @@
       }
     },
     {
-      "id": 19,
+      "id": 20,
       "type": "timeseries",
       "title": "KNX telegrams",
       "description": "",
@@ -1001,7 +1052,7 @@
       }
     },
     {
-      "id": 20,
+      "id": 21,
       "type": "timeseries",
       "title": "MQTT messages",
       "description": "",
@@ -1052,7 +1103,7 @@
       }
     },
     {
-      "id": 21,
+      "id": 22,
       "type": "row",
       "title": "Polls and feeds",
       "collapsed": false,
@@ -1065,7 +1116,7 @@
       "panels": []
     },
     {
-      "id": 22,
+      "id": 23,
       "type": "timeseries",
       "title": "http/modbus polls",
       "description": "",
@@ -1116,7 +1167,7 @@
       }
     },
     {
-      "id": 23,
+      "id": 24,
       "type": "timeseries",
       "title": "Feed errors",
       "description": "Failed fetches of every internet feed (prices, weather, warnings, ...), UPS polls and ONVIF pulls",
@@ -1167,7 +1218,7 @@
       }
     },
     {
-      "id": 24,
+      "id": 25,
       "type": "row",
       "title": "House and grid",
       "collapsed": false,
@@ -1180,7 +1231,7 @@
       "panels": []
     },
     {
-      "id": 25,
+      "id": 26,
       "type": "state-timeline",
       "title": "States",
       "description": "",
@@ -1191,7 +1242,7 @@
       "gridPos": {
         "x": 0,
         "y": 42,
-        "w": 4,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1266,6 +1317,15 @@
           },
           "expr": "max(knx_actions_callmonitor_connected{job=~\"$job\", instance=~\"$instance\"})",
           "legendFormat": "call monitor connected"
+        },
+        {
+          "refId": "I",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (appliance) (knx_actions_appliance_running{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "{{appliance}} running"
         }
       ],
       "fieldConfig": {
@@ -1319,7 +1379,7 @@
       }
     },
     {
-      "id": 26,
+      "id": 27,
       "type": "timeseries",
       "title": "Phone calls",
       "description": "",
@@ -1328,9 +1388,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 4,
+        "x": 3,
         "y": 42,
-        "w": 4,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1370,7 +1430,7 @@
       }
     },
     {
-      "id": 27,
+      "id": 28,
       "type": "timeseries",
       "title": "Grid events",
       "description": "",
@@ -1379,9 +1439,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 8,
+        "x": 6,
         "y": 42,
-        "w": 4,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1430,7 +1490,7 @@
       }
     },
     {
-      "id": 28,
+      "id": 29,
       "type": "timeseries",
       "title": "Electricity price",
       "description": "Per kWh, in the currency of the source",
@@ -1439,9 +1499,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 12,
+        "x": 9,
         "y": 42,
-        "w": 4,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1481,7 +1541,7 @@
       }
     },
     {
-      "id": 29,
+      "id": 30,
       "type": "timeseries",
       "title": "Renewable share",
       "description": "",
@@ -1490,9 +1550,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 16,
+        "x": 12,
         "y": 42,
-        "w": 8,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1532,7 +1592,109 @@
       }
     },
     {
-      "id": 30,
+      "id": 31,
+      "type": "timeseries",
+      "title": "Appliance power",
+      "description": "W, last reading per appliance",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 42,
+        "w": 3,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (appliance) (knx_actions_appliance_power_watts{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "{{appliance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "Appliance runs",
+      "description": "Completed runs (done)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 42,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (appliance) (increase(knx_actions_appliance_runs_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{appliance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 33,
       "type": "row",
       "title": "Outside",
       "collapsed": false,
@@ -1545,7 +1707,7 @@
       "panels": []
     },
     {
-      "id": 31,
+      "id": 34,
       "type": "timeseries",
       "title": "Active warnings",
       "description": "",
@@ -1596,7 +1758,7 @@
       }
     },
     {
-      "id": 32,
+      "id": 35,
       "type": "timeseries",
       "title": "Kp index",
       "description": "",
@@ -1647,7 +1809,7 @@
       }
     },
     {
-      "id": 33,
+      "id": 36,
       "type": "timeseries",
       "title": "Aircraft seen",
       "description": "",
@@ -1698,7 +1860,7 @@
       }
     },
     {
-      "id": 34,
+      "id": 37,
       "type": "row",
       "title": "System",
       "collapsed": false,
@@ -1711,7 +1873,7 @@
       "panels": []
     },
     {
-      "id": 35,
+      "id": 38,
       "type": "timeseries",
       "title": "Config reloads",
       "description": "",
@@ -1722,7 +1884,7 @@
       "gridPos": {
         "x": 0,
         "y": 60,
-        "w": 8,
+        "w": 4,
         "h": 8
       },
       "targets": [
@@ -1762,7 +1924,7 @@
       }
     },
     {
-      "id": 36,
+      "id": 39,
       "type": "timeseries",
       "title": "MCP calls",
       "description": "",
@@ -1771,9 +1933,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 8,
+        "x": 4,
         "y": 60,
-        "w": 8,
+        "w": 4,
         "h": 8
       },
       "targets": [
@@ -1813,9 +1975,120 @@
       }
     },
     {
-      "id": 37,
+      "id": 40,
       "type": "timeseries",
       "title": "Variable file saves",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 60,
+        "w": 4,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (result) (increase(knx_actions_state_writes_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "History store",
+      "description": "Values written (by result) and failures (by operation) of the history store",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 60,
+        "w": 4,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (result) (increase(knx_actions_history_writes_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "write {{result}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (op) (increase(knx_actions_history_errors_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "error {{op}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 42,
+      "type": "timeseries",
+      "title": "History rows",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1834,8 +2107,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (result) (increase(knx_actions_state_writes_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
-          "legendFormat": "{{result}}"
+          "expr": "max(knx_actions_history_rows{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "rows"
         }
       ],
       "fieldConfig": {

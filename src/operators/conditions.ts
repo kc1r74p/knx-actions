@@ -8,6 +8,8 @@ import { localDay } from "../feeds/holidays";
 import { matchesValue, matchingWarnings, seenKey } from "./match";
 import { inDateRange, MONTHS, parseMonths, seasonOf } from "./dates";
 import { aggregate } from "./aggregate";
+import type { HistoryCondition } from "./history";
+import { anomalyText, isAnomalous, type AnomalyReading, type AnomalySpec } from "./anomaly";
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -29,6 +31,8 @@ export interface FeedLookups {
   calendar?: (name: string) => Occurrence[] | undefined;
   variable?: (name: string) => unknown;
   limited?: () => boolean | undefined;
+  /** Appliance state (idle, running, done); undefined unknown. */
+  appliance?: (name: string) => string | undefined;
   /** When a rule last fired / an if.seen entry was last seen (epoch ms); undefined = not since start. */
   firedAt?: (rule: string) => number | undefined;
   seenAt?: (key: string) => number | undefined;
@@ -37,6 +41,10 @@ export interface FeedLookups {
   /** Name of the day's public / school holiday, "" when none, undefined when unknown. */
   publicHoliday?: (day: string) => string | undefined;
   schoolHoliday?: (day: string) => string | undefined;
+  /** The value of an if.history entry (statistic or past value); undefined when nothing is recorded. */
+  history?: (c: HistoryCondition) => number | undefined;
+  /** The current value of an if.anomaly entry against its learned usual value; undefined when unknown. */
+  anomaly?: (a: AnomalySpec) => AnomalyReading | undefined;
 }
 
 
@@ -45,6 +53,17 @@ function describeConditions(c: Conditions): string {
   return Object.entries(c)
     .map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : v}`)
     .join(", ");
+}
+
+/** "ga 1/2/3" for messages. */
+const sourceText = (h: HistoryCondition | AnomalySpec) =>
+  (["ga", "weather", "space", "ups", "water", "stock", "poll"] as const).filter((k) => h[k] !== undefined).map((k) => `${k} ${h[k]}${h.field ? ` ${h.field}` : ""}`)[0] ?? "history";
+
+/** "avg of ga 1/2/3 over 24h, 24h ago" for messages. */
+function historyText(h: HistoryCondition): string {
+  const src = sourceText(h);
+  const base = h.window ? `${h.stat ?? "avg"} of ${src} over ${h.window}` : src;
+  return h.ago ? (h.change ? `change of ${base} vs ${h.ago} ago` : `${base} ${h.ago} ago`) : base;
 }
 
 /** "= true, > 20" for messages. */
@@ -127,6 +146,12 @@ export function conditionFailure(
     if (c.moon.illumination && !matchesValue(c.moon.illumination, m.illumination)) return `moon ${m.illumination} % lit (want ${want(c.moon.illumination)})`;
     if (c.moon.waxing !== undefined && m.waxing !== c.moon.waxing) return `moon is ${m.waxing ? "waxing" : "waning"}`;
   }
+  for (const [name, want_] of Object.entries(c.appliance ?? {})) {
+    const s = feeds?.appliance?.(name);
+    const wanted: string[] = Array.isArray(want_) ? want_ : [want_];
+    if (s === undefined) return `appliance ${name} unknown`;
+    if (!wanted.includes(s)) return `appliance ${name} is ${s} (want ${wanted.join(" or ")})`;
+  }
   if (c.limited !== undefined) {
     const l = feeds?.limited?.();
     if (l === undefined) return "power limit unknown";
@@ -171,6 +196,19 @@ export function conditionFailure(
     const r = aggregate(a, (ga) => state?.({ ga, interface: a.interface }));
     if (r.value === undefined) return `${a.fn} of ${a.gas.join(", ")} unknown`;
     if (!matchesValue(a, r.value)) return `${a.fn} of ${a.gas.join(", ")} is ${r.value} (want ${want(a)})`;
+  }
+  for (const h of c.history ?? []) {
+    const v = feeds?.history?.(h);
+    const what = historyText(h);
+    if (v === undefined) return `${what} unknown`;
+    if (!matchesValue(h, v)) return `${what} is ${v} (want ${want(h)})`;
+  }
+  for (const a of c.anomaly ?? []) {
+    const src = sourceText(a);
+    const r = feeds?.anomaly?.(a);
+    if (!r) return `anomaly of ${src} unknown`;
+    if (!r.armed) return `anomaly of ${src}: still learning (${r.days} day(s) of data for this hour)`;
+    if (!isAnomalous(a, r)) return `${src} is ${r.value}, usual ${r.expected}: not ${anomalyText(a)}`;
   }
   if (c.fired) {
     const at = feeds?.firedAt?.(c.fired.rule);

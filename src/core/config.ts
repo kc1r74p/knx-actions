@@ -3,6 +3,8 @@ import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../operators/sun";
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
 import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
+import { HISTORY_STATS, historyKey, resolveGa, type HistoryCondition, type HistorySource } from "../operators/history";
+import { ANOMALY_DEFAULTS, ANOMALY_DIRECTIONS, anomalySamples, type AnomalySpec } from "../operators/anomaly";
 import { isMac } from "../integrations/wol";
 import { FAMILIES, isWritable, parsePoint, pointNames, writableNames } from "../integrations/sunspec";
 import { regionNames, type GridLimits, type Region } from "../monitors/gridlimits";
@@ -404,6 +406,13 @@ export interface LimitTrigger {
   event?: "start" | "end" | "change"; // default start
 }
 
+/** An appliance (top-level `appliances`) started, is done, or was reset (emptied, switched off). */
+export interface ApplianceTrigger {
+  type: "appliance";
+  appliance: string; // name in appliances
+  event?: "start" | "done" | "reset"; // default done
+}
+
 /** An aggregate over several GAs (min, max, avg, sum, count) changes / enters a range; checked on each of their telegrams. */
 export interface AggregateTrigger extends AggregateSpec {
   type: "aggregate";
@@ -432,11 +441,24 @@ export interface CallTrigger {
 export const CALL_EVENTS = ["ring", "call", "connect", "disconnect"] as const;
 export type CallEventName = (typeof CALL_EVENTS)[number];
 
+/**
+ * A recorded value (top-level history) is far from its usual value at this hour of the day, learned from the
+ * history: start once it lasted `for`, end when it is back to normal. Checked every minute.
+ */
+export interface AnomalyTrigger extends AnomalySpec {
+  type: "anomaly";
+  for?: string; // the anomaly must last this long (checked each minute)
+  event?: "start" | "end"; // default start
+  immediate?: boolean; // an anomaly already going on at the first check (start/reload) fires right away (default: baseline)
+}
+
 export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "face", "package", "visitor", "line", "intrusion", "tamper", "input"] as const;
 export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
 
 export type Trigger =
   | CallTrigger
+  | AnomalyTrigger
+  | ApplianceTrigger
   | OnvifTrigger
   | WebhookTrigger
   | RssTrigger
@@ -509,10 +531,13 @@ export interface Conditions {
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
   limited?: boolean; // the grid operator's power limit is active (top-level `powerLimit`)
+  appliance?: Record<string, ApplianceState | ApplianceState[]>; // { washer: running } or { dryer: [running, done] }
   variable?: Record<string, string | number | boolean | { above?: number; below?: number }>; // { mode: away, guests: false }
   aggregate?: AggregateSpec[]; // e.g. { gas: [...], fn: min, below: 18 }; count + match: n of them have that value
   fired?: { rule: string; within: string }; // that rule fired within the last `within` (use not: for "didn't")
   seen?: SeenCondition[]; // each: a telegram / MQTT message (with that value) came within `within`
+  history?: HistoryCondition[]; // recorded values (top-level history): { ga: 1/2/3, window: 24h, stat: avg, above: 21 }
+  anomaly?: AnomalySpec[]; // each: that recorded value is unusual now, like the anomaly trigger (without for)
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
   not?: Conditions; // this block does not hold (as a whole)
 }
@@ -890,16 +915,25 @@ export interface VariableConfig {
   default?: string | number | boolean; // until the first set (and when the saved value isn't allowed anymore)
 }
 
-/**
- * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
- * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
- */
+/** History store (SQLite next to STATE_PATH): which values to record and how long to keep them. */
+export interface HistoryConfig {
+  record: HistorySource[]; // e.g. [{ ga: 1/2/3 }, { weather: temperature }, { poll: PV power }]
+  retention?: string; // delete older values, default "30d"
+  raw?: string; // keep every value this long, then only `bucket` averages (min/max/count kept); default: retention
+  bucket?: string; // downsampling bucket, default "5m"
+  token?: string; // protects GET /history (Bearer or ?token=); /status then shows only the row count
+}
+
 /** Daily check for a newer knx-actions release (GitHub tags feed); on unless check: false. */
 export interface UpdatesConfig {
   check?: boolean; // default true
   every?: string; // default "24h", at least "1h"
 }
 
+/**
+ * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
+ * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
+ */
 export interface PowerLimitConfig {
   ga?: string; // binary input of the relay contact (must be in groupAddresses)
   interface?: string;
@@ -908,6 +942,28 @@ export interface PowerLimitConfig {
   limit?: number; // W while limited, when the source doesn't say; default 4200
   timeout?: string; // e.g. "2m"; the source must send at least this often (cyclic sending / heartbeat)
   failsafe?: number; // W in failsafe, default: limit
+}
+
+export const APPLIANCE_STATES = ["idle", "running", "done"] as const;
+export type ApplianceState = (typeof APPLIANCE_STATES)[number];
+
+/**
+ * An appliance watched by its power draw (washer, dryer, dishwasher): idle -> running -> done -> idle.
+ * One power source: ga, mqtt, modbus or http (the last two polled every `every`).
+ */
+export interface ApplianceConfig {
+  ga?: string; // power in W (DPT 14.056) or kW (9.024, converted), must be in groupAddresses
+  interface?: string;
+  mqtt?: { topic: string; path?: string }; // e.g. a smart plug: { topic: tele/washer/SENSOR, path: ENERGY.Power }
+  modbus?: ModbusSource; // a meter: register or sunspec point, in W
+  http?: { url: string; path?: string; headers?: Record<string, string>; timeout?: string }; // GET, JSON field at path
+  every?: string; // modbus/http: poll interval, default "10s"
+  start: number; // W: running once above this for startAfter
+  startAfter?: string; // default "1m"
+  finish?: number; // W: done once below this for finishAfter; default: start
+  finishAfter?: string; // default "5m"; longer than the longest pause (soaking, drying gaps)
+  standby?: number; // W: done -> idle once the power drops to this or below (switched off)
+  reset?: { ga?: string; interface?: string; value?: unknown; after?: string }; // door contact / button (value default true), or a time
 }
 
 export interface Config {
@@ -948,6 +1004,8 @@ export interface Config {
   departures?: DeparturesConfig;
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
+  history?: HistoryConfig;
+  appliances?: Record<string, ApplianceConfig>;
   updates?: UpdatesConfig;
   rules: Rule[];
 }
@@ -1566,6 +1624,159 @@ export function validate(cfg: Config): Config {
     if (p?.timeout !== undefined && !((parseDuration(p.timeout) ?? 0) >= 10_000)) errs.push('powerLimit.timeout must be a duration of at least 10s, like "2m"');
   }
 
+  /** A history source (history.record entry, if.history): exactly one of ga ... poll, and it must exist. */
+  const SOURCE_KINDS = ["ga", "weather", "space", "ups", "water", "stock", "poll"] as const;
+  const checkHistorySource = (s: HistorySource, err: (m: string) => void) => {
+    const kinds = SOURCE_KINDS.filter((k) => s[k] !== undefined);
+    if (kinds.length !== 1) return err(`needs exactly one of ${SOURCE_KINDS.join(", ")} (got ${kinds.join(", ") || "none"})`);
+    const kind = kinds[0]!;
+    const name = s[kind];
+    if (typeof name !== "string" || !name.trim()) return err(`${kind} must be text`);
+    if (s.field !== undefined && !["ups", "water", "stock"].includes(kind)) err(`field only goes with ups, water or stock`);
+    if (kind === "ga") {
+      if (!knx) err(needsKnx("a ga"));
+      const ga = resolveGa(name, cfg.groupAddresses);
+      if (!ga) err(`ga "${name}" is neither a group address nor a name in groupAddresses`);
+      else if (!cfg.groupAddresses?.[ga]) err(`${ga} must be listed in groupAddresses (its DPT decodes the value)`);
+    } else if (kind === "weather" || kind === "space") {
+      if (!cfg[kind]) err(`${kind} needs the top-level "${kind}" config`);
+      else checkWeatherField(name, cfg, err, kind);
+    } else if (kind === "ups") {
+      if (!upsNames.has(name)) err(`unknown ups "${name}" (not in ups)`);
+      if (!(typeof s.field === "string" && s.field)) err('ups needs "field", like battery.charge');
+    } else if (kind === "water") {
+      if (!gaugeNames.has(name)) err(`unknown gauge "${name}" (not in water.gauges)`);
+      if (s.field !== undefined && s.field !== "level" && s.field !== "trend") err("water field must be level or trend");
+    } else if (kind === "stock") {
+      if (!stockNames.has(name)) err(`unknown symbol "${name}" (not in stocks.symbols)`);
+      if (s.field !== undefined && s.field !== "price" && s.field !== "change") err("stock field must be price or change");
+    } else {
+      const r = (cfg.rules ?? []).find((x) => x?.name === name);
+      if (!r || (r.when?.type !== "http" && r.when?.type !== "modbus")) err(`poll: "${name}" must be the name of a rule with an http or modbus trigger`);
+    }
+  };
+  const historyKeys = new Set<string>();
+  if (cfg.history !== undefined) {
+    const h = cfg.history;
+    if (!h || typeof h !== "object" || Array.isArray(h)) errs.push("history must be a mapping like { record: [{ ga: 1/2/3 }], retention: 30d }");
+    else {
+      if (!Array.isArray(h.record) || !h.record.length) errs.push("history.record must be a list of values to record, like [{ ga: 1/2/3 }, { weather: temperature }]");
+      else
+        h.record.forEach((s, i) => {
+          if (!s || typeof s !== "object") return errs.push(`history.record[${i}] must be a mapping like { ga: 1/2/3 }`);
+          const before = errs.length;
+          checkHistorySource(s, (m) => errs.push(`history.record[${i}]: ${m}`));
+          const key = historyKey(s, cfg.groupAddresses);
+          if (errs.length > before || !key) return;
+          if (historyKeys.has(key)) errs.push(`history.record[${i}]: ${key} is recorded twice`);
+          historyKeys.add(key);
+        });
+      const dur = (k: "retention" | "raw" | "bucket", min: number, minText: string) => {
+        const v = h[k];
+        if (v === undefined) return undefined;
+        const ms = typeof v === "string" ? parseDuration(v) : null;
+        if (ms === null || ms < min) errs.push(`history.${k} must be a duration of at least ${minText}, like "${k === "bucket" ? "5m" : k === "raw" ? "7d" : "30d"}"`);
+        return ms ?? undefined;
+      };
+      if (h.token !== undefined && !(typeof h.token === "string" && h.token.length >= 16)) errs.push('history.token must be a string of at least 16 characters (e.g. token: "${HISTORY_TOKEN}", generate one with: openssl rand -hex 32)');
+      const retention = dur("retention", 3_600_000, "1h") ?? parseDuration("30d")!;
+      const raw = dur("raw", 60_000, "1m");
+      const bucket = dur("bucket", 10_000, "10s") ?? parseDuration("5m")!;
+      if (raw !== undefined && raw >= retention) errs.push("history.raw must be shorter than history.retention (older values are downsampled, then deleted)");
+      if (h.bucket !== undefined && h.raw === undefined) errs.push("history.bucket needs history.raw (how long to keep every value before downsampling)");
+      if (raw !== undefined && bucket > raw) errs.push("history.bucket must not be longer than history.raw");
+    }
+  }
+  const historyRetention = (typeof cfg.history?.retention === "string" && parseDuration(cfg.history.retention)) || parseDuration("30d")!;
+
+  /** An anomaly spec (trigger or if.anomaly entry): a recorded source and how unusual is unusual. */
+  const checkAnomaly = (a: AnomalySpec, at: string) => {
+    if (!cfg.history) errs.push(`${at} needs the top-level "history" config (it learns from the recorded values)`);
+    const before = errs.length;
+    checkHistorySource(a, (m) => errs.push(`${at}: ${m}`));
+    const key = historyKey(a, cfg.groupAddresses);
+    if (errs.length === before && key && cfg.history && !historyKeys.has(key)) errs.push(`${at}: ${key} is not recorded (add it to history.record)`);
+    if (a.direction !== undefined && !ANOMALY_DIRECTIONS.includes(a.direction)) errs.push(`${at}: direction must be one of: ${ANOMALY_DIRECTIONS.join(", ")}`);
+    if (a.sigma !== undefined && !(typeof a.sigma === "number" && a.sigma > 0)) errs.push(`${at}: sigma must be a number above 0, like 3`);
+    if (a.factor !== undefined && !(typeof a.factor === "number" && a.factor > 1)) errs.push(`${at}: factor must be a number above 1, like 2`);
+    if (a.min !== undefined && !(typeof a.min === "number" && a.min >= 0)) errs.push(`${at}: min must be a number of at least 0 (in the value's unit)`);
+    if (a.weekend !== undefined && typeof a.weekend !== "boolean") errs.push(`${at}: weekend must be true or false`);
+    const window = typeof (a.window ?? ANOMALY_DEFAULTS.window) === "string" ? parseDuration(a.window ?? ANOMALY_DEFAULTS.window) : null;
+    if (!(window !== null && window >= 60_000 && window <= 86_400_000)) errs.push(`${at}: window must be a duration from 1m to 24h, like "15m"`);
+    const learn = typeof (a.learn ?? ANOMALY_DEFAULTS.learn) === "string" ? parseDuration(a.learn ?? ANOMALY_DEFAULTS.learn) : null;
+    if (!(learn !== null && learn >= 86_400_000)) return errs.push(`${at}: learn must be a duration of at least 1d, like "14d"`);
+    if (cfg.history && learn > historyRetention) errs.push(`${at}: learn (${a.learn ?? ANOMALY_DEFAULTS.learn}) is longer than history.retention: older values are deleted`);
+    const days = Math.round(learn / 86_400_000);
+    const most = a.weekend ? Math.floor((days * 2) / 7) : days; // weekend: true learns each day type from its own days only
+    const samples = anomalySamples(a);
+    if (!(Number.isInteger(samples) && samples >= 1)) errs.push(`${at}: samples must be a whole number of at least 1, like 7`);
+    else if (samples > most)
+      errs.push(`${at}: samples ${samples} can't be reached: learn ${a.learn ?? ANOMALY_DEFAULTS.learn} has ${most}${a.weekend ? " weekend" : ""} days (learn longer or lower samples)`);
+  };
+
+  const applianceNames = new Set<string>();
+  if (cfg.appliances !== undefined) {
+    if (!isMap(cfg.appliances) || !Object.keys(cfg.appliances).length)
+      errs.push("appliances needs at least one appliance, like { washer: { ga: 4/1/10, start: 10, finish: 5 } }");
+    else
+      for (const [name, a] of Object.entries(cfg.appliances)) {
+        applianceNames.add(name);
+        const where = `appliances.${name}`;
+        if (!/^[\w-]+$/.test(name)) errs.push(`${where}: name may only use letters, digits, _ and -`);
+        if (!isMap(a)) {
+          errs.push(`${where} must be a mapping like { ga: 4/1/10, start: 10, finish: 5 }`);
+          continue;
+        }
+        const sources = (["ga", "mqtt", "modbus", "http"] as const).filter((k) => a[k] !== undefined);
+        if (sources.length !== 1) errs.push(`${where}: give exactly one power source: ga, mqtt, modbus or http`);
+        const checkGa = (ga: unknown, iface: unknown, what: string) => {
+          if (!knx) errs.push(`${where}: ${needsKnx(what)}`);
+          if (typeof ga !== "string" || !GROUP_ADDR.test(ga)) errs.push(`${where}: ${what} must be a group address like 4/1/10`);
+          else if (!cfg.groupAddresses?.[ga]) errs.push(`${where}: ${ga} must be listed in groupAddresses (its DPT decodes the value)`);
+          if (iface !== undefined && !names.has(iface as string)) errs.push(`${where}: unknown interface "${iface}"`);
+        };
+        const dotted = (v: unknown) => typeof v === "string" && /^[\w-]+(\.[\w-]+)*$/.test(v);
+        if (a.ga !== undefined) checkGa(a.ga, a.interface, "ga");
+        else if (a.interface !== undefined) errs.push(`${where}: interface only goes with ga`);
+        if (a.mqtt !== undefined) {
+          if (!cfg.mqtt) errs.push(`${where}.mqtt needs the top-level "mqtt" config`);
+          if (!isMap(a.mqtt) || typeof a.mqtt.topic !== "string" || !a.mqtt.topic || /[+#]/.test(a.mqtt.topic)) errs.push(`${where}.mqtt.topic must be a topic without wildcards`);
+          if (isMap(a.mqtt) && a.mqtt.path !== undefined && !dotted(a.mqtt.path)) errs.push(`${where}.mqtt.path must be a field or dotted path like "ENERGY.Power"`);
+        }
+        if (a.modbus !== undefined) {
+          if (!isMap(a.modbus)) errs.push(`${where}.modbus must be a mapping like { host: 192.168.1.70, register: 30775, kind: input, format: int32 }`);
+          else checkModbusSource(a.modbus as ModbusSource, (m) => errs.push(`${where}: ${m}`));
+        }
+        if (a.http !== undefined) {
+          const h = a.http;
+          if (!isMap(h) || !isUrl(h.url)) errs.push(`${where}.http.url must be an http(s) URL`);
+          if (isMap(h) && h.path !== undefined && !dotted(h.path)) errs.push(`${where}.http.path must be a field or dotted path like "apower"`);
+          if (isMap(h) && h.headers !== undefined && !(isMap(h.headers) && Object.values(h.headers).every((v) => typeof v === "string"))) errs.push(`${where}.http.headers must be a mapping of text values`);
+          if (isMap(h) && h.timeout !== undefined && !((parseDuration(h.timeout) ?? 0) >= 100)) errs.push(`${where}.http.timeout must be a duration like "5s"`);
+        }
+        if (a.every !== undefined) {
+          if (a.modbus === undefined && a.http === undefined) errs.push(`${where}: every is for modbus/http sources (ga and mqtt deliver on their own)`);
+          if (!((parseDuration(a.every) ?? 0) >= 1000)) errs.push(`${where}.every must be a duration of at least 1s, like "10s"`);
+        }
+        const watt = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+        if (!(watt(a.start) && a.start > 0)) errs.push(`${where}.start must be a number of watts > 0, like 10 (running above it)`);
+        if (a.finish !== undefined && !(watt(a.finish) && a.finish > 0)) errs.push(`${where}.finish must be a number of watts > 0, like 5 (done below it)`);
+        else if (a.finish !== undefined && watt(a.start) && a.finish > a.start) errs.push(`${where}.finish must not be above start`);
+        if (a.standby !== undefined && !watt(a.standby)) errs.push(`${where}.standby must be a number of watts, like 0.5`);
+        else if (a.standby !== undefined && watt(a.start) && a.standby >= (a.finish ?? a.start)) errs.push(`${where}.standby must be below finish (the draw of a finished but switched-on appliance is between them)`);
+        for (const k of ["startAfter", "finishAfter"] as const) if (a[k] !== undefined && parseDuration(a[k]) === null) errs.push(`${where}.${k} must be a duration like "${k === "startAfter" ? "1m" : "5m"}" (or "0s")`);
+        if (a.reset !== undefined) {
+          const r = a.reset;
+          if (!isMap(r) || (r.ga === undefined && r.after === undefined)) errs.push(`${where}.reset needs ga (door contact, button) and/or after, like { after: "2h" }`);
+          else {
+            if (r.ga !== undefined) checkGa(r.ga, r.interface, "reset.ga");
+            else if (r.interface !== undefined || r.value !== undefined) errs.push(`${where}.reset: interface and value only go with ga`);
+            if (r.after !== undefined && !((parseDuration(r.after) ?? 0) >= 1000)) errs.push(`${where}.reset.after must be a duration like "2h"`);
+          }
+        }
+      }
+  }
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -1743,6 +1954,16 @@ export function validate(cfg: Config): Config {
       errs.push(`${where}: if.date must be two month-days, like ["12-01", "01-06"] (quote them)`);
     if (cond.seasons !== undefined && !(Array.isArray(cond.seasons) && cond.seasons.length && cond.seasons.every((s) => SEASONS.includes(s))))
       errs.push(`${where}: if.seasons must be a list of ${SEASONS.join(", ")}`);
+    if (cond.appliance !== undefined) {
+      if (!cfg.appliances) errs.push(`${where}: if.appliance needs the top-level "appliances" config`);
+      else if (!isMap(cond.appliance) || !Object.keys(cond.appliance).length) errs.push(`${where}: if.appliance must be a mapping like { washer: running }`);
+      else
+        for (const [name, st] of Object.entries(cond.appliance)) {
+          if (!applianceNames.has(name)) errs.push(`${where}: if.appliance: unknown appliance "${name}" (not in appliances)`);
+          const list = Array.isArray(st) ? st : [st];
+          if (!list.length || !list.every((x) => (APPLIANCE_STATES as readonly unknown[]).includes(x))) errs.push(`${where}: if.appliance ${name} must be ${APPLIANCE_STATES.join(", ")} or a list of them`);
+        }
+    }
     if (cond.limited !== undefined) {
       if (typeof cond.limited !== "boolean") errs.push(`${where}: if.limited must be true or false`);
       if (!cfg.powerLimit) errs.push(`${where}: if.limited needs the top-level "powerLimit" config`);
@@ -1758,6 +1979,35 @@ export function validate(cfg: Config): Config {
             else checkMatch(v, `if.variable ${name}`, (m) => errs.push(`${where}: ${m}`));
           } else checkVarValue(name, v, `${where}: if.variable`);
         }
+    }
+    if (cond.anomaly !== undefined) {
+      if (!Array.isArray(cond.anomaly) || !cond.anomaly.length) errs.push(`${where}: if.anomaly must be a list like [{ ga: 4/1/1, sigma: 3 }]`);
+      else
+        cond.anomaly.forEach((a, i) => {
+          if (!a || typeof a !== "object") return errs.push(`${where}: if.anomaly[${i}] must be a mapping like { ga: 4/1/1, sigma: 3 }`);
+          checkAnomaly(a, `${where}: if.anomaly[${i}]`);
+        });
+    }
+    if (cond.history !== undefined) {
+      if (!cfg.history) errs.push(`${where}: if.history needs the top-level "history" config`);
+      if (!Array.isArray(cond.history)) errs.push(`${where}: if.history must be a list like [{ ga: 1/2/3, window: 24h, stat: avg, above: 21 }]`);
+      else
+        cond.history.forEach((c, i) => {
+          const at = `${where}: if.history[${i}]`;
+          if (!c || typeof c !== "object") return errs.push(`${at} must be a mapping like { ga: 1/2/3, window: 24h, stat: avg, above: 21 }`);
+          const before = errs.length;
+          checkHistorySource(c, (m) => errs.push(`${at}: ${m}`));
+          const key = historyKey(c, cfg.groupAddresses);
+          if (errs.length === before && key && cfg.history && !historyKeys.has(key)) errs.push(`${at}: ${key} is not recorded (add it to history.record)`);
+          for (const k of ["window", "ago"] as const)
+            if (c[k] !== undefined && !(typeof c[k] === "string" && (parseDuration(c[k]) ?? 0) >= 1000)) errs.push(`${at}: ${k} must be a duration like "24h"`);
+          if (c.stat !== undefined && !(HISTORY_STATS as readonly string[]).includes(c.stat)) errs.push(`${at}: stat must be one of: ${HISTORY_STATS.join(", ")}`);
+          if (c.stat !== undefined && c.window === undefined) errs.push(`${at}: stat needs a window, like window: 24h`);
+          if (c.change !== undefined && typeof c.change !== "boolean") errs.push(`${at}: change must be true or false`);
+          if (c.change && c.ago === undefined) errs.push(`${at}: change needs ago (compare with that long ago), like ago: 24h`);
+          if (c.above === undefined && c.below === undefined) errs.push(`${at}: needs above or below`);
+          checkMatch(c, "if.history", (m) => errs.push(`${at}: ${m}`));
+        });
     }
     if (cond.state?.length && !knx) errs.push(`${where}: ${needsKnx("if.state")}`);
     if (cond.sun !== undefined) {
@@ -2003,6 +2253,11 @@ export function validate(cfg: Config): Config {
         if (r.when.value === undefined && r.when.above === undefined && r.when.below === undefined) errs.push(`${where}: for needs value, above or below`);
       }
     }
+    if (r.when?.type === "appliance") {
+      if (!cfg.appliances) errs.push(`${where}: appliance trigger needs the top-level "appliances" config`);
+      else if (!applianceNames.has(r.when.appliance)) errs.push(`${where}: unknown appliance "${r.when.appliance}" (not in appliances)`);
+      if (r.when.event !== undefined && !["start", "done", "reset"].includes(r.when.event)) errs.push(`${where}: appliance event must be start, done or reset`);
+    }
     if (r.when?.type === "limit") {
       if (!cfg.powerLimit) errs.push(`${where}: limit trigger needs the top-level "powerLimit" config`);
       if (r.when.event !== undefined && !["start", "end", "change"].includes(r.when.event)) errs.push(`${where}: limit event must be start, end or change`);
@@ -2046,6 +2301,13 @@ export function validate(cfg: Config): Config {
         if (w[k] !== undefined && !checkNumbers(w[k])) errs.push(`${where}: call ${k} must be a phone number or a list of them, quoted ("0301234567", "0171*" for a prefix, "anonymous")`);
       if (w.answered !== undefined && typeof w.answered !== "boolean") errs.push(`${where}: call answered must be true or false`);
       if (w.answered !== undefined && (w.event ?? "ring") !== "disconnect") errs.push(`${where}: call answered only works with event: disconnect`);
+    }
+    if (r.when?.type === "anomaly") {
+      const w = r.when;
+      checkAnomaly(w, `${where}: anomaly trigger`);
+      if (w.for !== undefined && !((parseDuration(w.for) ?? 0) >= 60_000)) errs.push(`${where}: anomaly for must be a duration of at least 1m, like "15m" (checked each minute)`);
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: anomaly event must be start or end`);
+      if (w.immediate !== undefined && typeof w.immediate !== "boolean") errs.push(`${where}: anomaly immediate must be true or false`);
     }
     if (r.when?.type === "onvif") {
       const w = r.when;

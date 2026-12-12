@@ -6,6 +6,7 @@ import type { MonitorEvent } from "../monitors/reachability";
 import type { Quake } from "../feeds/quakes";
 import type { TelegramEvent } from "./config";
 import type { LimitEvent } from "../monitors/powerlimit";
+import type { ApplianceEvent } from "../monitors/appliance";
 
 export interface KnxTelegram {
   interface: string;
@@ -207,6 +208,18 @@ export interface AggregateEvent {
   source: string; // the GA whose telegram caused the check
 }
 
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | CallEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+/** An anomaly trigger fired: the current value against the usual value of this hour. */
+export interface AnomalyEvent {
+  kind: "anomaly";
+  event: "start" | "end";
+  source: string; // history key, e.g. "ga:4/1/1"
+  value: number; // average over the window
+  expected: number; // usual value at this hour
+  deviation: number; // value - expected
+  sigmas?: number; // |deviation| / spread (left out when the usual value never varies)
+  days: number; // days learned for this hour
+}
+
+export type TriggerEvent = (AnomalyEvent | ApplianceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | CallEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

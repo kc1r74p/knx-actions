@@ -15,7 +15,7 @@ export interface WebhookDeps {
   fire(hook: string, body: unknown, query: Record<string, string>): void;
 }
 
-function sameToken(got: string, want: string): boolean {
+export function sameToken(got: string, want: string): boolean {
   const a = Buffer.from(got);
   const b = Buffer.from(want);
   return a.length === b.length && timingSafeEqual(a, b);
