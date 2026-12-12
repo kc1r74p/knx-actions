@@ -713,7 +713,7 @@ export interface PresenceConfig {
   awayAfter?: string; // default "10m"
   arp?: boolean; // ARP probing; default true without routers, false with
   routers?: Record<string, RouterConfig>;
-  people: Record<string, string[]>; // name -> MACs of the devices they carry (phones, watches, ...)
+  people: Record<string, string[]>; // name -> devices they carry (phones, watches, ...): MACs, or hostnames as the router reports them
 }
 
 export const ROUTER_TYPES = ["fritzbox", "glinet", "unifi", "openwrt", "pfsense", "opnsense"] as const;
@@ -730,6 +730,7 @@ export interface RouterConfig {
   site?: string; // unifi: site name or internal reference, default "default"
   every?: string; // poll interval, default "30s", at least "10s"
   keepFor?: string; // while the router fails, its last list still counts this long; default "5m"
+  leases?: boolean; // openwrt: also count devices with a DHCP lease (wired ones), default true
   onFail?: "away" | "home"; // after keepFor: devices age out (away, default) or everyone counts as home
 }
 
@@ -1199,6 +1200,8 @@ function checkRouter(where: string, r: RouterConfig | undefined, awayAfter: numb
   else if (awayAfter !== null && awayAfter < 2 * every) err(`${where}.every: presence.awayAfter must be at least twice the router's every (one missed poll must not mean away)`);
   if (parseDuration(r.keepFor ?? "5m") === null) err(`${where}.keepFor must be a duration like "5m" (or "0s")`);
   if (r.onFail !== undefined && r.onFail !== "away" && r.onFail !== "home") err(`${where}.onFail must be away or home`);
+  if (r.leases !== undefined && typeof r.leases !== "boolean") err(`${where}.leases must be true or false`);
+  else if (r.leases !== undefined && r.type !== "openwrt") err(`${where}: leases not used by ${r.type}`);
 }
 
 /** A phone number filter of a call trigger: text (quoted: leading zeros), "anonymous" or a prefix with "*". */
@@ -1262,8 +1265,12 @@ export function validate(cfg: Config): Config {
     else
       for (const [name, macs] of Object.entries(p.people)) {
         people.add(name);
-        if (!Array.isArray(macs) || !macs.length) errs.push(`presence.people.${name} must be a list of MAC addresses, like ["aa:bb:cc:dd:ee:01"]`);
-        else for (const m of macs) if (!isMac(m)) errs.push(`presence.people.${name}: "${m}" is not a MAC address like aa:bb:cc:dd:ee:ff`);
+        if (!Array.isArray(macs) || !macs.length) errs.push(`presence.people.${name} must be a list of MAC addresses or hostnames, like ["aa:bb:cc:dd:ee:01", "annas-iphone"]`);
+        else
+          for (const m of macs) {
+            if (typeof m !== "string" || !(isMac(m) || /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(m)))
+              errs.push(`presence.people.${name}: "${m}" is neither a MAC address like aa:bb:cc:dd:ee:ff nor a hostname like annas-iphone`);
+          }
       }
     if (p?.arp !== undefined && typeof p.arp !== "boolean") errs.push("presence.arp must be true or false");
     if (p?.routers !== undefined) {

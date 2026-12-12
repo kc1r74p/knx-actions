@@ -101,6 +101,7 @@ export const DEFS: Record<string, KeyNode> = {
    "site": null,
    "every": null,
    "keepFor": null,
+   "leases": null,
    "onFail": null
   }
  },

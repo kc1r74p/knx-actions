@@ -15,6 +15,7 @@ import { createSocket } from "node:dgram";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { parseDuration, type PresenceConfig, type RouterConfig } from "../core/config";
+import { isMac } from "../integrations/wol";
 import { createRouter, type RouterSource } from "../integrations/routers";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
@@ -25,6 +26,9 @@ const PROBE = Buffer.from([0]);
 /** "AA-BB-CC-DD-EE-FF" / "aabbccddeeff" -> "aa:bb:cc:dd:ee:ff" */
 export const normMac = (m: string) =>
   m.trim().toLowerCase().replace(/[:-]/g, "").match(/../g)!.join(":");
+
+/** A people entry: a MAC (normalized) or a hostname (lower case, as the router reports it). */
+const deviceKey = (d: string) => (isMac(d) ? normMac(d) : d.trim().toLowerCase());
 
 /** /proc/net/arp -> MAC -> IP of the complete entries (flag 0x2; failed/incomplete ones have 0x0). */
 export function parseArp(text: string): Map<string, string> {
@@ -119,7 +123,7 @@ export class Presence {
     private io: PresenceIO = realIO,
     makeRouter: (cfg: RouterConfig) => RouterSource = (c) => createRouter(c),
   ) {
-    this.people = Object.entries(cfg.people).map(([name, macs]) => [name, macs.map(normMac)]);
+    this.people = Object.entries(cfg.people).map(([name, devs]) => [name, devs.map(deviceKey)]);
     this.awayAfter = parseDuration(cfg.awayAfter ?? "10m")!;
     this.started = io.now(); // everyone counts as home for awayAfter after start: no alerts on a restart
     this.arp = cfg.arp ?? !cfg.routers;
@@ -133,8 +137,13 @@ export class Presence {
     }));
   }
 
-  private macs() {
+  private keys() {
     return this.people.flatMap(([, m]) => m);
+  }
+
+  /** The MAC entries only: ARP can't look up a hostname. */
+  private macs() {
+    return this.keys().filter(isMac);
   }
 
   private here(mac: string, now: number) {
@@ -155,22 +164,26 @@ export class Presence {
    * sources: pollers like the routers call it every round, push sources whenever they hear something.
    */
   report(source: string, sightings: Sighting[], now = this.io.now()) {
-    const wanted = new Set(this.macs());
+    const wanted = new Set(this.keys());
     const people = new Set(this.people.map(([n]) => n));
     for (const s of sightings) {
       if (s.person !== undefined && people.has(s.person)) this.personSeen.set(s.person, now);
-      if (s.mac === undefined) continue;
-      let mac: string;
-      try {
-        mac = normMac(s.mac);
-      } catch {
-        continue; // not a MAC
+      const keys: string[] = [];
+      if (s.mac !== undefined) {
+        try {
+          keys.push(normMac(s.mac));
+        } catch {
+          // not a MAC
+        }
       }
-      if (!wanted.has(mac)) continue;
-      this.seen.set(mac, now);
-      this.via.set(mac, source);
-      if (s.ip) this.ips.set(mac, s.ip);
-      if (s.name) this.names.set(mac, s.name);
+      if (s.name) keys.push(s.name.trim().toLowerCase()); // a hostname entry matches the router-reported name
+      for (const key of keys) {
+        if (!wanted.has(key)) continue;
+        this.seen.set(key, now);
+        this.via.set(key, source);
+        if (s.ip && isMac(key)) this.ips.set(key, s.ip); // IPs feed the ARP probes: MACs only
+        if (s.name) this.names.set(key, s.name);
+      }
     }
   }
 
@@ -223,7 +236,7 @@ export class Presence {
       if (r.error !== msg) log.warn(`presence: router ${name}: ${msg}`);
       r.error = msg;
       if (now - (r.lastOk ?? this.started) < r.keepFor) this.report(name, r.last, now);
-      else if (r.cfg.onFail === "home") this.report(name, this.macs().map((mac) => ({ mac })), now);
+      else if (r.cfg.onFail === "home") this.report(name, this.keys().map((k) => (isMac(k) ? { mac: k } : { name: k })), now);
     }
   }
 
@@ -261,8 +274,9 @@ export class Presence {
         {
           home: this.isHome(name),
           devices: macs.map((mac) => {
+            const id = isMac(mac) ? { mac } : { hostname: mac };
             const at = this.seen.get(mac);
-            return { mac, ip: this.ips.get(mac), name: this.names.get(mac), via: this.via.get(mac), lastSeen: at && new Date(at).toISOString(), here: this.here(mac, now) };
+            return { ...id, ip: this.ips.get(mac), name: this.names.get(mac), via: this.via.get(mac), lastSeen: at && new Date(at).toISOString(), here: this.here(mac, now) };
           }),
         },
       ]),

@@ -141,6 +141,27 @@ describe("Presence with routers", () => {
     expect(io.probes).toEqual([]); // no ARP with routers unless arp: true
   });
 
+  test("a hostname entry matches the router-reported name, case-insensitive; MAC entries still work", async () => {
+    const { io, p, lists } = setup({ fritz: {} }, { people: { anna: ["Annas-iPhone", "aa:bb:cc:dd:ee:01"], ben: ["bens-pixel"] } });
+    lists.fritz = [{ mac: "11:22:33:44:55:66", name: "ANNAS-iphone", ip: "192.168.178.20" }, { mac: "77:77:77:77:77:77", name: "other" }];
+    io.t = 11 * MIN;
+    await p.poll("fritz");
+    expect(p.isHome("anna")).toBe(true);
+    expect(p.isHome("ben")).toBe(false);
+    expect(p.status().anna!.devices[0]).toMatchObject({ hostname: "annas-iphone", name: "ANNAS-iphone", via: "fritz", here: true });
+    expect(p.status().anna!.devices[1]).toMatchObject({ mac: "aa:bb:cc:dd:ee:01", here: false });
+    io.t = 22 * MIN; // not reported again: ages out
+    expect(p.isHome("anna")).toBe(false);
+  });
+
+  test("onFail: home covers hostname entries", async () => {
+    const { io, p, lists } = setup({ fritz: { keepFor: "1m", onFail: "home" } }, { people: { ben: ["bens-pixel"] } });
+    lists.fritz = new Error("timeout");
+    io.t = 30 * MIN;
+    await p.poll("fritz");
+    expect(p.isHome("ben")).toBe(true);
+  });
+
   test("a failing router: last list counts for keepFor, then devices age out (onFail: away)", async () => {
     const { io, p, lists } = setup({ fritz: { keepFor: "5m" } });
     lists.fritz = [{ mac: "aa:bb:cc:dd:ee:01" }];
@@ -217,8 +238,9 @@ describe("validate presence", () => {
   });
   test("errors", () => {
     expect(() => validate(base({}))).toThrow(/needs the top-level "presence"/);
-    expect(() => validate(base({ presence: { people: { anna: ["nope"] } } }))).toThrow(/not a MAC/);
-    expect(() => validate(base({ presence: { people: { anna: "aa:bb:cc:dd:ee:01" as never } } }))).toThrow(/must be a list of MAC/);
+    expect(() => validate(base({ presence: { people: { anna: ["not a host!"] } } }))).toThrow(/neither a MAC address/);
+    expect(() => validate(base({ presence: { people: { anna: ["Annas-iPhone", "aa:bb:cc:dd:ee:01"] } } }))).not.toThrow();
+    expect(() => validate(base({ presence: { people: { anna: "aa:bb:cc:dd:ee:01" as never } } }))).toThrow(/must be a list of MAC addresses or hostnames/);
     expect(() => validate(base({ presence: { people: {} } }))).toThrow(/at least one person/);
     expect(() => validate(base({ presence: { people: { anna: ["aa:bb:cc:dd:ee:01"] } } }, { home: ["ben"] }))).toThrow(/unknown person "ben"/);
     expect(() => validate(base({ presence: { every: "1s", people: { anna: ["aa:bb:cc:dd:ee:01"] } } }))).toThrow(/at least 5s/);
