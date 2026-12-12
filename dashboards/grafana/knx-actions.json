@@ -1191,7 +1191,7 @@
       "gridPos": {
         "x": 0,
         "y": 42,
-        "w": 4,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1257,6 +1257,15 @@
           },
           "expr": "max by (appliance) (knx_actions_appliance_running{job=~\"$job\", instance=~\"$instance\"})",
           "legendFormat": "{{appliance}} running"
+        },
+        {
+          "refId": "H",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (charger) (knx_actions_ocpp_connected{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "wallbox {{charger}} connected"
         }
       ],
       "fieldConfig": {
@@ -1319,9 +1328,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 4,
+        "x": 2,
         "y": 42,
-        "w": 4,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1379,9 +1388,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 8,
+        "x": 4,
         "y": 42,
-        "w": 4,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1430,9 +1439,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 12,
+        "x": 6,
         "y": 42,
-        "w": 4,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1481,9 +1490,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 16,
+        "x": 8,
         "y": 42,
-        "w": 4,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1525,6 +1534,159 @@
     {
       "id": 30,
       "type": "timeseries",
+      "title": "Wallbox power",
+      "description": "W per wallbox connector (OCPP MeterValues)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 42,
+        "w": 2,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (charger, connector) (knx_actions_ocpp_power_watts{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "{{charger}} {{connector}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Wallbox energy charged",
+      "description": "Wh per wallbox, counted when a charging session ends",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 42,
+        "w": 2,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (charger) (increase(knx_actions_ocpp_energy_wh_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{charger}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "OCPP messages",
+      "description": "in: from the wallboxes, out: commands (rejected/timeout = the command failed)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 42,
+        "w": 2,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (direction, action, result) (increase(knx_actions_ocpp_messages_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{direction}} {{action}} {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
       "title": "Appliance runs",
       "description": "Completed runs (done)",
       "datasource": {
@@ -1532,9 +1694,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 20,
+        "x": 16,
         "y": 42,
-        "w": 4,
+        "w": 8,
         "h": 8
       },
       "targets": [
@@ -1574,7 +1736,7 @@
       }
     },
     {
-      "id": 31,
+      "id": 34,
       "type": "row",
       "title": "Outside",
       "collapsed": false,
@@ -1587,7 +1749,7 @@
       "panels": []
     },
     {
-      "id": 32,
+      "id": 35,
       "type": "timeseries",
       "title": "Active warnings",
       "description": "",
@@ -1638,7 +1800,7 @@
       }
     },
     {
-      "id": 33,
+      "id": 36,
       "type": "timeseries",
       "title": "Kp index",
       "description": "",
@@ -1689,7 +1851,7 @@
       }
     },
     {
-      "id": 34,
+      "id": 37,
       "type": "timeseries",
       "title": "Aircraft seen",
       "description": "",
@@ -1740,7 +1902,7 @@
       }
     },
     {
-      "id": 35,
+      "id": 38,
       "type": "row",
       "title": "System",
       "collapsed": false,
@@ -1753,7 +1915,7 @@
       "panels": []
     },
     {
-      "id": 36,
+      "id": 39,
       "type": "timeseries",
       "title": "Config reloads",
       "description": "",
@@ -1804,7 +1966,7 @@
       }
     },
     {
-      "id": 37,
+      "id": 40,
       "type": "timeseries",
       "title": "MCP calls",
       "description": "",
@@ -1855,7 +2017,7 @@
       }
     },
     {
-      "id": 38,
+      "id": 41,
       "type": "timeseries",
       "title": "Variable file saves",
       "description": "",

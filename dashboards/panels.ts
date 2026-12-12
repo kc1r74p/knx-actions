@@ -113,6 +113,7 @@ export const rows: Row[] = [
           { expr: `max by (monitor) (${m("monitor_up")})`, legend: "{{monitor}} reachable" },
           { expr: `max by (camera) (${m("onvif_connected")})`, legend: "{{camera}} events (ONVIF)" },
           { expr: `max by (appliance) (${m("appliance_running")})`, legend: "{{appliance}} running" },
+          { expr: `max by (charger) (${m("ocpp_connected")})`, legend: "wallbox {{charger}} connected" },
         ],
       },
       {
@@ -126,6 +127,9 @@ export const rows: Row[] = [
       { title: "Electricity price", kind: "timeseries", description: "Per kWh, in the currency of the source", queries: [{ expr: `max by (source) (${m("price_current")})`, legend: "{{source}}" }] },
       { title: "Renewable share", kind: "timeseries", unit: "percent", queries: [{ expr: `max by (country) (${m("renewable_share")})`, legend: "{{country}}" }] },
       { title: "Appliance power", kind: "timeseries", description: "W, last reading per appliance", queries: [{ expr: `max by (appliance) (${m("appliance_power_watts")})`, legend: "{{appliance}}" }] },
+      { title: "Wallbox power", kind: "timeseries", description: "W per wallbox connector (OCPP MeterValues)", queries: [{ expr: `max by (charger, connector) (${m("ocpp_power_watts")})`, legend: "{{charger}} {{connector}}" }] },
+      { title: "Wallbox energy charged", kind: "timeseries", description: "Wh per wallbox, counted when a charging session ends", queries: [{ expr: inc("ocpp_energy_wh_total", "charger"), legend: "{{charger}}" }] },
+      { title: "OCPP messages", kind: "timeseries", description: "in: from the wallboxes, out: commands (rejected/timeout = the command failed)", queries: [{ expr: inc("ocpp_messages_total", "direction, action, result"), legend: "{{direction}} {{action}} {{result}}" }] },
       { title: "Appliance runs", kind: "timeseries", description: "Completed runs (done)", queries: [{ expr: inc("appliance_runs_total", "appliance"), legend: "{{appliance}}" }] },
     ],
   },

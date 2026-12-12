@@ -1,6 +1,6 @@
 // Action registry. Add a new action type: extend `Action` in config.ts and add a case here.
 
-import { parseDuration, type Action, type ModbusTarget, type Verify } from "./config";
+import { parseDuration, type Action, type ModbusTarget, type OcppCommand, type Verify } from "./config";
 import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
 import { modbusRead, modbusWrite, sunspecRead, sunspecWrite } from "../integrations/modbus";
@@ -53,6 +53,10 @@ export interface ActionContext {
   limited?(): boolean | undefined;
   /** State of an appliance (if.appliance): idle, running or done; undefined when not configured. */
   appliance?(name: string): string | undefined;
+  /** Send a command to a wallbox (ocpp action); resolves with a short result, throws when refused or unanswered. */
+  ocpp?(cmd: OcppCommand): Promise<string>;
+  /** Connector statuses of a wallbox (if.ocpp); undefined while not connected. */
+  ocppStatus?(charger: string): string[] | undefined;
   /** Current value of a variable (if.variable); undefined when unset. */
   variable?(name: string): unknown;
   /** Set a variable (set action); throws when the value isn't allowed. */
@@ -90,6 +94,8 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
       return `modbus ${renderString(a.host, trigger)} unit ${a.unit ?? 1} ${a.sunspec !== undefined ? `sunspec ${a.sunspec}` : `${a.kind ?? "holding"} ${a.register}`} = ${j(render(a.value, trigger))}${a.verify ? " (verify)" : ""}`;
     case "wled":
       return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
+    case "ocpp":
+      return `ocpp ${ocppText(ocppCommand(a, trigger))}`;
     case "set":
       return `set ${a.variable} = ${j(render(a.value, trigger))}`;
     case "rule":
@@ -170,6 +176,11 @@ export async function runAction(
     }
     case "hue":
       return sendHue(a, trigger);
+    case "ocpp": {
+      if (!ctx.ocpp) throw new Error("ocpp not configured");
+      const res = await ctx.ocpp(ocppCommand(a, trigger));
+      return void log.info(`ocpp: ${res}`);
+    }
     case "rule": {
       if (!ctx.setRuleEnabled) throw new Error("rule action not available here");
       return ctx.setRuleEnabled(a.rule, truthy(render(a.enabled, trigger)));
@@ -208,6 +219,18 @@ export async function runAction(
 }
 
 const j = (v: unknown) => JSON.stringify(v);
+
+/** The command with its {{placeholders}} filled (limit, gridPower, idTag). */
+function ocppCommand(a: Extract<Action, { action: "ocpp" }>, trigger?: TriggerEvent | { error: string }): OcppCommand {
+  const { action: _a, ...cmd } = a;
+  const r = render(cmd, trigger) as OcppCommand;
+  // a placeholder gives text for numbers inside a string ("{{value}} "): numbers where numbers are meant
+  for (const k of ["limit", "gridPower"] as const) if (typeof r[k] === "string" && r[k] !== "" && Number.isFinite(Number(r[k]))) r[k] = Number(r[k]);
+  return r;
+}
+
+const ocppText = (c: OcppCommand) =>
+  `${c.charger} ${c.command}${c.connector !== undefined ? ` connector ${c.connector}` : ""}${c.limit !== undefined ? ` ${j(c.limit)} ${c.unit ?? "A"}` : ""}${c.gridPower !== undefined ? ` from grid ${j(c.gridPower)} W` : ""}${c.idTag ? ` idTag ${c.idTag}` : ""}${c.hard ? " (hard)" : ""}`;
 /** enabled from a placeholder: true, 1, "true", "on", "1" resume; anything else pauses. */
 const truthy = (v: unknown) => v === true || v === 1 || (typeof v === "string" && /^(true|on|1|yes)$/i.test(v.trim()));
 

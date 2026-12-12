@@ -13,6 +13,7 @@ import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
 import { handleWebhook } from "./core/hooks";
 import { UpdateCheck } from "./core/updates";
+import { OcppServer } from "./integrations/ocpp";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -55,7 +56,9 @@ const hub = new KnxHub(
 const statePath = process.env.STATE_PATH ?? "./data/state.json";
 const variables = new Variables(statePath || undefined, (name, value, previous) => void rt.engine.onVariable(name, value, previous));
 variables.configure(config.variables ?? {});
-const shared: Shared = { hub, mqtt, variables, paused: new Set(), current: () => rt.engine };
+// OCPP: wallboxes keep their WebSocket across reloads; a new port (or adding/removing ocpp) needs a restart
+const ocpp = config.ocpp ? new OcppServer(config.ocpp, (ev) => void rt.engine.onOcpp(ev)) : undefined;
+const shared: Shared = { hub, mqtt, ocpp, variables, paused: new Set(), current: () => rt.engine };
 
 const dryRunNotice = (cfg: Config) => {
   if (cfg.dryRun) log.warn("DRY RUN: actions that change something are logged, not sent (KNX writes, MQTT, webhooks, Modbus, WLED, Hue, WOL)");
@@ -99,6 +102,10 @@ gauge("ups_on_battery", "1 while the UPS runs on battery (top-level ups, NUT).",
 gauge("power_limited", "1 while the grid operator's power limit is active (top-level powerLimit), incl. failsafe.", () =>
   rt.powerLimit ? [[{}, rt.powerLimit.limited ? 1 : 0]] : [],
 );
+gauge("ocpp_connected", "1 while the wallbox is connected (top-level ocpp).", () => (ocpp?.connected() ?? []).map(([charger, up]) => [{ charger }, up ? 1 : 0]));
+gauge("ocpp_power_watts", "Charging power per wallbox connector (OCPP MeterValues), W.", () =>
+  (ocpp?.powers() ?? []).map(([charger, connector, w]) => [{ charger, connector: String(connector) }, w]),
+);
 gauge("appliance_power_watts", "Last power reading of an appliance (top-level appliances), W.", () =>
   (rt.appliances?.powers() ?? []).map(([appliance, w]) => [{ appliance }, w]),
 );
@@ -118,6 +125,7 @@ gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
 
 hub.start();
 mqtt?.start();
+ocpp?.start();
 for (const c of rt.fresh) c.start();
 const ticker = startScheduler((now) => void rt.engine.onTick(now));
 
@@ -133,6 +141,10 @@ async function reload(why: string) {
     const kept = restartNeeded(config, cfg);
     if (kept.length) log.warn(`config reload: changes to ${kept.join(", ")} need a restart; the running values stay in use`);
     const next: Config = { ...cfg, interfaces: config.interfaces, mqtt: config.mqtt, http: config.http };
+    // ocpp keeps the port it listens on; without the server (or after removing ocpp) the running state stays
+    if (!!config.ocpp !== !!cfg.ocpp) next.ocpp = rt.config.ocpp;
+    else if (cfg.ocpp) next.ocpp = { ...cfg.ocpp, port: config.ocpp!.port };
+    if (next.ocpp) ocpp?.reconfigure(next.ocpp);
     hub.reconfigure(next, readOnConnectFor(next));
     variables.configure(next.variables ?? {});
     mqtt?.setTopics(mqttTopics(next));
@@ -195,6 +207,7 @@ const statusBody = () => ({
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...(rt.appliances && { appliances: rt.appliances.status() }),
+  ...(ocpp && { ocpp: ocpp.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
   ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
@@ -287,6 +300,7 @@ const shutdown = async () => {
   rt.powerLimit?.stop();
   rt.appliances?.stop();
   updateCheck?.stop();
+  ocpp?.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

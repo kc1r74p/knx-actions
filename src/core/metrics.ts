@@ -86,6 +86,8 @@ export const metrics = {
   rssFetches: reg(new Counter(`${P}_rss_fetches_total`, "RSS/Atom feed fetches by feed and result (ok|error).")),
   departureFetches: reg(new Counter(`${P}_departure_fetches_total`, "Public transport departure fetches by result (ok|error).")),
   onvifPulls: reg(new Counter(`${P}_onvif_pulls_total`, "ONVIF event pulls by camera and result (ok|error).")),
+  ocppMessages: reg(new Counter(`${P}_ocpp_messages_total`, "OCPP messages by direction (in: from the wallbox, out: commands), action and result (ok|error|rejected|timeout).")),
+  ocppEnergy: reg(new Counter(`${P}_ocpp_energy_wh_total`, "Energy charged per wallbox (OCPP), Wh, added when a transaction stops.")),
   applianceRuns: reg(new Counter(`${P}_appliance_runs_total`, "Completed appliance runs (event done) by appliance.")),
   appliancePolls: reg(new Counter(`${P}_appliance_polls_total`, "Power reads of modbus/http appliances by appliance and result (ok|error).")),
   webhookCalls: reg(new Counter(`${P}_webhook_calls_total`, "Incoming webhook calls by hook and result (ok|unauthorized|not_found|bad_request).")),

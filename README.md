@@ -168,6 +168,7 @@ What each piece can be used for:
 | [HTTP](#polling-http-apis) ([webhooks](#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
 | [Incoming webhooks](#incoming-webhooks) | `webhook` | | | Phone shortcut "Leaving" → house mode away |
 | [ONVIF events](#onvif-events) (cameras, NVRs, intercoms) | `onvif` | | | Person at the front door → hall light on |
+| [OCPP wallboxes](#ocpp-wallboxes) (central system) | `ocpp` | `ocpp` | `ocpp` | Car full → push; current limit from the PV surplus |
 | [Modbus TCP](#modbus-tcp) | `modbus` (poll) | | `modbus` | PV surplus → heating rod on |
 | [WLED](#wled) | | | `wled` | Doorbell → LED strip blinks red |
 | [Philips Hue](#philips-hue) | | | `hue` | KNX scene → Hue scene Relax |
@@ -231,6 +232,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Incoming webhooks](#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
 - [ONVIF events](#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
   [door intercoms and cameras](#recipes-door-intercoms-and-cameras) (Reolink, Akuvox, ...)
+- [OCPP wallboxes](#ocpp-wallboxes): wallboxes connect to knx-actions (OCPP 1.6J): plug, status, sessions, meter values; start, stop, current limit
 - [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, meters; [SunSpec](#sunspec-pv-inverters-and-meters) points by name
 - [WLED](#wled): LED controllers via their JSON API
 - [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
@@ -240,7 +242,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 **Recipes** (no extra integration needed)
 
 - [Heat pumps and PV](#recipes-heat-pumps-and-pv): safety with heavy loads, SG Ready, heating rod on PV surplus, Fronius Solar API
-- [Wallboxes](#recipes-wallboxes): evcc, go-e, Modbus status registers, car plugged in / charging done
+- [Wallboxes](#recipes-wallboxes): OCPP, evcc, go-e, Modbus status registers, car plugged in / charging done
 - [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota)
 - [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp
 - [Sonos](#recipes-sonos): volume, play and pause over the local network
@@ -362,6 +364,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
 | `when` limit | `event`: `start` (default) | `end` | `change`. See [Power limit](#power-limit-14a). |
 | `when` appliance | `appliance` (a name from `appliances`), `event`: `done` (default) \| `start` \| `reset`. See [Appliances](#appliances-washer-dryer-dishwasher). |
+| `when` ocpp | `charger` (a name from `ocpp.chargers`), `event`: `connected` \| `disconnected` \| `status` \| `start` \| `stop` \| `meter`, `connector`, `status` / `from` (status), `idTag` (start/stop), `field` + `value` / `above` / `below` / `for` (meter). See [OCPP wallboxes](#ocpp-wallboxes). |
 | `when` variable | `name`, `value` (optional). See [House mode](#house-mode-variables). |
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
 | `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional) or `query` (URL parameter, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
@@ -377,8 +380,8 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` aggregate | `gas` (2+), `interface`, `fn`: `min` | `max` | `avg` | `sum` | `count` (+ `match`), `value` / `above` / `below`, `for`. See [Aggregates](#aggregates-several-gas). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `ocpp: {charger: status | [statuses]}` ([OCPP](#ocpp-wallboxes)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)), `ocpp {charger, command, connector?, idTag?, limit? | gridPower?, unit?, phases?, profile?, ...}` ([OCPP wallboxes](#ocpp-wallboxes)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
@@ -389,6 +392,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
 | `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
 | `rss` | name → `{ url, every }` (`15m`, at least `5m`): RSS 2.0 or Atom. See [News feeds](#news-feeds-rss-atom). |
+| `ocpp` | `port` (`9000`, restart), `heartbeat` (`5m`), `timeout` (`15s`), `idTags` (accepted cards; default all), `chargers` (name → `{ id?, password?, idTag? }`). See [OCPP wallboxes](#ocpp-wallboxes). |
 | `onvif` | name → `{ host, port?, user?, password?, path? }` (port `80`, path `/onvif/device_service`): ONVIF devices whose events `onvif` triggers use. See [ONVIF events](#onvif-events). |
 | `departures` | `provider` (`motis`, default, or `hafas`), `url` (default Transitous; required for hafas), `every` (`2m`, at least `1m`), `stops` (name → `{ stop, line?, direction?, walk? }`). See [Departures](#public-transport-departures). |
 | `stocks` | `symbols` (name → Yahoo Finance symbol: `AAPL`, `SAP.DE`, `"^GDAXI"`, `EURUSD=X`, `BTC-EUR`), `every` (`5m`, at least `1m`). See [Stocks](#stocks-and-indices). |
@@ -2274,6 +2278,153 @@ rules:
 
 Simulate: `curl -X POST -d '{"onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start"}' http://knx-actions:8080/simulate`.
 
+### OCPP wallboxes
+
+Most wallboxes speak **OCPP 1.6J** to a "backend" (central system): the box opens a WebSocket to it, reports
+plug, status, sessions and meter values, and takes commands (start, stop, current limit). With the top-level
+`ocpp`, knx-actions is that backend, on the local network, without a vendor cloud.
+
+```yaml
+ocpp:
+  port: 9000                          # own port (default 9000), not the http port
+  # heartbeat: 5m                     # told to the box at boot
+  # timeout: 15s                      # wait for answers to commands
+  # idTags: ["04A1B2C3D4"]            # accepted RFID cards; left out: every card is accepted
+  chargers:
+    garage:
+      id: CP001                       # the box's charge point id (default: the name)
+      password: "${OCPP_PASSWORD}"    # optional Basic auth (OCPP security profile 1), at least 8 characters
+      # idTag: knx-actions            # idTag of remote starts
+```
+
+**Point the wallbox at knx-actions.** In the box's web UI or app, look for "OCPP", "backend URL", "central
+system" or "OCPP server" (ABL, Alfen, Wallbox, Vestel, Mennekes, Webasto, Easee/Zaptec only via their cloud).
+Enter `ws://<knx-actions host>:9000/ocpp/` and the charge point id `CP001`, or the full URL
+`ws://<knx-actions host>:9000/ocpp/CP001` when there is only one field: the last part of the path is the id. Pick
+OCPP **1.6J** (JSON), not 1.5 or 2.0.1. With a `password`, enter it as the OCPP / Basic auth password; the user
+is the charge point id. An unknown id is refused and logged (`unknown charge point id "..."`), so the log tells
+you the id the box uses.
+
+- **A box talks to one backend.** Pointing it at knx-actions replaces the vendor cloud, app or company billing.
+  Some boxes can forward ("OCPP proxy"); otherwise decide which one you need.
+- **Security:** plain `ws://` sends the password readable on the wire. Use it on a trusted LAN (or a separate
+  VLAN) only. For `wss://`, put a TLS reverse proxy (Caddy, nginx, Traefik) in front that forwards WebSocket
+  upgrades to the port; the box then uses `wss://` and the proxy's certificate. Don't forward the port to the
+  internet.
+- Why its own port: it's a WebSocket server for devices, separate from `/status` and the dashboards, and
+  `ocpp` (chargers, idTags, timeouts) reloads with the config while `http` needs a restart. A changed
+  `ocpp.port` needs a restart; the boxes stay connected through a reload. With host networking (the default)
+  nothing else is needed; Helm: `ocppPort: 9000` adds it to the container and the Service.
+
+```yaml
+rules:
+  - name: Car plugged in -> garage light (dark only)
+    when: { type: ocpp, charger: garage, event: status, status: Preparing }
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: 1/5/1, value: true }
+
+  - name: Charging done -> push with the session energy
+    when: { type: ocpp, charger: garage, event: status, status: [SuspendedEV, Finishing], from: Charging }
+    cooldown: 30m                                         # the car may top up and pause again
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Car full: {{sessionEnergy}} Wh" }
+
+  - name: Session ended -> log energy
+    when: { type: ocpp, charger: garage, event: stop }
+    then:
+      - { action: log, message: "{{idTag}} charged {{sessionEnergy}} Wh ({{reason}})" }
+
+  - name: Charging power -> KNX display (DPT 14.056)
+    when: { type: ocpp, charger: garage, event: meter, field: power }   # fires when the value changes
+    then:
+      - { action: write, ga: 7/7/11, value: "{{power}}" }
+
+  - name: Wallbox lost -> push
+    when: { type: ocpp, charger: garage, event: disconnected }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Wallbox is offline" }
+
+  - name: KNX button -> unlock the cable
+    when: { type: telegram, ga: 7/7/5, value: true }
+    if: { ocpp: { garage: [Finishing, SuspendedEV, SuspendedEVSE, Available] } }
+    then:
+      - { action: ocpp, charger: garage, command: unlock, connector: 1 }
+```
+
+| Part | Meaning |
+| --- | --- |
+| `when` ocpp | `charger`, `event` (`connected`, `disconnected`, `status`, `start`, `stop`, `meter`), `connector` (default any). `status`: `status` / `from` (a status or a list). `start` / `stop`: `idTag` (only that card). `meter`: without `field` on every MeterValues message, with `field` (`power`, `energy`, `sessionEnergy`, `current`, `soc`) on edges like a poll trigger: `value` / `above` / `below` + `for`, without them on every change; the first value per connector is the baseline |
+| statuses | `Available`, `Preparing` (plugged in), `Charging`, `SuspendedEV` (the car pauses: full or its timer), `SuspendedEVSE` (the box pauses: limit 0, waiting for authorization), `Finishing`, `Reserved`, `Unavailable`, `Faulted`. The first status per connector after a start of knx-actions is the baseline (a restart doesn't repeat "Finishing") |
+| `if.ocpp` | `{ garage: Charging }` or a list: holds when any connector has one of them; unknown (fails) while the box isn't connected |
+| `ocpp` action | `charger`, `command`, `connector`, `timeout` (default `ocpp.timeout`). Waits for the answer: a refused or unanswered command fails the action |
+| `start` | RemoteStartTransaction with `idTag` (default the charger's `idTag`, `knx-actions`, always accepted by `idTags`) |
+| `stop` | RemoteStopTransaction of the running transaction (on `connector`, else the one charging) |
+| `limit` | SetChargingProfile: `limit` (in `unit`: `A`, default, or `W`; `0` pauses), `phases` (1 or 3), `profile` (`default`: TxDefaultProfile, stays for later sessions; `tx`: TxProfile, only the running transaction), `stackLevel` (`0`), `connector` (default `0` = whole box). Or `gridPower` instead of `limit`, see below |
+| `unlock` / `reset` | UnlockConnector (`connector`, default 1; fails unless `Unlocked`), Reset (soft, `hard: true`) |
+| `available` / `unavailable` | ChangeAvailability (`connector`, default `0` = whole box); `Scheduled` counts as done |
+
+- Placeholders: `{{charger}}`, `{{event}}`, `{{connector}}`, `{{status}}`, `{{previous}}`, `{{errorCode}}`, `{{idTag}}`,
+  `{{transactionId}}`, `{{reason}}` (stop: `Local`, `Remote`, `EVDisconnected`, ...), `{{power}}` (W), `{{energy}}`
+  (meter register, Wh), `{{sessionEnergy}}` (Wh since the session started), `{{current}}` (A, highest phase),
+  `{{soc}}` (%, only if the box sends it, few do), and for meter rules with a field `{{field}}` / `{{value}}`.
+- Meter values: the box decides what and how often it sends (`MeterValueSampleInterval`, often 60 s, and
+  `MeterValuesSampledData`); per-phase power is summed. Session energy at the end comes from `meterStop - meterStart`.
+- `limit` is sent only when it changed since the last accepted one (per connector and profile; again after a
+  reconnect or reboot), so a rule may run it every minute. Profiles stay on the box: set a high limit (or `0`)
+  to undo one; `profile: tx` ends with the session.
+- `/status` shows `ocpp` per charger: `path`, `connected`, `since`, `lastSeen`, `boot` (vendor, model, firmware)
+  and per connector `status`, `errorCode`, `power`, `energy`, `sessionEnergy`, `current`, `soc`, `transaction`.
+  Metrics: `knx_actions_ocpp_messages_total{direction, action, result}`, `knx_actions_ocpp_connected`,
+  `knx_actions_ocpp_power_watts`, `knx_actions_ocpp_energy_wh_total`.
+- Transaction ids are unique across restarts. After a restart, a session that was running keeps charging; its stop
+  arrives without the start (energy only, no session energy).
+- Not supported: OCPP 1.5 / 2.0.1, SOAP, security profiles 2/3 (TLS client certificates; use a proxy for TLS),
+  reservations, local auth lists, firmware updates, smart charging beyond one schedule period.
+- Simulate: `curl -s localhost:8080/simulate -d '{"ocpp": "garage", "event": "status", "status": "Finishing", "previous": "Charging"}'`.
+
+**PV surplus charging.** The [safety rules](#safety-with-heavy-loads) apply, and a dedicated charge controller
+(evcc, see [Recipes: wallboxes](#recipes-wallboxes)) handles phase switching and hysteresis better. For a
+simple version: `gridPower` takes the power at the grid connection (W, + import / - export, as SunSpec meters
+report it) and sets the box to its own power plus the export, minus `reserve`, in A at 230 V per phase (`phases`,
+default 3), rounded down; below `min` (6 A) it pauses (`0`), `max` caps it. Run it once a minute, not faster:
+
+```yaml
+- name: Wallbox follows the PV surplus
+  when: { type: modbus, host: 192.168.1.72, unit: 240, sunspec: meter.W, every: 1m }   # grid meter (see Modbus TCP)
+  if:
+    ocpp: { garage: [Charging, SuspendedEVSE, SuspendedEV] }   # a car is plugged in
+    grid: up                                                   # not on battery / during an outage
+    variable: { charging: pv }                                 # a mode variable: pv | now | off
+  then:
+    - { action: ocpp, charger: garage, command: limit, gridPower: "{{value}}", reserve: 200, max: 16 }
+
+- name: Charge now -> full current
+  when: { type: variable, name: charging, value: now }
+  then:
+    - { action: ocpp, charger: garage, command: limit, limit: 16 }
+```
+
+On a cloudy day this pauses and resumes the car; increase `reserve` or use a `cooldown` to switch less often.
+
+**Cheapest hours.** With [electricity prices](#electricity-prices), charge in the cheapest block of the night and
+pause the rest of the time (`limit: 0`; most cars wait in `SuspendedEVSE`):
+
+```yaml
+- name: Cheapest 4 hours tonight -> charge
+  when: { type: price, cheapest: 4h, within: ["20:00", "07:00"] }
+  then:
+    - { action: ocpp, charger: garage, command: limit, limit: 16 }
+
+- name: Cheapest block over -> pause
+  when: { type: price, cheapest: 4h, within: ["20:00", "07:00"], event: end }
+  then:
+    - { action: ocpp, charger: garage, command: limit, limit: 0 }
+```
+
+The same with the [renewable share](#renewable-share-green-hours) (`type: renewable, greenest: 4h`) charges in the
+greenest hours instead.
+
 ### Polling HTTP APIs
 
 The `http` trigger fetches a URL every `every` and fires on **changes**, so weather services, electricity
@@ -2842,10 +2993,16 @@ polls directly. Example: Fronius Solar API (enable it in the inverter's web UI; 
 
 Wallboxes have no common local API. Most speak one of: **Modbus TCP** (ABL, Alfen, Mennekes, Webasto, Vestel,
 KEBA, boxes with a Phoenix Contact controller, each with its own register list), a **local HTTP/MQTT API**
-(go-e, openWB, Tinkerforge WARP, cFos), or only OCPP / a vendor cloud. Some vendors sell a KNX gateway; then
+(go-e, openWB, Tinkerforge WARP, cFos), or **OCPP** to a backend. Some vendors sell a KNX gateway; then
 it's plain group addresses. knx-actions reads all of the local ones with existing triggers, so "car plugged
 in", "charging started" and "charging done" become events, and writes them with `mqtt`, `webhook` and
 `modbus` actions.
+
+**OCPP:** if the box can be pointed at an OCPP 1.6J backend (most can, in the web UI or the installer app),
+knx-actions can be that backend: status, sessions and meter values as triggers, start/stop and the current limit
+as an action, one config for every brand. See [OCPP wallboxes](#ocpp-wallboxes) (incl. PV surplus and cheapest
+hours). It replaces the vendor cloud for that box; if you need the cloud or evcc to control the box, use the
+recipes below instead.
 
 **Leave the charging control to the wallbox or to evcc.** PV-surplus charging needs a minimum current (6 A),
 careful phase switching and hysteresis; a home-made loop that writes the current every few seconds wears
@@ -2969,8 +3126,8 @@ box enters that state:
   the box's and the circuit's limits, and limit how often you write (`cooldown`).
 - Some boxes switch Modbus off by default or need a "remote control" mode enabled in their settings.
 
-**Not covered:** OCPP (the wallbox connects to *one* backend, so knx-actions would replace the vendor cloud or
-company billing), EEBus, and cloud-only APIs (Easee, Zaptec, Wallbox).
+**Not covered:** EEBus, and cloud-only APIs (Easee, Zaptec, Wallbox). OCPP: see [OCPP wallboxes](#ocpp-wallboxes)
+(the box talks to *one* backend, so knx-actions then replaces the vendor cloud or company billing).
 
 ### Recipes: Shelly, Zigbee2MQTT, Tasmota
 
@@ -3361,6 +3518,7 @@ curl -s localhost:8080/simulate -d '{"topic": "zigbee/button", "payload": {"acti
 curl -s localhost:8080/simulate -d '{"weather": {"gusts": 70}}'
 curl -s localhost:8080/simulate -d '{"monitor": "internet", "event": "down"}'
 curl -s localhost:8080/simulate -d '{"appliance": "washer", "event": "done"}'       # start | done | reset
+curl -s localhost:8080/simulate -d '{"ocpp": "garage", "event": "meter", "power": 7400}'   # or status / start / stop / connected
 curl -s localhost:8080/simulate -d '{"aircraft": [{"hex": "a1b2c3", "lat": 52.5205, "lon": 13.4049}]}'
 curl -s localhost:8080/simulate -d '{"space": {"kp": 7}}'
 curl -s localhost:8080/simulate -d '{"warnings": [{"event": "Thunderstorm", "severity": "severe", "headline": "Severe thunderstorm"}]}'
@@ -3452,7 +3610,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 `knx_actions_config_reloads_total{result="error"}` counts it.
 
 - **Applied live:** rules, `groupAddresses`, `location`/`timezone`, `presence`, `grid`, `prices`, `weather`, `dryRun`.
-- **Need a restart:** `interfaces`, `mqtt` and `http`. A reload logs that and keeps the old values.
+- **Need a restart:** `interfaces`, `mqtt`, `http` and `ocpp.port` (adding or removing `ocpp` too). A reload logs that and keeps the old values; the rest of `ocpp` applies live, connected wallboxes stay connected.
 - **Kept:** the KNX and MQTT connections and the known bus values. Presence, the grid monitor and the
   price/weather feeds are kept when their section didn't change; a changed one starts fresh (grid assumed up,
   everyone home for `awayAfter`). Rules that didn't change keep their cooldown, `increase` starting point and
@@ -3466,7 +3624,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `ocpp` (wallboxes: connection, connector status, power, session energy), `sunPosition`, `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
@@ -3518,6 +3676,10 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_warning_fetches_total` | `source`, `result` | warning fetches per source |
 | `knx_actions_mcp_calls_total` | `tool`, `result` | [MCP](#ai-assistants-mcp) tool calls, `result="ok"\|"error"\|"unauthorized"` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
+| `knx_actions_ocpp_messages_total` | `direction`, `action`, `result` | OCPP messages: `in` from the wallboxes (`ok`\|`error`), `out` commands (`ok`\|`rejected`\|`timeout`\|`error`) |
+| `knx_actions_ocpp_energy_wh_total` | `charger` | Wh charged, added when a session stops |
+| `knx_actions_ocpp_connected` | `charger` | gauge, 1 while the wallbox is connected |
+| `knx_actions_ocpp_power_watts` | `charger`, `connector` | gauge, charging power from MeterValues |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_update_available` | `current`, `latest` | gauge, 1 when a newer release exists ([update check](#security-and-updates)) |
 | `knx_actions_start_time_seconds` | | gauge |
@@ -3534,7 +3696,7 @@ Helm adds `prometheus.io/scrape` pod annotations by default (`metrics.podAnnotat
 built on the metrics above. Rows: overview (uptime, rules fired, action/poll/verify errors in the last hour, dry run),
 rules (fired, skipped/canceled, cooldown left), actions (by type and result, verified writes), connections (KNX/MQTT
 connected, telegrams, MQTT messages), polls and feeds (http/modbus polls per rule, failed feed fetches), house and
-grid (grid, power limit, UPS, presence, monitors, price, renewable share), outside (warnings, Kp, aircraft), system
+grid (grid, power limit, UPS, presence, monitors, wallboxes, price, renewable share), outside (warnings, Kp, aircraft), system
 (config reloads, MCP calls, variable saves). Panels of features you don't use stay empty.
 
 Prometheus has to scrape knx-actions first (`/metrics`, e.g. `scrape_interval: 30s`). Both dashboards have

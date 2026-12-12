@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"updates":{"ref":"UpdatesConfig"},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -367,6 +367,28 @@ export const DEFS: Record<string, KeyNode> = {
    }
   }
  },
+ "OcppConfig": {
+  "keys": {
+   "port": null,
+   "heartbeat": null,
+   "timeout": null,
+   "idTags": {
+    "items": null
+   },
+   "chargers": {
+    "values": {
+     "ref": "OcppChargerConfig"
+    }
+   }
+  }
+ },
+ "OcppChargerConfig": {
+  "keys": {
+   "id": null,
+   "password": null,
+   "idTag": null
+  }
+ },
  "UpdatesConfig": {
   "keys": {
    "check": null,
@@ -395,6 +417,9 @@ export const DEFS: Record<string, KeyNode> = {
  "Trigger": {
   "tag": "type",
   "variants": {
+   "ocpp": {
+    "ref": "OcppTrigger"
+   },
    "appliance": {
     "ref": "ApplianceTrigger"
    },
@@ -488,6 +513,26 @@ export const DEFS: Record<string, KeyNode> = {
    "reachable": {
     "ref": "ReachableTrigger"
    }
+  }
+ },
+ "OcppTrigger": {
+  "keys": {
+   "type": null,
+   "charger": null,
+   "event": null,
+   "connector": null,
+   "status": {
+    "items": null
+   },
+   "from": {
+    "items": null
+   },
+   "idTag": null,
+   "field": null,
+   "value": null,
+   "above": null,
+   "below": null,
+   "for": null
   }
  },
  "ApplianceTrigger": {
@@ -1002,6 +1047,11 @@ export const DEFS: Record<string, KeyNode> = {
    "holiday": null,
    "schoolHoliday": null,
    "limited": null,
+   "ocpp": {
+    "values": {
+     "items": null
+    }
+   },
    "appliance": {
     "values": {
      "items": null
@@ -1220,6 +1270,26 @@ export const DEFS: Record<string, KeyNode> = {
    },
    "hue": {
     "ref": "HueAction"
+   },
+   "ocpp": {
+    "keys": {
+     "action": null,
+     "charger": null,
+     "command": null,
+     "connector": null,
+     "idTag": null,
+     "limit": null,
+     "gridPower": null,
+     "reserve": null,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "phases": null,
+     "profile": null,
+     "stackLevel": null,
+     "hard": null,
+     "timeout": null
+    }
    }
   }
  },
