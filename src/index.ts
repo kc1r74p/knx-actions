@@ -6,6 +6,7 @@ import { startScheduler } from "./core/engine";
 import { MqttBridge } from "./integrations/mqtt";
 import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./core/runtime";
 import { nextRun, sunPosition, sunToday } from "./operators/sun";
+import { circadian } from "./operators/circadian";
 import { gauge, metrics, renderMetrics } from "./core/metrics";
 import { log } from "./core/log";
 import { Variables } from "./core/variables";
@@ -188,6 +189,7 @@ const statusBody = () => ({
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
+  ...(rt.config.location && { circadian: circadian(new Date(), rt.config.location, rt.config.circadian) }),
   ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
   ...(updateCheck && { release: updateCheck.status }), // not "update": that name is a dict method in Jinja (HA templates)
   rules: rulesStatus(),

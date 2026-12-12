@@ -143,6 +143,7 @@ What each piece can be used for:
 | [Calendars and holidays](#calendars-and-holidays) | `calendar` | `calendar`, `holiday`, `schoolHoliday` | | Bin goes out tomorrow → reminder at 19:00 |
 | [House mode](#house-mode-variables) | `variable` | `variable` | `set` | Mode "sleep" → all lights off, blinds down |
 | [Sun position](#sun-position-shading) | `sun` | `sun` | | Shade the south facade while the sun is on it |
+| [Circadian light](#circadian-light) | | | `{{circadian.*}}` in any action | Lights warm at night, cool white at noon |
 | [Presence](#presence-who-is-home) | | `home`, `away` | | Push alert on motion while nobody is home |
 | [Grid monitor](#grid-monitor-power-outages) | `grid` | `grid` | | Outage: emergency light on, NAS shut down |
 | [UPS](#ups-nut) | `ups` | `ups` | | On battery for a minute → heating rod off |
@@ -206,6 +207,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 **Triggers and conditions from the outside world**
 
 - *Home:* [Sun position](#sun-position-shading) (shade a facade while the sun is on it),
+  [Circadian light](#circadian-light) (color temperature and brightness that follow the sun),
   [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table),
   [Calendars and holidays](#calendars-and-holidays) (ICS calendars, waste pickup, vacation, public and school holidays)
 - *Energy:* [Grid monitor](#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
@@ -341,6 +343,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | --- | --- |
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
+| `circadian` | Optional: `minKelvin` (`2200`), `maxKelvin` (`5500`), `minBrightness` (`20` %), `maxBrightness` (`100` %), `sleep: [from, to]` ([times](#times)). Needs `location`. See [Circadian light](#circadian-light). |
 | `interfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
@@ -410,7 +413,7 @@ Actions default to the interface the telegram came from (MQTT and schedules: the
 Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
 telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
 http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}` (`{{sunspec}}` instead of `{{register}}` with SunSpec), grid triggers `{{event}} {{from}} {{reason}} {{downFor}} {{since}}`,
-and `increase` triggers add `{{increase}} {{baseline}}`.
+and `increase` triggers add `{{increase}} {{baseline}}`. `{{circadian.kelvin}}` etc. work in every rule ([circadian light](#circadian-light)).
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
 as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
 
@@ -1006,6 +1009,73 @@ for your `location`. A `sun` trigger fires when the sun enters (or leaves) that 
 - Placeholders: `{{azimuth}}`, `{{elevation}}`, `{{event}}`. `/status` shows the current `sunPosition`.
 - To find a facade's range, look up the sun path for your address (e.g. on suncalc.org) or watch
   `sunPosition` in `/status` when the sun starts and stops hitting the window.
+
+### Circadian light
+
+Light that follows the day: warm and dim at night, cool white at noon. The current values are placeholders that
+work in any action field, computed from the sun for your `location`:
+
+| Placeholder | Value |
+| --- | --- |
+| `{{circadian.kelvin}}` | color temperature in K: `minKelvin` while the sun is down, rising with its elevation to `maxKelvin` at solar noon (KNX DPT 7.600, Hue/DALI `kelvin`) |
+| `{{circadian.brightness}}` | %: `maxBrightness` while the sun is up, fading through civil twilight (sun 0° to 6° below the horizon) to `minBrightness` (DPT 5.001, Hue/WLED `brightness`) |
+| `{{circadian.mired}}` | 1,000,000 / kelvin (Zigbee2MQTT `color_temp`, Hue "mirek") |
+| `{{circadian.color}}` | `"#rrggbb"` of that color temperature, for RGB lights (WLED, Hue `color`) |
+| `{{circadian.percent}}` | where in the curve: 0 (night) to 100 (solar noon) |
+| `{{circadian.sleep}}` | `true` inside the `sleep` window |
+
+```yaml
+location: { latitude: 52.52, longitude: 13.405 }
+circadian:                      # optional, these are the defaults (sleep: none)
+  minKelvin: 2200
+  maxKelvin: 5500
+  minBrightness: 20             # %
+  maxBrightness: 100
+  sleep: ["22:30", "06:30"]     # both stay at their minimum; time specs like sunset+2h work too
+
+groupAddresses:
+  1/2/1: { name: Living room light status, dpt: "1.001" }
+  1/2/5: { name: Living room color temperature, dpt: "7.600" }
+  1/2/6: { name: Living room brightness, dpt: "5.001" }
+  1/3/1: { name: Kitchen light status, dpt: "1.001" }
+  1/3/5: { name: Kitchen color temperature, dpt: "7.600" }
+
+rules:
+  # every 5 minutes, follow the curve with the lights that are on (one rule per light or group)
+  - name: Circadian - living room
+    when: { type: schedule, every: 5m }
+    if: { state: [{ ga: 1/2/1, value: true }] }
+    then:
+      - { action: write, ga: 1/2/5, value: "{{circadian.kelvin}}" }
+      - { action: write, ga: 1/2/6, value: "{{circadian.brightness}}" }
+
+  - name: Circadian - kitchen
+    when: { type: schedule, every: 5m }
+    if: { state: [{ ga: 1/3/1, value: true }] }
+    then:
+      - { action: write, ga: 1/3/5, value: "{{circadian.kelvin}}" }
+
+  # switched on: the right color right away, not at the next 5 minutes
+  - name: Circadian - kitchen on
+    when: { type: telegram, ga: 1/3/1, value: true }
+    then:
+      - { action: write, ga: 1/3/5, value: "{{circadian.kelvin}}" }
+
+  - name: Circadian - Hue and WLED
+    when: { type: schedule, every: 5m }
+    then:
+      - { action: hue, bridge: 192.168.1.20, key: "${HUE_KEY}", room: Bedroom, kelvin: "{{circadian.kelvin}}", transition: 30s }
+      - { action: wled, host: 192.168.1.50, color: "{{circadian.color}}", transition: 30s }
+      - { action: mqtt, topic: zigbee2mqtt/desk/set, payload: { color_temp: "{{circadian.mired}}" } }
+```
+
+- A field that is exactly `"{{circadian.kelvin}}"` keeps the number, so it can be written to a 7.600 or 5.001 GA as is.
+- The Hue example leaves `brightness` out: Hue dimming up switches a light on (like a KNX dimmer), so an `every`
+  rule with brightness would switch lights on. The same goes for WLED `brightness`.
+- The curve follows the sun's elevation, so it's flatter in winter (lower noon sun) and the same every day at a
+  given sun height. In polar night it stays at `minKelvin`; in polar day (the sun never sets) the lowest
+  midnight sun counts as night, but brightness stays at the maximum: use `sleep` for dim nights.
+- `/status` shows the current values (`circadian`). Check a rule with [dry run or simulate](#dry-run-and-trace).
 
 ### Presence (who is home)
 
@@ -3383,7 +3453,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `circadian` (current [circadian light](#circadian-light) values), `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))

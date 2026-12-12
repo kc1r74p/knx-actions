@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../operators/sun";
+import { CIRCADIAN_DEFAULTS, usesCircadian, type CircadianSettings } from "../operators/circadian";
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
 import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
 import { isMac } from "../integrations/wol";
@@ -880,6 +881,8 @@ export interface Config {
   timezone?: string;
   /** Needed for sunrise/sunset/dawn/dusk times. */
   location?: Location;
+  /** Circadian light: settings for the {{circadian.*}} placeholders (needs location). Defaults apply without it. */
+  circadian?: CircadianSettings;
   http?: { port?: number };
   /** MCP endpoint (POST /mcp) for AI assistants, read-only; on when a token is set. */
   mcp?: McpConfig;
@@ -942,6 +945,30 @@ function checkSecure(i: InterfaceConfig, err: (m: string) => void) {
   for (const [ga, key] of Object.entries(s.groupKeys ?? {})) {
     if (!GROUP_ADDR.test(ga)) err(`secure.groupKeys: "${ga}" is not a group address`);
     if (!isGroupKey(key)) err(`secure.groupKeys["${ga}"] must be 32 hex chars or base64 of 16 bytes`);
+  }
+}
+
+function checkCircadian(cfg: Config, err: (m: string) => void) {
+  const c = cfg.circadian;
+  if (!c || typeof c !== "object" || Array.isArray(c)) return err("must be a mapping (minKelvin, maxKelvin, minBrightness, maxBrightness, sleep)");
+  if (!cfg.location) err("needs location: { latitude, longitude }");
+  const num = (k: keyof typeof CIRCADIAN_DEFAULTS, lo: number, hi: number, unit: string) => {
+    const v = c[k];
+    if (v !== undefined && !(typeof v === "number" && v >= lo && v <= hi)) err(`${k} must be a number ${lo}-${hi}${unit}`);
+  };
+  num("minKelvin", 1000, 10000, " K");
+  num("maxKelvin", 1000, 10000, " K");
+  num("minBrightness", 0, 100, " %");
+  num("maxBrightness", 0, 100, " %");
+  const v = { ...CIRCADIAN_DEFAULTS, ...c };
+  if (v.minKelvin > v.maxKelvin) err(`minKelvin (${v.minKelvin}) is above maxKelvin (${v.maxKelvin})`);
+  if (v.minBrightness > v.maxBrightness) err(`minBrightness (${v.minBrightness}) is above maxBrightness (${v.maxBrightness})`);
+  if (c.sleep !== undefined) {
+    if (!Array.isArray(c.sleep) || c.sleep.length !== 2) err('sleep must be [from, to], e.g. ["22:30", "06:30"]');
+    else for (const t of c.sleep) {
+      const e = checkTimeSpec(t, !!cfg.location);
+      if (e) err(`sleep: ${e}`);
+    }
   }
 }
 
@@ -1147,6 +1174,9 @@ export function validate(cfg: Config): Config {
     if (typeof lat !== "number" || lat < -90 || lat > 90) errs.push("location.latitude must be a number between -90 and 90");
     if (typeof lng !== "number" || lng < -180 || lng > 180) errs.push("location.longitude must be a number between -180 and 180");
   }
+  if (cfg.circadian !== undefined) checkCircadian(cfg, (m) => errs.push(`circadian: ${m}`));
+  else if (!cfg.location && (cfg.rules ?? []).some((r) => usesCircadian(r?.then)))
+    errs.push("{{circadian.*}} placeholders need location: { latitude, longitude }");
   if (cfg.mcp !== undefined) {
     if (!cfg.mcp || typeof cfg.mcp !== "object" || Array.isArray(cfg.mcp)) errs.push("mcp must be a mapping with token");
     else {

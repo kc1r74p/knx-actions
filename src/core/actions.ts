@@ -11,6 +11,7 @@ import type { PublishOptions } from "../integrations/mqtt";
 import type { PriceSlot } from "../feeds/prices";
 import type { Warning } from "../feeds/warnings";
 import type { Occurrence } from "../feeds/calendar";
+import { usesCircadian, type CircadianValues } from "../operators/circadian";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -59,6 +60,8 @@ export interface ActionContext {
   paused?: ReadonlySet<string>;
   /** Pause (false) or resume (true) a rule until the next restart (rule action). */
   setRuleEnabled?(name: string, enabled: boolean): void;
+  /** Current circadian light values ({{circadian.*}}); undefined without location. */
+  circadian?(): CircadianValues | undefined;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -127,6 +130,11 @@ export async function runAction(
   trigger?: TriggerEvent | { error: string },
   signal?: AbortSignal,
 ): Promise<string | void> {
+  // {{circadian.*}}: added only for actions that use it (a default webhook body stays the bare event)
+  if (usesCircadian(a) && !(trigger && "circadian" in trigger)) {
+    const c = ctx.circadian?.();
+    if (c) trigger = { ...(trigger ?? {}), circadian: c } as TriggerEvent;
+  }
   if (ctx.dryRun) {
     const text = dryRunText(a, ctx, trigger);
     if (text !== null) {

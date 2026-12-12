@@ -7,6 +7,7 @@ import type { KnxHub } from "../integrations/knx";
 import type { MqttBridge } from "../integrations/mqtt";
 import { RuleEngine } from "./engine";
 import { Pollers } from "../integrations/poll";
+import { circadian } from "../operators/circadian";
 import { Presence } from "../monitors/presence";
 import { GridMonitor } from "../monitors/grid";
 import { PriceFeed, RenewableFeed } from "../feeds/prices";
@@ -217,6 +218,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
       kind === "ups" ? ups?.values.get(name)?.[field] : kind === "stock" ? stocks?.quotes.get(name)?.[field as "price"] : water?.readings.get(name)?.[field as "level"],
     publicHoliday: (day) => holidays?.publicHoliday(day),
     schoolHoliday: (day) => holidays?.schoolHoliday(day),
+    circadian: () => (cfg.location ? circadian(new Date(), cfg.location, cfg.circadian) : undefined),
     dryRun: cfg.dryRun === true,
   };
 

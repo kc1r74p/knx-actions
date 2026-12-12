@@ -11,6 +11,15 @@
 timezone: Europe/Berlin                       # schedules and "between" use this zone
 location: { latitude: 52.52, longitude: 13.405 }  # needed for sunrise/sunset/dawn/dusk
 
+# Circadian light: {{circadian.kelvin}}, {{circadian.brightness}} (%), {{circadian.mired}}, {{circadian.color}}
+# ("#rrggbb") follow the sun for "location" (README "Circadian light"). Optional, these are the defaults:
+# circadian:
+#   minKelvin: 2200          # while the sun is down
+#   maxKelvin: 5500          # at solar noon
+#   minBrightness: 20        # % at night (fades through civil twilight)
+#   maxBrightness: 100       # % while the sun is up
+#   sleep: ["22:30", "06:30"]   # both stay at their minimum (time specs, sun times work too)
+
 http:
   port: 8080                                  # /healthz, /status, /trace, /metrics
 
@@ -201,6 +210,9 @@ groupAddresses:
   1/1/1:  { name: Hallway button,             dpt: "1.001" }
   1/1/2:  { name: Garden light,               dpt: "1.001" }
   1/1/12: { name: Garden light status,        dpt: "1.001" }
+  1/4/1:  { name: Living room light status,   dpt: "1.001" }
+  1/4/5:  { name: Living room color temp,     dpt: "7.600" }   # Kelvin (tunable white, DALI DT8)
+  1/4/6:  { name: Living room brightness,     dpt: "5.001" }
   1/2/1:  { name: Staircase button,           dpt: "1.001" }
   1/2/2:  { name: Staircase light,            dpt: "1.001" }
   1/3/1:  { name: Doorbell,                   dpt: "1.001" }
@@ -305,6 +317,13 @@ rules:
           retries: 2
           onFail:
             - { action: webhook, url: *ntfy, body: "Garden light stuck: {{error}}" }
+
+  - name: Circadian light - living room follows the sun while it's on
+    when: { type: schedule, every: 5m }
+    if: { state: [{ ga: 1/4/1, value: true }] }          # only lights that are on
+    then:
+      - { action: write, ga: 1/4/5, value: "{{circadian.kelvin}}" }       # exact placeholder: stays a number
+      - { action: write, ga: 1/4/6, value: "{{circadian.brightness}}" }
 
   # --- Blinds & climate -----------------------------------------------------------------------
 
