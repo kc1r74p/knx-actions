@@ -30,6 +30,8 @@ export interface FeedLookups {
   calendar?: (name: string) => Occurrence[] | undefined;
   variable?: (name: string) => unknown;
   limited?: () => boolean | undefined;
+  /** Appliance state (idle, running, done); undefined unknown. */
+  appliance?: (name: string) => string | undefined;
   /** When a rule last fired / an if.seen entry was last seen (epoch ms); undefined = not since start. */
   firedAt?: (rule: string) => number | undefined;
   seenAt?: (key: string) => number | undefined;
@@ -136,6 +138,12 @@ export function conditionFailure(
     const m = moonNow(now);
     if (c.moon.illumination && !matchesValue(c.moon.illumination, m.illumination)) return `moon ${m.illumination} % lit (want ${want(c.moon.illumination)})`;
     if (c.moon.waxing !== undefined && m.waxing !== c.moon.waxing) return `moon is ${m.waxing ? "waxing" : "waning"}`;
+  }
+  for (const [name, want_] of Object.entries(c.appliance ?? {})) {
+    const s = feeds?.appliance?.(name);
+    const wanted: string[] = Array.isArray(want_) ? want_ : [want_];
+    if (s === undefined) return `appliance ${name} unknown`;
+    if (!wanted.includes(s)) return `appliance ${name} is ${s} (want ${wanted.join(" or ")})`;
   }
   if (c.limited !== undefined) {
     const l = feeds?.limited?.();

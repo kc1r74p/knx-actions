@@ -54,6 +54,8 @@ export interface ActionContext {
   limited?(): boolean | undefined;
   /** The value an if.history condition compares (operators/history.ts historyValue); undefined when unknown. */
   history?(c: HistoryCondition, now: Date): number | undefined;
+  /** State of an appliance (if.appliance): idle, running or done; undefined when not configured. */
+  appliance?(name: string): string | undefined;
   /** Current value of a variable (if.variable); undefined when unset. */
   variable?(name: string): unknown;
   /** Set a variable (set action); throws when the value isn't allowed. */

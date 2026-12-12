@@ -35,6 +35,7 @@ import { bestBlock, slotAt, windowAt, type PriceBlock, type PriceSlot } from "..
 import { Trace } from "./trace";
 import { matching } from "../feeds/calendar";
 import type { LimitEvent } from "../monitors/powerlimit";
+import type { ApplianceEvent } from "../monitors/appliance";
 import { log } from "./log";
 import {
   type KnxTelegram,
@@ -180,6 +181,7 @@ export class RuleEngine {
         calendar: (n) => this.ctx.calendar?.(n),
         variable: (n) => this.ctx.variable?.(n),
         limited: () => this.ctx.limited?.(),
+        appliance: (n) => this.ctx.appliance?.(n),
         firedAt: (rule) => this.firedAt.get(rule),
         seenAt: (key) => this.seenAt.get(key),
         source: (k, n, f) => this.ctx.source?.(k, n, f),
@@ -857,6 +859,23 @@ export class RuleEngine {
       const want = r.when.event ?? "start";
       if (want !== ev.event) {
         if (ev.event !== "change" && want !== "change") this.cancel(r, `power limit ${ev.event}`);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /**
+   * An appliance started, is done or was reset: its rules for that event fire; running actions of the same
+   * appliance's other events are canceled (a "not emptied yet" reminder stops once the door opens or a new run starts).
+   */
+  async onAppliance(ev: ApplianceEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "appliance" || r.when.appliance !== ev.appliance) continue;
+      if ((r.when.event ?? "done") !== ev.event) {
+        this.cancel(r, `${ev.appliance} ${ev.event}`);
         continue;
       }
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));

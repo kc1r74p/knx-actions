@@ -104,6 +104,10 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   `GET /history` in index.ts.
 - `src/monitors/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT
   before the engine; `RuleEngine.onLimit()` (start/end cancel each other), `if.limited`. No EEBus (SHIP needs client certs).
+- `src/monitors/appliance.ts` – `Appliances` (top-level `appliances`): washer/dryer/dishwasher from power draw (ga, mqtt, modbus/http
+  polled), idle → running (`start` for `startAfter`) → done (`finish` for `finishAfter`) → idle (`reset.ga`/`after`, `standby` after done).
+  Readings held, energy integrated; first reading above start = resumed run (no start event). index.ts feeds telegrams/MQTT;
+  `carryOver()` keeps unchanged appliances on reload; `RuleEngine.onAppliance()` (events cancel each other), `if.appliance`.
 - `src/core/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `operators/conditions.ts` (`conditionsMet` = no failure).
 - `src/core/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence, grid, feeds). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http` changes need a restart (`restartNeeded()`).
 - `src/operators/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc. `schedule.every` (minutes from midnight, `everyMatches()`) and `nextRun()` (`/status` `next`) live here too.

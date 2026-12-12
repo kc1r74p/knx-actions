@@ -28,6 +28,7 @@ import type { Variables } from "./variables";
 import type { History } from "./history";
 import { historyKey, historyValue } from "../operators/history";
 import { PowerLimit } from "../monitors/powerlimit";
+import { Appliances } from "../monitors/appliance";
 import { log } from "./log";
 
 export interface Runtime {
@@ -54,6 +55,7 @@ export interface Runtime {
   departures?: DepartureFeed;
   onvif?: OnvifFeed;
   powerLimit?: PowerLimit;
+  appliances?: Appliances;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
 }
@@ -90,7 +92,7 @@ export function mqttTopics(cfg: Config): string[] {
     return [];
   };
   const seenTopics = cfg.rules.flatMap((r) => (r.enabled === false ? [] : [...conditionBlocks(r.if)].flatMap((c) => (c.seen ?? []).flatMap((s) => (s.topic ? [s.topic] : [])))));
-  return [...new Set([...cfg.rules.flatMap(topics), ...seenTopics, ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : [])])];
+  return [...new Set([...cfg.rules.flatMap(topics), ...seenTopics, ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : []), ...Object.values(cfg.appliances ?? {}).flatMap((a) => (a.mqtt ? [a.mqtt.topic] : []))])];
 }
 
 /** GAs to read after each connect, per interface: if.state, `since` meters and grid checks need their value early. */
@@ -117,6 +119,8 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
   }
   for (const c of cfg.grid?.checks ?? []) if (c.ga) add(c.interface, c.ga);
   if (cfg.powerLimit?.ga) add(cfg.powerLimit.interface, cfg.powerLimit.ga);
+  // an appliance running at start shows up before its actuator sends the next value
+  for (const a of Object.values(cfg.appliances ?? {})) if (a.ga) add(a.interface, a.ga);
   return out;
 }
 
@@ -198,6 +202,13 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
+  // appliances: a changed config builds a new set, but unchanged appliances keep their state (a run, a done waiting)
+  const appliances = keepOrMake(prev?.appliances, !!cfg.appliances, same("appliances", "groupAddresses"), () => {
+    const a = new Appliances(cfg.appliances!, (ev) => void shared.current().onAppliance(ev), undefined, (ga) => cfg.groupAddresses?.[ga]?.dpt);
+    if (prev?.appliances) a.carryOver(prev.appliances);
+    return a;
+  });
+
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
     write: (...a) => hub.write(...a),
@@ -219,6 +230,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     calendar: (name) => calendars?.occurrences.get(name),
     variable: (name) => shared.variables?.get(name),
     limited: () => powerLimit?.limited,
+    appliance: (name) => appliances?.state(name),
     paused: shared.paused,
     setRuleEnabled: (name, enabled) => {
       if (enabled ? !shared.paused.delete(name) : shared.paused.has(name)) return;
@@ -252,5 +264,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, powerLimit, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, powerLimit, appliances, fresh };
 }
