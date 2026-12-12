@@ -147,6 +147,7 @@ What each piece can be used for:
 | [Grid monitor](#grid-monitor-power-outages) | `grid` | `grid` | | Outage: emergency light on, NAS shut down |
 | [UPS](#ups-nut) | `ups` | `ups` | | On battery for a minute → heating rod off |
 | [Power limit (§14a)](#power-limit-14a) | `limit` | `limited` | | Grid operator limit → wallbox to minimum first |
+| [Appliances](#appliances-washer-dryer-dishwasher) (from power draw) | `appliance` | `appliance` | | Washer done → push, again in 30 minutes if not emptied |
 | [Electricity prices](#electricity-prices) | `price` | `price` | | Dishwasher in tonight's cheapest 3 hours |
 | [Renewable share](#renewable-share-green-hours) | `renewable` | `renewable` | | Charge the car in the greenest hours |
 | [Weather and forecast](#weather-and-forecast) | `weather` | `weather` | | Storm ahead → awnings up |
@@ -362,6 +363,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
 | `when` limit | `event`: `start` (default) | `end` | `change`. See [Power limit](#power-limit-14a). |
+| `when` appliance | `appliance` (a name from `appliances`), `event`: `done` (default) \| `start` \| `reset`. See [Appliances](#appliances-washer-dryer-dishwasher). |
 | `when` variable | `name`, `value` (optional). See [House mode](#house-mode-variables). |
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
 | `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional) or `query` (URL parameter, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
@@ -378,12 +380,13 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` anomaly | A recorded source (`ga`, `weather`, `space`, `ups` + `field`, `water`, `stock`, `poll`), `direction` (`above`, default, \| `below` \| `both`), `sigma` (default 3) and/or `factor`, `min` (smallest deviation), `window` (`15m`), `learn` (`14d`), `samples` (days before it arms, 7), `weekend` (learn weekends apart), `for`, `event`: `start` (default) \| `end`, `immediate` (fire at once if already unusual at start/reload). Needs `history`. See [Anomalies and leaks](#anomalies-and-leaks). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `history: [{ga | weather | space | ups | water | stock | poll, field?, window?, stat?, ago?, change?, above? | below?}]` ([history](#history-recorded-values)), `anomaly: [{source, direction?, sigma?, factor?, min?, window?, learn?, samples?, weekend?}]` ([anomalies](#anomalies-and-leaks)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `history: [{ga | weather | space | ups | water | stock | poll, field?, window?, stat?, ago?, change?, above? | below?}]` ([history](#history-recorded-values)), `anomaly: [{source, direction?, sigma?, factor?, min?, window?, learn?, samples?, weekend?}]` ([anomalies](#anomalies-and-leaks)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
 | `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
+| `appliances` | name → one source: `ga` (+ `interface`), `mqtt` (`topic`, `path`), `modbus {…}` or `http` (`url`, `path`, `headers`, `timeout`) + `every` (`10s`); `start` (W), `startAfter` (`1m`), `finish` (W, default `start`), `finishAfter` (`5m`), `standby` (W), `reset` (`ga` + `interface`/`value`, `after`). See [Appliances](#appliances-washer-dryer-dishwasher). |
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
 | `history` | `record` (list of `{ ga }` (address or name), `{ weather }`, `{ space }`, `{ ups, field }`, `{ water, field? }`, `{ stock, field? }`, `{ poll: <rule> }`), `retention` (`30d`), `raw` (keep every value this long, then averages; default: `retention`), `bucket` (`5m`), `token` (protects `GET /history`). Saved next to `STATE_PATH`. See [History](#history-recorded-values). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
@@ -916,7 +919,7 @@ current. `above`/`below` work on power right away. For the counter, for "how lon
         ga: 7/4/13
         onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Bathroom heater did NOT switch off: {{error}}" }]
 
-- name: Washing machine finished
+- name: Washing machine finished                         # simple version; pauses, energy, reminders: see Appliances
   when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # channel power, W (DPT 14.056)
   then:
     - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washing machine is done" }
@@ -1534,6 +1537,85 @@ rules:
 - Wire and register the control box as your installer and grid operator require. knx-actions decides what turns down
   first; it doesn't replace the wiring the grid operator expects, and the safety notes for
   [heavy loads](#safety-with-heavy-loads) apply.
+
+### Appliances (washer, dryer, dishwasher)
+
+A washing machine, dryer or dishwasher without a smart connection still tells when it's done: by its power draw.
+Measure it with an actuator that has current detection (KNX), a smart plug (Shelly, Tasmota, Zigbee via MQTT or
+HTTP) or a meter (Modbus), and knx-actions follows each appliance through **idle → running → done → idle**.
+
+```yaml
+groupAddresses:
+  4/1/10: { name: Washer power, dpt: "14.056" }            # W; a kW value (DPT 9.024) is converted
+  4/1/11: { name: Washer door, dpt: "1.019" }              # door contact, true = open
+
+appliances:
+  washer:
+    ga: 4/1/10
+    start: 10                                              # W: running once above 10 W ...
+    startAfter: 1m                                         # ... for a minute (default 1m)
+    finish: 5                                              # W: done once below 5 W ...
+    finishAfter: 5m                                        # ... for 5 minutes (default 5m): longer than any pause
+    reset: { ga: 4/1/11, after: 4h }                       # emptied: door opened (value true), or after 4 h
+  dryer:
+    mqtt: { topic: tele/dryer/SENSOR, path: ENERGY.Power } # Tasmota plug
+    start: 50
+    finish: 5
+    finishAfter: 3m
+    standby: 0.5                                           # switched off (0 W) after it was done = emptied
+  dishwasher:
+    http: { url: "http://192.168.1.60/rpc/Switch.GetStatus?id=0", path: apower }   # Shelly Plus plug
+    every: 15s                                             # modbus/http are polled (default 10s)
+    start: 15
+    finishAfter: 45m                                       # the drying phase draws nothing for half an hour
+
+rules:
+  - name: Washer done -> push, and again after 30 min until emptied
+    when: { type: appliance, appliance: washer }           # event: done (default)
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washer done after {{duration}} ({{energy}} Wh)" }
+      - { action: delay, for: 30m }                        # opening the door (reset) cancels the rest
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "The washer is still full" }
+
+  - name: Dryer done -> hallway LED green while it waits
+    when: { type: appliance, appliance: dryer }
+    then:
+      - { action: write, ga: 1/5/20, value: true }
+
+  - name: Dryer emptied -> LED off
+    when: { type: appliance, appliance: dryer, event: reset }
+    then:
+      - { action: write, ga: 1/5/20, value: false }
+
+  - name: Leaving -> remind me the washer is running
+    when: { type: telegram, ga: 1/0/9, value: true }       # "leaving" button
+    if: { appliance: { washer: running } }
+    then:
+      - { action: write, ga: 1/0/10, value: "Washer still running", dpt: "16.001" }
+```
+
+| Part | Meaning |
+| --- | --- |
+| source | exactly one: `ga` (+ `interface`; in groupAddresses, read after each connect), `mqtt` (`topic`, `path` to the number in a JSON payload), `modbus` (like a [modbus trigger](#modbus-tcp): `register` … or `sunspec`) or `http` (GET `url`, `path`, `headers`, `timeout`); modbus/http are polled every `every` (`10s`) |
+| `start`, `startAfter` | running once the power stays above `start` W for `startAfter` (`1m`); short spikes (a display, the pump) don't count |
+| `finish`, `finishAfter` | done once it stays below `finish` W (default: `start`) for `finishAfter` (`5m`). Pick `finishAfter` longer than the longest pause: soaking, the dryer's anti-crease turns, a dishwasher's drying phase |
+| `reset` | done → idle when `ga` sends `value` (default `true`: a door contact or button) and/or `after` that long |
+| `standby` | done → idle once the power drops to `standby` W or below **after** the run was done (switched off). Below `finish`; an appliance that switches itself off during `finishAfter` stays done until reset |
+| `when` appliance | `event`: `done` (default), `start` or `reset`. The events of one appliance cancel each other's running actions: a reminder waiting in a `delay` after `done` stops at `reset` or the next `start` |
+| `if.appliance` | `{ washer: running }` or a list of states, `{ dryer: [running, done] }` |
+
+- Placeholders: `{{appliance}}`, `{{event}}`, `{{power}}` (W now), `{{since}}`; `done` and `reset` also carry the
+  (last) run: `{{duration}}` (`"1h 32m"`), `{{minutes}}`, `{{energy}}` (Wh, the power readings integrated),
+  `{{peak}}` (W); `reset` adds `{{reason}}` (`ga`, `after`, `standby`) and `{{waited}}` (how long it was done).
+- A new run from `done` starts without a `reset` event. No reset configured: it stays `done` until the next run.
+- Readings are held until the next one, so an actuator that only sends on change works; energy is computed from them,
+  so a plug that reports every 10 s gives a better figure than one that reports on 10 % changes.
+- After a restart every appliance starts `idle`; one that is already drawing power resumes its run without a `start`
+  event, its `done` still comes (with the duration since the restart). A config reload keeps the state of appliances
+  whose config didn't change.
+- `/status` shows `appliances` (state, since when, the last reading, the current or last run). Metrics
+  `knx_actions_appliance_runs_total`, `knx_actions_appliance_power_watts`, `knx_actions_appliance_running`.
+  Simulate: `curl -s localhost:8080/simulate -d '{"appliance": "washer", "event": "done"}'`.
 
 ### Electricity prices
 
@@ -3429,6 +3511,7 @@ curl -s localhost:8080/simulate -d '{"ga": "1/1/1", "value": true}'          # +
 curl -s localhost:8080/simulate -d '{"topic": "zigbee/button", "payload": {"action": "single"}}'
 curl -s localhost:8080/simulate -d '{"weather": {"gusts": 70}}'
 curl -s localhost:8080/simulate -d '{"monitor": "internet", "event": "down"}'
+curl -s localhost:8080/simulate -d '{"appliance": "washer", "event": "done"}'       # start | done | reset
 curl -s localhost:8080/simulate -d '{"aircraft": [{"hex": "a1b2c3", "lat": 52.5205, "lon": 13.4049}]}'
 curl -s localhost:8080/simulate -d '{"space": {"kp": 7}}'
 curl -s localhost:8080/simulate -d '{"warnings": [{"event": "Thunderstorm", "severity": "severe", "headline": "Severe thunderstorm"}]}'
@@ -3572,6 +3655,10 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_monitor_up` | `monitor` | gauge, 1 while a target answers, 0 when down (only with `monitors`) |
 | `knx_actions_monitor_checks_total` | `monitor`, `result` | monitor rounds, `result="ok"\|"fail"` |
 | `knx_actions_monitor_events_total` | `monitor`, `event` | monitor state changes, `down` / `up` |
+| `knx_actions_appliance_runs_total` | `appliance` | completed runs (`done`) |
+| `knx_actions_appliance_polls_total` | `appliance`, `result` | power reads of modbus/http appliances, `result="ok"\|"error"` |
+| `knx_actions_appliance_power_watts` | `appliance` | gauge, last power reading (only with `appliances`) |
+| `knx_actions_appliance_running` | `appliance` | gauge, 1 while running |
 | `knx_actions_aircraft_seen` | | gauge, aircraft with a current position (only with `aircraft`) |
 | `knx_actions_aircraft_fetches_total` | `result` | aircraft list fetches, `result="ok"\|"error"` |
 | `knx_actions_renewable_share` | `country` | gauge, current renewable share in % (only with `renewables`) |

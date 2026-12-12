@@ -113,6 +113,7 @@ export const rows: Row[] = [
           { expr: `max by (person) (${m("presence_home")})`, legend: "{{person}} home" },
           { expr: `max by (monitor) (${m("monitor_up")})`, legend: "{{monitor}} reachable" },
           { expr: `max by (camera) (${m("onvif_connected")})`, legend: "{{camera}} events (ONVIF)" },
+          { expr: `max by (appliance) (${m("appliance_running")})`, legend: "{{appliance}} running" },
         ],
       },
       {
@@ -125,6 +126,8 @@ export const rows: Row[] = [
       },
       { title: "Electricity price", kind: "timeseries", description: "Per kWh, in the currency of the source", queries: [{ expr: `max by (source) (${m("price_current")})`, legend: "{{source}}" }] },
       { title: "Renewable share", kind: "timeseries", unit: "percent", queries: [{ expr: `max by (country) (${m("renewable_share")})`, legend: "{{country}}" }] },
+      { title: "Appliance power", kind: "timeseries", description: "W, last reading per appliance", queries: [{ expr: `max by (appliance) (${m("appliance_power_watts")})`, legend: "{{appliance}}" }] },
+      { title: "Appliance runs", kind: "timeseries", description: "Completed runs (done)", queries: [{ expr: inc("appliance_runs_total", "appliance"), legend: "{{appliance}}" }] },
     ],
   },
   {

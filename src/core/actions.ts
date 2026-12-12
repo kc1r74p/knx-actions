@@ -57,6 +57,8 @@ export interface ActionContext {
   history?(c: HistoryCondition, now: Date): number | undefined;
   /** The current value of an anomaly spec against its learned usual value (operators/anomaly.ts); undefined when unknown. */
   anomaly?(s: AnomalySpec, now: Date): AnomalyReading | undefined;
+  /** State of an appliance (if.appliance): idle, running or done; undefined when not configured. */
+  appliance?(name: string): string | undefined;
   /** Current value of a variable (if.variable); undefined when unset. */
   variable?(name: string): unknown;
   /** Set a variable (set action); throws when the value isn't allowed. */

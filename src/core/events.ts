@@ -6,6 +6,7 @@ import type { MonitorEvent } from "../monitors/reachability";
 import type { Quake } from "../feeds/quakes";
 import type { TelegramEvent } from "./config";
 import type { LimitEvent } from "../monitors/powerlimit";
+import type { ApplianceEvent } from "../monitors/appliance";
 
 export interface KnxTelegram {
   interface: string;
@@ -204,6 +205,6 @@ export interface AnomalyEvent {
   days: number; // days learned for this hour
 }
 
-export type TriggerEvent = (AnomalyEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (AnomalyEvent | ApplianceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

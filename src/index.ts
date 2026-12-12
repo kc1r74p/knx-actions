@@ -38,6 +38,7 @@ log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local t
 let rt: Runtime;
 const onMqtt = (m: Parameters<Runtime["engine"]["onMqtt"]>[0]) => {
   rt.powerLimit?.onMqtt(m);
+  rt.appliances?.onMqtt(m);
   void rt.engine.onMqtt(m);
 };
 const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics(config), onMqtt) : undefined;
@@ -46,6 +47,7 @@ const hub = new KnxHub(
   (t) => {
     if (!rt.config.dryRun) mqtt?.publishTelegram(t, rt.config.groupAddresses?.[t.ga]?.name);
     rt.powerLimit?.onTelegram(t);
+    rt.appliances?.onTelegram(t);
     void rt.engine.onTelegram(t);
   },
   readOnConnectFor(config),
@@ -113,6 +115,12 @@ gauge("ups_on_battery", "1 while the UPS runs on battery (top-level ups, NUT).",
 );
 gauge("power_limited", "1 while the grid operator's power limit is active (top-level powerLimit), incl. failsafe.", () =>
   rt.powerLimit ? [[{}, rt.powerLimit.limited ? 1 : 0]] : [],
+);
+gauge("appliance_power_watts", "Last power reading of an appliance (top-level appliances), W.", () =>
+  (rt.appliances?.powers() ?? []).map(([appliance, w]) => [{ appliance }, w]),
+);
+gauge("appliance_running", "1 while the appliance runs, 0 when idle or done.", () =>
+  Object.entries(rt.appliances?.status() ?? {}).map(([appliance, a]) => [{ appliance }, a.state === "running" ? 1 : 0]),
 );
 // newer release on GitHub (daily, off with updates.check: false); a restart applies changes to "updates"
 const updateCheck = config.updates?.check === false ? undefined : new UpdateCheck(config.updates ?? {}, version);
@@ -205,6 +213,7 @@ const statusBody = () => ({
   ...(rt.onvif && { onvif: rt.onvif.status() }),
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
+  ...(rt.appliances && { appliances: rt.appliances.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
   ...(history && { history: rt.config.history?.token ? { rows: history.rowCount() } : history.status() }), // with a token: count only
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
@@ -323,6 +332,7 @@ const shutdown = async () => {
   rt.departures?.stop();
   rt.onvif?.stop();
   rt.powerLimit?.stop();
+  rt.appliances?.stop();
   updateCheck?.stop();
   rt.engine.stop();
   server.stop();
