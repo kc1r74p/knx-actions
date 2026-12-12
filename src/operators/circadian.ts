@@ -2,7 +2,8 @@
 //   kelvin     rises from minKelvin (sun at or below the horizon) to maxKelvin (solar noon), in step with the
 //              sun's elevation; on days the sun doesn't set (polar day) the lowest point is the midnight sun
 //   brightness maxBrightness while the sun is up, fades to minBrightness until it is 6° below (civil dusk)
-//   sleep      a fixed window (time specs, may wrap midnight) where both stay at their minimum
+//   sleep      a fixed window (time specs, may wrap midnight) where both stay at their minimum or at its own values
+//   cct        WLED's white channel: 0 (warm) .. 255 (cold), the kelvin spread over minKelvin..maxKelvin
 // Pure: no IO, the caller passes the time and location.
 
 import { getPosition, getTimes } from "suncalc";
@@ -13,7 +14,15 @@ export interface CircadianSettings {
   maxKelvin?: number; // default 5500
   minBrightness?: number; // % at night, default 20
   maxBrightness?: number; // % by day, default 100
-  sleep?: [string, string]; // ["22:30", "06:30"]: values stay at the minimum
+  /** A window where the values are held: ["22:30", "06:30"] (the minimums) or { from, to, kelvin?, brightness? }. */
+  sleep?: [string, string] | SleepSettings;
+}
+
+export interface SleepSettings {
+  from: string; // time spec, may wrap midnight
+  to: string;
+  kelvin?: number; // held color temperature, default minKelvin
+  brightness?: number; // held brightness %, default minBrightness
 }
 
 export interface CircadianValues {
@@ -22,6 +31,7 @@ export interface CircadianValues {
   brightness: number; // %
   color: string; // "#rrggbb" of the color temperature (for RGB lights like WLED)
   percent: number; // 0 (night) .. 100 (solar noon): where in the curve we are
+  cct: number; // WLED white-channel "cct" 0 (warm) .. 255 (cold): kelvin spread over minKelvin..maxKelvin
   sleep: boolean;
 }
 
@@ -33,6 +43,12 @@ const DARK = -6;
 const elevation = (at: Date, loc: Location) => getPosition(at, loc.latitude, loc.longitude).altitude; // degrees
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+
+/** The sleep setting as an object (the array form is [from, to] without own values). */
+export function sleepSettings(s: CircadianSettings["sleep"]): SleepSettings | undefined {
+  if (s === undefined) return undefined;
+  return Array.isArray(s) ? { from: s[0], to: s[1] } : s;
+}
 
 /** Is `now` inside the [from, to) window of time specs (wraps midnight)? false when a sun time doesn't occur. */
 export function inWindow(window: [string, string], now: Date, loc?: Location): boolean {
@@ -59,7 +75,8 @@ export function circadian(now: Date, loc: Location, s: CircadianSettings = {}): 
   const maxK = s.maxKelvin ?? CIRCADIAN_DEFAULTS.maxKelvin;
   const minB = s.minBrightness ?? CIRCADIAN_DEFAULTS.minBrightness;
   const maxB = s.maxBrightness ?? CIRCADIAN_DEFAULTS.maxBrightness;
-  const sleep = s.sleep !== undefined && inWindow(s.sleep, now, loc);
+  const sw = sleepSettings(s.sleep);
+  const sleep = sw !== undefined && inWindow([sw.from, sw.to], now, loc);
 
   let p = 0;
   let b = 0;
@@ -73,13 +90,16 @@ export function circadian(now: Date, loc: Location, s: CircadianSettings = {}): 
     p = high > low ? clamp01((e - low) / (high - low)) : 0; // polar night: high <= 0
     b = clamp01((e - DARK) / -DARK);
   }
-  const kelvin = Math.round(minK + (maxK - minK) * p);
+  const kelvin = sleep && sw?.kelvin !== undefined ? sw.kelvin : Math.round(minK + (maxK - minK) * p);
+  const brightness = sleep && sw?.brightness !== undefined ? sw.brightness : Math.round(minB + (maxB - minB) * b);
+  const cct = maxK > minK ? Math.round(255 * clamp01((kelvin - minK) / (maxK - minK))) : 0;
   return {
     kelvin,
     mired: Math.round(1_000_000 / kelvin),
-    brightness: Math.round(minB + (maxB - minB) * b),
+    brightness,
     color: kelvinToHex(kelvin),
     percent: Math.round(p * 100),
+    cct,
     sleep,
   };
 }

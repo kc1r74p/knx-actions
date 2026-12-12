@@ -66,7 +66,7 @@ describe("circadian curve", () => {
 });
 
 describe("{{circadian.*}} in actions", () => {
-  const values = { kelvin: 3000, mired: 333, brightness: 60, color: "#ffb46b", percent: 25, sleep: false };
+  const values = { kelvin: 3000, mired: 333, brightness: 60, color: "#ffb46b", percent: 25, cct: 80, sleep: false };
   const fakeCtx = () => {
     const writes: unknown[] = [];
     const ctx: ActionContext = {
@@ -100,6 +100,42 @@ describe("{{circadian.*}} in actions", () => {
   });
 });
 
+describe("sleep with own values and cct", () => {
+  test("object form: own kelvin and brightness, defaults stay the minimum", () => {
+    const win = { from: "12:00", to: "13:00" };
+    expect(circadian(at(5, 21, 12, 30), berlin, { sleep: { ...win, kelvin: 1800, brightness: 5 } })).toMatchObject({ kelvin: 1800, brightness: 5, sleep: true });
+    expect(circadian(at(5, 21, 12, 30), berlin, { sleep: win })).toMatchObject({ kelvin: 2200, brightness: 20, sleep: true });
+    expect(circadian(at(5, 21, 13, 0), berlin, { sleep: { ...win, kelvin: 1800 } }).kelvin).toBeGreaterThan(2200);
+    expect(circadian(at(5, 21, 12, 30), berlin, { sleep: ["12:00", "13:00"] })).toMatchObject({ kelvin: 2200, sleep: true });
+  });
+  test("cct spreads kelvin over minKelvin..maxKelvin, 0 warm, 255 cold", () => {
+    expect(circadian(at(12, 21, 1, 0), berlin).cct).toBe(0);
+    expect(circadian(at(6, 21, 13, 30), berlin).cct).toBeGreaterThan(250);
+    const mid = circadian(at(5, 21, 9, 0), berlin);
+    expect(mid.cct).toBe(Math.round((255 * (mid.kelvin - 2200)) / 3300));
+    expect(circadian(at(5, 21, 12, 30), berlin, { sleep: { from: "12:00", to: "13:00", kelvin: 1800 } }).cct).toBe(0);
+  });
+  test("wled accepts {{circadian.cct}} as seg cct", async () => {
+    const text = await runAction({ action: "wled", host: "10.0.0.9", cct: "{{circadian.cct}}" }, { defaultInterface: "m", write: async () => {}, read: async () => {}, waitFor: async () => null, publish: async () => {}, circadian: () => ({ kelvin: 3000, mired: 333, brightness: 60, color: "#ffb46b", percent: 25, cct: 80, sleep: false }), dryRun: true });
+    expect(text).toContain('"cct":80');
+  });
+  test("validate", () => {
+    const e = (sleep: unknown) => {
+      try {
+        validate({ interfaces: [], location: berlin, circadian: { sleep }, rules: [] } as never);
+        return "";
+      } catch (x) {
+        return (x as Error).message;
+      }
+    };
+    expect(e({ from: "22:30", to: "06:30", kelvin: 1800, brightness: 5 })).toBe("");
+    expect(e({ from: "22:30" })).toContain("sleep must be");
+    expect(e({ from: "22:30", to: "06:30", kelvin: 50 })).toContain("sleep.kelvin");
+    expect(e({ from: "22:30", to: "06:30", brightness: 101 })).toContain("sleep.brightness");
+    expect(e({ from: "22:30", to: "06:30", dim: 1 })).toContain("dim");
+  });
+});
+
 describe("validate circadian", () => {
   const base = (extra: Partial<Config>): Config =>
     ({ interfaces: [], rules: [{ name: "r", when: { type: "schedule", every: "5m" }, then: [{ action: "log", message: "{{circadian.kelvin}} K" }] }], ...extra }) as Config;
@@ -120,7 +156,7 @@ describe("validate circadian", () => {
     expect(errors(base({ circadian: {} }))).toContain("circadian: needs location");
     expect(errors(base({ location: berlin, circadian: { minKelvin: 5000, maxKelvin: 3000 } }))).toContain("minKelvin (5000) is above maxKelvin");
     expect(errors(base({ location: berlin, circadian: { maxBrightness: 120 } }))).toContain("maxBrightness must be a number 0-100");
-    expect(errors(base({ location: berlin, circadian: { sleep: ["22:30"] as never } }))).toContain("sleep must be [from, to]");
+    expect(errors(base({ location: berlin, circadian: { sleep: ["22:30"] as never } }))).toContain("sleep must be");
     expect(errors(base({ location: berlin, circadian: { sleep: ["25:00", "06:00"] } }))).toContain("sleep:");
     expect(errors(base({ location: berlin, circadian: { warm: 1 } as never }))).toContain("warm");
   });

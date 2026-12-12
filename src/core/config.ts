@@ -644,6 +644,7 @@ export interface WledAction {
   brightness?: number | string; // 0..100 %, maps to bri 0..255 (fits KNX DPT 5.001)
   preset?: number | string; // ps
   color?: string | [number, number, number]; // "#rrggbb" or [r,g,b], primary color of the segment
+  cct?: number | string; // white spectrum 0 (warm) .. 255 (cold) -> seg cct (fits {{circadian.cct}})
   effect?: number | string; // fx id
   segment?: number | string; // segment id, default: WLED's main segment
   transition?: string | number; // "2s" or seconds (0.5) -> tt
@@ -964,8 +965,17 @@ function checkCircadian(cfg: Config, err: (m: string) => void) {
   if (v.minKelvin > v.maxKelvin) err(`minKelvin (${v.minKelvin}) is above maxKelvin (${v.maxKelvin})`);
   if (v.minBrightness > v.maxBrightness) err(`minBrightness (${v.minBrightness}) is above maxBrightness (${v.maxBrightness})`);
   if (c.sleep !== undefined) {
-    if (!Array.isArray(c.sleep) || c.sleep.length !== 2) err('sleep must be [from, to], e.g. ["22:30", "06:30"]');
-    else for (const t of c.sleep) {
+    const sl = c.sleep as unknown;
+    const obj = typeof sl === "object" && sl !== null && !Array.isArray(sl);
+    if (obj) {
+      const o = sl as Record<string, unknown>;
+      for (const k of Object.keys(o)) if (!["from", "to", "kelvin", "brightness"].includes(k)) err(`sleep: unknown field "${k}" (from, to, kelvin, brightness)`);
+      if (o.kelvin !== undefined && !(typeof o.kelvin === "number" && o.kelvin >= 1000 && o.kelvin <= 10000)) err("sleep.kelvin must be a number 1000-10000 K");
+      if (o.brightness !== undefined && !(typeof o.brightness === "number" && o.brightness >= 0 && o.brightness <= 100)) err("sleep.brightness must be a number 0-100 %");
+    }
+    const times = obj ? [(sl as Record<string, unknown>).from, (sl as Record<string, unknown>).to] : sl;
+    if (!Array.isArray(times) || times.length !== 2 || times.some((t) => t === undefined)) err('sleep must be { from, to } or [from, to], e.g. ["22:30", "06:30"]');
+    else for (const t of times) {
       const e = checkTimeSpec(t, !!cfg.location);
       if (e) err(`sleep: ${e}`);
     }
@@ -978,7 +988,7 @@ function checkWled(a: WledAction, err: (m: string) => void) {
   if (typeof a.host !== "string" || !a.host.trim()) err('wled action needs "host" (e.g. "192.168.1.50")');
   else if (!isPlaceholder(a.host) && /\s/.test(a.host)) err(`wled host "${a.host}" must not contain spaces`);
   if (a.timeout !== undefined && !parseDuration(a.timeout)) err('wled timeout must be a duration like "5s"');
-  const fields = ["on", "brightness", "preset", "color", "effect", "transition", "state"] as const;
+  const fields = ["on", "brightness", "preset", "color", "cct", "effect", "transition", "state"] as const;
   if (!fields.some((f) => a[f] !== undefined)) err(`wled action needs at least one of: ${fields.join(", ")}`);
   // literal values are checked now; {{placeholders}} are checked when the action runs
   const lit = (v: unknown) => v !== undefined && !isPlaceholder(v);
@@ -987,6 +997,7 @@ function checkWled(a: WledAction, err: (m: string) => void) {
     err("wled brightness must be 0-100 (%)");
   for (const f of ["preset", "effect", "segment"] as const)
     if (lit(a[f]) && !(Number.isInteger(a[f]) && (a[f] as number) >= 0)) err(`wled ${f} must be an integer >= 0`);
+  if (lit(a.cct) && !(Number.isInteger(a.cct) && (a.cct as number) >= 0 && (a.cct as number) <= 255)) err("wled cct must be an integer 0-255 (warm to cold)");
   if (lit(a.color) && !(typeof a.color === "string" ? /^#?[0-9a-f]{6}$/i.test(a.color) : Array.isArray(a.color) && a.color.length === 3 && a.color.every((x) => Number.isInteger(x) && x >= 0 && x <= 255)))
     err('wled color must be "#rrggbb" or [r,g,b] with 0-255');
   if (lit(a.transition) && !(typeof a.transition === "number" ? a.transition >= 0 : parseDuration(a.transition as string) !== null))

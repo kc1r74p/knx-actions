@@ -18,7 +18,9 @@ location: { latitude: 52.52, longitude: 13.405 }  # needed for sunrise/sunset/da
 #   maxKelvin: 5500          # at solar noon
 #   minBrightness: 20        # % at night (fades through civil twilight)
 #   maxBrightness: 100       # % while the sun is up
-#   sleep: ["22:30", "06:30"]   # both stay at their minimum (time specs, sun times work too)
+#   sleep: { from: "22:30", to: "06:30", kelvin: 2000, brightness: 5 }   # held in this window (kelvin/brightness optional: the minimums); time specs, sun times work too
+#   # sleep: ["22:30", "06:30"]                                          # short form: both stay at their minimum
+# {{circadian.cct}} (0 warm .. 255 cold, minKelvin..maxKelvin) is for WLED's white channel: { action: wled, host: ..., cct: "{{circadian.cct}}" }
 
 http:
   port: 8080                                  # /healthz, /status, /trace, /metrics

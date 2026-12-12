@@ -343,7 +343,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | --- | --- |
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
-| `circadian` | Optional: `minKelvin` (`2200`), `maxKelvin` (`5500`), `minBrightness` (`20` %), `maxBrightness` (`100` %), `sleep: [from, to]` ([times](#times)). Needs `location`. See [Circadian light](#circadian-light). |
+| `circadian` | Optional: `minKelvin` (`2200`), `maxKelvin` (`5500`), `minBrightness` (`20` %), `maxBrightness` (`100` %), `sleep` (`[from, to]` or `{ from, to, kelvin?, brightness? }`, [times](#times)). Needs `location`. See [Circadian light](#circadian-light). |
 | `interfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](#knx-secure)). See [Proxies](#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](#dry-run-and-trace). |
@@ -379,7 +379,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, cct?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
@@ -1021,8 +1021,9 @@ work in any action field, computed from the sun for your `location`:
 | `{{circadian.brightness}}` | %: `maxBrightness` while the sun is up, fading through civil twilight (sun 0° to 6° below the horizon) to `minBrightness` (DPT 5.001, Hue/WLED `brightness`) |
 | `{{circadian.mired}}` | 1,000,000 / kelvin (Zigbee2MQTT `color_temp`, Hue "mirek") |
 | `{{circadian.color}}` | `"#rrggbb"` of that color temperature, for RGB lights (WLED, Hue `color`) |
+| `{{circadian.cct}}` | WLED's white channel (`cct`, 0 warm to 255 cold): the kelvin spread over `minKelvin`..`maxKelvin`, so `minKelvin` is 0 and `maxKelvin` is 255 (the strip's own white range is set in WLED) |
 | `{{circadian.percent}}` | where in the curve: 0 (night) to 100 (solar noon) |
-| `{{circadian.sleep}}` | `true` inside the `sleep` window |
+| `{{circadian.sleep}}` | `true` inside the `sleep` window, where kelvin and brightness hold the window's own values (default: the minimums) |
 
 ```yaml
 location: { latitude: 52.52, longitude: 13.405 }
@@ -1031,7 +1032,8 @@ circadian:                      # optional, these are the defaults (sleep: none)
   maxKelvin: 5500
   minBrightness: 20             # %
   maxBrightness: 100
-  sleep: ["22:30", "06:30"]     # both stay at their minimum; time specs like sunset+2h work too
+  sleep: { from: "22:30", to: "06:30", kelvin: 2000, brightness: 5 }   # held in the window (kelvin/brightness optional: minimums); time specs like sunset+2h work too
+  # sleep: ["22:30", "06:30"]   # short form: both stay at their minimum
 
 groupAddresses:
   1/2/1: { name: Living room light status, dpt: "1.001" }
@@ -1066,6 +1068,7 @@ rules:
     then:
       - { action: hue, bridge: 192.168.1.20, key: "${HUE_KEY}", room: Bedroom, kelvin: "{{circadian.kelvin}}", transition: 30s }
       - { action: wled, host: 192.168.1.50, color: "{{circadian.color}}", transition: 30s }
+      - { action: wled, host: 192.168.1.51, cct: "{{circadian.cct}}", transition: 30s }   # RGBW/CCT strip: white channel only
       - { action: mqtt, topic: zigbee2mqtt/desk/set, payload: { color_temp: "{{circadian.mired}}" } }
 ```
 
@@ -2449,6 +2452,7 @@ Like a webhook's `url`, the controller's address goes right into the action:
 | `brightness` | `bri` | 0–100 %, scaled to 0–255. Switches on (> 0) or off (0) unless `on` is given. |
 | `preset` | `ps` | preset id |
 | `color` | `seg[].col` | `"#rrggbb"` or `[r, g, b]` |
+| `cct` | `seg[].cct` | white spectrum, integer 0 (warm) to 255 (cold); `{{circadian.cct}}` fits |
 | `effect` | `seg[].fx` | effect id |
 | `segment` | `seg[].id` | which segment `color`/`effect` apply to (default: WLED's main segment) |
 | `transition` | `tt` | `"2s"` or seconds as a number (`0.5`) |

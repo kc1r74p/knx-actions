@@ -40,6 +40,8 @@ describe("wledState mapping", () => {
   test("friendly fields -> WLED JSON", () => {
     expect(wledState(w({ on: true, brightness: 50, preset: 3, transition: "2s" }))).toEqual({ on: true, bri: 128, ps: 3, tt: 20 });
     expect(wledState(w({ on: "toggle" }))).toEqual({ on: "t" });
+    expect(wledState(w({ cct: 128 }))).toEqual({ seg: [{ cct: 128 }] });
+    expect(() => wledState(w({ cct: 300 }))).toThrow("cct");
     expect(wledState(w({ color: "#ff8800", effect: 9, segment: 1, transition: 0.5 }))).toEqual({ tt: 5, seg: [{ id: 1, col: [[255, 136, 0]], fx: 9 }] });
   });
   test("brightness implies on/off unless given", () => {

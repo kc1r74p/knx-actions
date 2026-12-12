@@ -27,8 +27,17 @@ export const DEFS: Record<string, KeyNode> = {
    "minBrightness": null,
    "maxBrightness": null,
    "sleep": {
-    "items": null
+    "items": null,
+    "ref": "SleepSettings"
    }
+  }
+ },
+ "SleepSettings": {
+  "keys": {
+   "from": null,
+   "to": null,
+   "kelvin": null,
+   "brightness": null
   }
  },
  "McpConfig": {
@@ -1217,6 +1226,7 @@ export const DEFS: Record<string, KeyNode> = {
    "color": {
     "items": null
    },
+   "cct": null,
    "effect": null,
    "segment": null,
    "transition": null,
