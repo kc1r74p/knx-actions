@@ -129,6 +129,18 @@ ups:
 #   ga: 0/7/5                 # relay contact on a binary input (add it to groupAddresses); or mqtt: { topic, path, limitPath }
 #   limit: 4200               # W while limited; timeout: 10m = failsafe when the signal stops
 
+# Optional: appliances watched by their power draw (washer, dryer, dishwasher) for "appliance" triggers / if.appliance.
+# idle -> running (above start for startAfter) -> done (below finish for finishAfter) -> idle (reset or standby).
+appliances:
+  washer:
+    ga: 7/5/3                 # power in W (DPT 14.056; 9.024 kW is converted); or mqtt: { topic, path }, modbus: {...}, http: { url, path }
+    start: 10                 # W: running once above this ...
+    startAfter: 1m            # ... for this long (default 1m)
+    finish: 5                 # W: done once below this (default: start) ...
+    finishAfter: 5m           # ... for this long (default 5m): longer than any pause (soaking)
+    standby: 0.5              # optional: switched off after done = emptied (done -> idle)
+    reset: { after: 4h }      # optional: ga: <door contact> (value: true) and/or after
+
 # Optional: variables (house mode, ...) for the "set" action, if.variable and "variable" triggers.
 # Saved to STATE_PATH (image: /data/state.json, mount /data to keep them across updates).
 variables:
@@ -383,10 +395,12 @@ rules:
       - { action: write, ga: 7/4/1, value: false, verify: { ga: 7/4/3, onFail: [{ action: webhook, url: *ntfy, body: "Bathroom heater did NOT switch off: {{error}}" }] } }
       - { action: log, message: "heater used {{increase}} Wh, switched off" }
 
-  - name: Washing machine finished
-    when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # under 5 W for 3 minutes
+  - name: Washing machine finished - push, and again after 30 minutes if not emptied
+    when: { type: appliance, appliance: washer }             # event: done (default) | start | reset
     then:
-      - { action: webhook, url: *ntfy, body: "Washing machine is done" }
+      - { action: webhook, url: *ntfy, body: "Washing machine is done ({{duration}}, {{energy}} Wh)" }
+      - { action: delay, for: 30m }                          # reset (switched off, emptied) cancels the rest
+      - { action: webhook, url: *ntfy, body: "The washing machine is still full" }
 
   - name: Bedroom 2 °C colder within 5 minutes - window open, heating off
     when: { type: telegram, ga: 2/1/5, drop: 2, within: 5m }  # rise: the other way; {{change}} = the difference
