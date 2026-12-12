@@ -205,6 +205,7 @@ const statusBody = () => ({
   ...(rt.onvif && { onvif: rt.onvif.status() }),
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
+  ...(rt.heating && { heating: rt.heating.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
   ...(history && { history: history.status() }),
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),

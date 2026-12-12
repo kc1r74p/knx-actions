@@ -35,6 +35,7 @@ import { bestBlock, slotAt, windowAt, type PriceBlock, type PriceSlot } from "..
 import { Trace } from "./trace";
 import { matching } from "../feeds/calendar";
 import type { LimitEvent } from "../monitors/powerlimit";
+import type { HeatingEvent } from "../monitors/heating";
 import { log } from "./log";
 import {
   type KnxTelegram,
@@ -859,6 +860,17 @@ export class RuleEngine {
         if (ev.event !== "change" && want !== "change") this.cancel(r, `power limit ${ev.event}`);
         continue;
       }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /** Optimal start of a heating zone (start, reached, late): the zone's rules for that event fire. */
+  async onHeating(ev: HeatingEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "heating" || r.when.zone !== ev.zone) continue;
+      if ((r.when.event ?? "start") !== ev.event) continue;
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);

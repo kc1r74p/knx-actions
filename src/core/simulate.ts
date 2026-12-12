@@ -8,7 +8,7 @@ import type { AircraftFeed } from "../feeds/aircraft";
 import type { Rule } from "./config";
 
 export const SIMULATE_HELP =
-  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start" }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
+  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start" }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "heating": "living", "event": "start", "room": 18 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
 
 export interface SimulateDeps {
   engine: RuleEngine; // the live engine; it is copied, never changed
@@ -36,7 +36,12 @@ export async function simulate(body: any, deps: SimulateDeps, rules?: Rule[]): P
   else if (typeof b?.ups === "string" && b.values && typeof b.values === "object") run = e.onSource("ups", b.ups, b.values);
   else if (typeof b?.limit === "boolean")
     run = e.onLimit({ kind: "limit", event: b.limit ? "start" : "end", ...(b.limit && { limit: typeof b.watts === "number" ? b.watts : 4200 }), failsafe: false });
-  else if (typeof b?.variable === "string" && b.value !== undefined) run = e.onVariable(b.variable, b.value, deps.variable?.(b.variable));
+  else if (typeof b?.heating === "string") {
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    const event = b.event === "reached" || b.event === "late" ? b.event : "start";
+    const n = (v: unknown, d: number) => (typeof v === "number" ? v : d);
+    run = e.onHeating({ kind: "heating", zone: b.heating, event, at, start: new Date().toISOString(), lead: n(b.lead, 60), perKelvin: n(b.perKelvin, 30), target: n(b.target, 21), room: n(b.room, 19), ...(typeof b.outdoor === "number" && { outdoor: b.outdoor }), ...(event === "reached" && { late: 0, heatedFor: n(b.lead, 60) }) });
+  } else if (typeof b?.variable === "string" && b.value !== undefined) run = e.onVariable(b.variable, b.value, deps.variable?.(b.variable));
   else if (typeof b?.gauge === "string" && typeof b.level === "number") run = e.onSource("water", b.gauge, { level: b.level });
   else if (typeof b?.stock === "string" && b.values && typeof b.values === "object") run = e.onSource("stock", b.stock, b.values);
   else if (typeof b?.departure === "string" && b.values && typeof b.values === "object") run = e.onSource("departure", b.departure, b.values);

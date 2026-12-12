@@ -144,6 +144,18 @@ history:
   raw: 7d                               # keep every value 7 days, then 5-minute averages (min/max kept)
   # bucket: 5m
 
+# Optional: optimal start. "Living room at 21 °C by 06:30": the server picks the start time from the room and
+# outdoor temperature and learns from each heat-up (kept in history.db). Needs history; room/outdoor must be recorded.
+heating:
+  living:
+    room: { ga: Living room temperature }
+    outdoor: { weather: temperature }   # or { ga: 2/1/9 } (record it too); optional
+    target: 21                          # °C, or { ga: 2/1/2 } (setpoint GA) / { variable: <name> }
+    at: "06:30"                         # warm by then; sun times work too
+    days: [mon, tue, wed, thu, fri]     # default every day
+    maxLead: 3h                         # start at most 3 h before (default), minLead: at least (default 0m)
+    perKelvin: 30m                      # heat-up time per K until something is learned (default)
+
 # Optional: river/lake gauges for "water" triggers / if.water (level in cm).
 water:
   gauges:
@@ -216,6 +228,7 @@ groupAddresses:
   1/3/1:  { name: Doorbell,                   dpt: "1.001" }
   2/3/1:  { name: Roof window contact,        dpt: "1.019" }
   2/1/1:  { name: Living room temperature,    dpt: "9.001" }
+  2/1/2:  { name: Living room setpoint,       dpt: "9.001" }
   2/1/5:  { name: Bedroom temperature,        dpt: "9.001" }
   2/1/6:  { name: Bedroom heating enable,     dpt: "1.001" }
   2/1/4:  { name: Heat pump setpoint,         dpt: "9.001" }
@@ -279,6 +292,17 @@ rules:
     if: { history: [{ ga: 2/1/1, ago: 24h, change: true, above: 3 }] }   # or window: 24h, stat: avg|min|max|delta|...
     then:
       - { action: log, message: "living room is much warmer than yesterday" }
+
+  - name: Living room - comfort setpoint at the optimal start
+    when: { type: heating, zone: living }             # event: start (default) | reached | late
+    then:
+      - { action: write, ga: 2/1/2, value: 21 }
+      - { action: log, message: "living room: heating {{lead}} min ahead (room {{room}} °C, outside {{outdoor}} °C)" }
+
+  - name: Living room - not warm by 06:30
+    when: { type: heating, zone: living, event: late }
+    then:
+      - { action: log, message: "living room only {{room}} °C at {{at}}" }
 
   - name: Staircase light for 3 minutes
     when: { type: telegram, ga: 1/2/1, value: true }

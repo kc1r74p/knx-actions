@@ -146,6 +146,7 @@ What each piece can be used for:
 | [Presence](#presence-who-is-home) | | `home`, `away` | | Push alert on motion while nobody is home |
 | [Grid monitor](#grid-monitor-power-outages) | `grid` | `grid` | | Outage: emergency light on, NAS shut down |
 | [UPS](#ups-nut) | `ups` | `ups` | | On battery for a minute → heating rod off |
+| [Optimal start](#optimal-start-heating) (heating) | `heating` | | | Living room at 21 °C by 06:30: start when needed, learned |
 | [Power limit (§14a)](#power-limit-14a) | `limit` | `limited` | | Grid operator limit → wallbox to minimum first |
 | [Electricity prices](#electricity-prices) | `price` | `price` | | Dishwasher in tonight's cheapest 3 hours |
 | [Renewable share](#renewable-share-green-hours) | `renewable` | `renewable` | | Charge the car in the greenest hours |
@@ -198,6 +199,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Recent events](#recent-events-fired-seen): `if.seen` (motion within 10 minutes), `if.fired` (a rule ran recently)
 - [House mode (variables)](#house-mode-variables): `variables`, `set` action, `if.variable`, `variable` trigger (home, away, vacation, party, sleep)
 - [History](#history-recorded-values): `history` records values over time (SQLite), `if.history` (average of the last 24 h, warmer than yesterday)
+- [Optimal start (heating)](#optimal-start-heating): `heating` zones, the server learns when to start so a room is warm by a set time
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
 - [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
@@ -360,6 +362,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` earthquake | `magnitude` (minimum), `within` (`300km`). See [Earthquakes](#earthquakes). |
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
+| `when` heating | `zone` (a name from `heating`), `event`: `start` (default) \| `reached` \| `late`. See [Optimal start](#optimal-start-heating). |
 | `when` limit | `event`: `start` (default) | `end` | `change`. See [Power limit](#power-limit-14a). |
 | `when` variable | `name`, `value` (optional). See [House mode](#house-mode-variables). |
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
@@ -384,6 +387,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
 | `history` | `record` (list of `{ ga }` (address or name), `{ weather }`, `{ space }`, `{ ups, field }`, `{ water, field? }`, `{ stock, field? }`, `{ poll: <rule> }`), `retention` (`30d`), `raw` (keep every value this long, then averages; default: `retention`), `bucket` (`5m`). Saved next to `STATE_PATH`. See [History](#history-recorded-values). |
+| `heating` | zone → `room`, `outdoor`, `target`, `at`, `days`, `maxLead` (`3h`), `minLead` (`0m`), `perKelvin` (`30m`). Needs `history`. See [Optimal start](#optimal-start-heating). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
 | `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
@@ -799,6 +803,83 @@ rules:
 - `GET /history` lists the recorded keys and the row count; `GET /history?key=ga:1/2/3&window=24h&bucket=1h` gives
   the statistics of the window and averages per bucket. Keys: `ga:1/2/3`, `weather:temperature`, `space:kp`,
   `ups:main:battery.charge`, `water:rhine:level`, `stock:dax:price`, `poll:<rule>`.
+
+### Optimal start (heating)
+
+"The living room should be at 21 °C by 06:30": instead of a fixed start time, knx-actions works out when to start
+heating from the room and outdoor temperature and from how long earlier heat-ups took. A `heating` trigger fires
+at that moment (raise the setpoint), when the room got there, and when 06:30 passed without it.
+
+```yaml
+history:
+  record:
+    - { ga: Living temperature }     # the zones' room and outdoor temperatures must be recorded
+    - { weather: temperature }
+
+heating:
+  living:
+    room: { ga: Living temperature }   # room temperature (a recorded GA)
+    outdoor: { weather: temperature }  # optional: { ga: 1/2/4 } or { weather: temperature }, recorded too
+    target: 21                         # °C, or { ga: 1/2/10 } (setpoint GA) or { variable: comfort }
+    at: "06:30"                        # warm by then ("sunrise", "sunset-30m", ... work too)
+    days: [mon, tue, wed, thu, fri]    # default every day
+    maxLead: 3h                        # start at most 3 h early (default)
+    minLead: 15m                       # and at least 15 minutes (default 0m)
+    perKelvin: 30m                     # until something is learned: 30 minutes per K (= 2 K/h, default)
+
+rules:
+  - name: Living room - comfort setpoint at the optimal start
+    when: { type: heating, zone: living }          # event: start (default)
+    then:
+      - { action: write, ga: 4/1/1, value: 21 }    # setpoint of the room controller
+      - { action: log, message: "living: heating {{lead}} min ahead (room {{room}} °C, outside {{outdoor}} °C)" }
+
+  - name: Living room - not warm in time
+    when: { type: heating, zone: living, event: late }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Living room only {{room}} °C at {{at}}" }
+
+  - name: Living room - warm
+    when: { type: heating, zone: living, event: reached }
+    then:
+      - { action: log, message: "living: {{target}} °C after {{heatedFor}} min ({{late}} min late)" }
+```
+
+How it decides and learns:
+
+- Every minute until the start: lead = minutes per K × (target − room temperature), between `minLead` and
+  `maxLead`. `start` fires once `at` − lead is reached (also right away when the server starts inside that window;
+  an unknown room temperature means `maxLead`).
+- `reached`: the room got within 0.2 K of the target (before `at` or later). `late`: `at` passed first; `reached`
+  still follows when it gets there, with the minutes late. Not warm `maxLead` after `at`: the zone gives up for the day.
+- After each `reached`, the heat-up is learned: its minutes per K (time from `start` to reaching the target,
+  divided by how many K the room was below it) in the band of the average outdoor temperature (5 K bands:
+  0..5 °C, −5..0 °C, ...). The first samples of a band are averaged, later ones move it by 30 % (a changing house
+  follows). A band without samples uses its learned neighbors (in between: linear), else the configured
+  `perKelvin`. Heat-ups of less than 0.5 K aren't learned from.
+- The model is kept in the [history store](#history-recorded-values) (`history.db`), so it survives restarts and
+  config changes. In [dry run](#dry-run-and-trace) the events fire but nothing is learned (nothing really heated).
+- The `start` rule is yours: the setpoint you write, a mode switch (comfort/standby), or a heat pump's SG Ready
+  input. Without a rule that really heats, the learned times are meaningless.
+- Night setback is up to you as well (a schedule that lowers the setpoint in the evening). One zone = one room
+  sensor; for several rooms on one heat source, use the slowest room.
+
+| `heating.<zone>` | Meaning |
+| --- | --- |
+| `room` | Room temperature: `{ ga: ... }` (address or name), recorded in `history.record`. Required. |
+| `outdoor` | Outdoor temperature: `{ ga: ... }` or `{ weather: temperature }`, recorded too. Without: one rate for all weather. |
+| `target` | °C (5-35), `{ ga: 1/2/10 }` (its last value; in `groupAddresses`) or `{ variable: name }`. |
+| `at` | When it must be warm: `HH:MM` or a [sun time](#times). |
+| `days` | `[mon, ...]`; default every day. |
+| `maxLead` / `minLead` | Earliest / latest start before `at`: `3h` / `0m`. |
+| `perKelvin` | Heat-up time per K until something is learned (`30m`). |
+
+Placeholders: `{{zone}}`, `{{event}}`, `{{at}}` (ISO), `{{start}}` (ISO), `{{lead}}` (minutes), `{{perKelvin}}`
+(minutes per K used), `{{target}}`, `{{room}}`, `{{outdoor}}`; on `reached` also `{{late}}` (minutes after `at`,
+0 = in time) and `{{heatedFor}}` (minutes since start).
+`/status` → `heating`: per zone the next `at`, `phase` (`waiting`, `heating`, `late`, `done`), the predicted (or
+actual) `start`, `lead`, `perKelvin`, and what was `learned` (bands, runs, the last heat-up). Metric:
+`knx_actions_heating_events_total{zone, event}`. Simulate: `{ "heating": "living", "event": "start", "room": 18 }`.
 
 ### Energy counters and durations
 
@@ -3452,13 +3533,13 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `heating` (optimal start per zone), `sunPosition`, `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /history` – recorded keys and row count; `?key=ga:1/2/3&window=24h&bucket=1h`: statistics and averages per bucket ([history](#history-recorded-values))
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](#incoming-webhooks))
-- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items or departures to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
+- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items, departures or heating events to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
 - `POST /mcp` – tools for AI assistants, with a bearer token; 404 without `mcp` in the config ([MCP](#ai-assistants-mcp))
 - `GET /metrics` – Prometheus metrics:
 
@@ -3503,6 +3584,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
 | `knx_actions_history_writes_total` | `result` | values written to the [history](#history-recorded-values), `result="ok"\|"error"` |
 | `knx_actions_history_errors_total` | `op` | history store failures, `op="open"\|"write"\|"read"\|"prune"` |
+| `knx_actions_heating_events_total` | `zone`, `event` | [optimal start](#optimal-start-heating) events, `start` / `reached` / `late` |
 | `knx_actions_history_rows` | | gauge, rows in the history store (only with `history`) |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_update_available` | `current`, `latest` | gauge, 1 when a newer release exists ([update check](#security-and-updates)) |

@@ -124,6 +124,7 @@ export const rows: Row[] = [
       },
       { title: "Electricity price", kind: "timeseries", description: "Per kWh, in the currency of the source", queries: [{ expr: `max by (source) (${m("price_current")})`, legend: "{{source}}" }] },
       { title: "Renewable share", kind: "timeseries", unit: "percent", queries: [{ expr: `max by (country) (${m("renewable_share")})`, legend: "{{country}}" }] },
+      { title: "Optimal start (heating)", kind: "timeseries", description: "Heating zones: start, reached and late events", queries: [{ expr: inc("heating_events_total", "zone, event"), legend: "{{zone}} {{event}}" }] },
     ],
   },
   {

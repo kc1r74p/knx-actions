@@ -405,6 +405,13 @@ export interface LimitTrigger {
   event?: "start" | "end" | "change"; // default start
 }
 
+/** Optimal start of a heating zone (top-level `heating`): time to start, target reached, or `at` passed without it. */
+export interface HeatingTrigger {
+  type: "heating";
+  zone: string; // name in heating
+  event?: "start" | "reached" | "late"; // default start
+}
+
 /** An aggregate over several GAs (min, max, avg, sum, count) changes / enters a range; checked on each of their telegrams. */
 export interface AggregateTrigger extends AggregateSpec {
   type: "aggregate";
@@ -425,6 +432,7 @@ export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "f
 export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
 
 export type Trigger =
+  | HeatingTrigger
   | OnvifTrigger
   | WebhookTrigger
   | RssTrigger
@@ -570,6 +578,8 @@ export interface GridConfig {
 }
 
 export type Day = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
+/** Days in getDay() order. */
+export const DAY_NAMES: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 /**
  * Confirm a write via the actuator's status GA. Per attempt: write, wait `timeout` for a
@@ -861,6 +871,21 @@ export interface HistoryConfig {
   bucket?: string; // downsampling bucket, default "5m"
 }
 
+/**
+ * Optimal start of a heating zone: the room should be at `target` by `at`; the server picks the start time from
+ * the room and outdoor temperature and what it learned from earlier heat-ups (kept in the history store).
+ */
+export interface HeatingZoneConfig {
+  room: HistorySource; // room temperature, recorded in history.record, e.g. { ga: Living temperature }
+  outdoor?: HistorySource; // outdoor temperature, recorded too: { ga: 1/2/4 } or { weather: temperature }
+  target: number | { ga: string } | { variable: string }; // °C, or the setpoint GA / a variable that holds it
+  at: string; // "06:30", "sunrise-30m", ...
+  days?: Day[]; // default every day
+  maxLead?: string; // start at most this long before `at`, default "3h"
+  minLead?: string; // and at least this long, default "0m"
+  perKelvin?: string; // heat-up time per K until something is learned, default "30m" (= 2 K/h)
+}
+
 /** Daily check for a newer knx-actions release (GitHub tags feed); on unless check: false. */
 export interface UpdatesConfig {
   check?: boolean; // default true
@@ -919,6 +944,7 @@ export interface Config {
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
   history?: HistoryConfig;
+  heating?: Record<string, HeatingZoneConfig>;
   updates?: UpdatesConfig;
   rules: Rule[];
 }
@@ -1543,6 +1569,66 @@ export function validate(cfg: Config): Config {
     }
   }
 
+  const heatingZones = new Set<string>();
+  if (cfg.heating !== undefined) {
+    if (!cfg.heating || typeof cfg.heating !== "object" || Array.isArray(cfg.heating) || !Object.keys(cfg.heating).length)
+      errs.push('heating needs at least one zone, like { living: { room: { ga: 1/2/3 }, target: 21, at: "06:30" } }');
+    else
+      for (const [name, z] of Object.entries(cfg.heating)) {
+        heatingZones.add(name);
+        const where = `heating.${name}`;
+        if (!/^[\w-]+$/.test(name)) errs.push(`${where}: name may only use letters, digits, _ and -`);
+        if (!z || typeof z !== "object") {
+          errs.push(`${where} must be a mapping like { room: { ga: 1/2/3 }, target: 21, at: "06:30" }`);
+          continue;
+        }
+        if (!cfg.history) errs.push(`${where}: heating needs the top-level "history" config (temperatures and what it learned are kept there)`);
+        for (const k of ["room", "outdoor"] as const) {
+          const s = z[k];
+          if (s === undefined) {
+            if (k === "room") errs.push(`${where}.room is required, like { ga: Living temperature }`);
+            continue;
+          }
+          if (!s || typeof s !== "object") {
+            errs.push(`${where}.${k} must be a mapping like { ga: 1/2/3 }${k === "outdoor" ? " or { weather: temperature }" : ""}`);
+            continue;
+          }
+          const before = errs.length;
+          checkHistorySource(s, (m) => errs.push(`${where}.${k}: ${m}`));
+          const key = historyKey(s, cfg.groupAddresses);
+          if (errs.length === before && key && cfg.history && !historyKeys.has(key)) errs.push(`${where}.${k}: ${key} is not recorded (add it to history.record)`);
+        }
+        const t = z.target as unknown;
+        if (typeof t === "number") {
+          if (!(Number.isFinite(t) && t >= 5 && t <= 35)) errs.push(`${where}.target must be a temperature between 5 and 35 (°C)`);
+        } else if (t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).length === 1 && "ga" in t) {
+          const ga = (t as { ga: unknown }).ga;
+          if (!knx) errs.push(`${where}.target: ${needsKnx("a ga")}`);
+          if (typeof ga !== "string" || !GROUP_ADDR.test(ga)) errs.push(`${where}.target.ga must be a group address like 1/2/10`);
+          else if (!cfg.groupAddresses?.[ga]) errs.push(`${where}.target.ga ${ga} must be listed in groupAddresses (its DPT decodes the value)`);
+        } else if (t && typeof t === "object" && !Array.isArray(t) && Object.keys(t).length === 1 && "variable" in t) {
+          const v = (t as { variable: unknown }).variable;
+          if (!cfg.variables) errs.push(`${where}.target.variable needs the top-level "variables" config`);
+          else if (typeof v !== "string" || !(v in vars)) errs.push(`${where}.target: unknown variable "${String(v)}" (not in variables)`);
+        } else errs.push(`${where}.target must be a temperature (21), { ga: 1/2/10 } or { variable: comfort }`);
+        const timeErr = typeof z.at === "string" ? checkTimeSpec(z.at, !!cfg.location) : `${where}.at is required, like "06:30"`;
+        if (timeErr) errs.push(typeof z.at === "string" ? `${where}.at: ${timeErr}` : timeErr);
+        if (z.days !== undefined && !(Array.isArray(z.days) && z.days.length && z.days.every((d) => DAY_NAMES.includes(d))))
+          errs.push(`${where}.days must be a list of days, like [mon, tue, wed, thu, fri]`);
+        const dur = (k: "maxLead" | "minLead" | "perKelvin", min: number, max: number, example: string) => {
+          const v = z[k];
+          if (v === undefined) return undefined;
+          const ms = typeof v === "string" ? parseDuration(v) : null;
+          if (ms === null || ms < min || ms > max) errs.push(`${where}.${k} must be a duration like "${example}"`);
+          return ms ?? undefined;
+        };
+        const maxLead = dur("maxLead", 600_000, 86_400_000, "3h") ?? 3 * 3_600_000;
+        const minLead = dur("minLead", 0, 86_400_000, "15m") ?? 0;
+        dur("perKelvin", 60_000, 36_000_000, "30m");
+        if (minLead > maxLead) errs.push(`${where}.minLead must not be longer than maxLead`);
+      }
+  }
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -2000,6 +2086,11 @@ export function validate(cfg: Config): Config {
         if (!parseDuration(r.when.for)) errs.push(`${where}: for must be a duration like "10m"`);
         if (r.when.value === undefined && r.when.above === undefined && r.when.below === undefined) errs.push(`${where}: for needs value, above or below`);
       }
+    }
+    if (r.when?.type === "heating") {
+      if (!cfg.heating) errs.push(`${where}: heating trigger needs the top-level "heating" config`);
+      else if (!heatingZones.has(r.when.zone)) errs.push(`${where}: unknown heating zone "${r.when.zone}" (not in heating)`);
+      if (r.when.event !== undefined && !["start", "reached", "late"].includes(r.when.event)) errs.push(`${where}: heating event must be start, reached or late`);
     }
     if (r.when?.type === "limit") {
       if (!cfg.powerLimit) errs.push(`${where}: limit trigger needs the top-level "powerLimit" config`);

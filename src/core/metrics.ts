@@ -90,6 +90,7 @@ export const metrics = {
   stateWrites: reg(new Counter(`${P}_state_writes_total`, "Saves of the variables file (STATE_PATH) by result (ok|error).")),
   historyWrites: reg(new Counter(`${P}_history_writes_total`, "Values written to the history store (top-level history) by result (ok|error).")),
   historyErrors: reg(new Counter(`${P}_history_errors_total`, "History store failures by operation (open|write|read|prune).")),
+  heatingEvents: reg(new Counter(`${P}_heating_events_total`, "Optimal start (top-level heating) events by zone and event (start|reached|late).")),
   mcpCalls: reg(new Counter(`${P}_mcp_calls_total`, "MCP tool calls by tool and result (ok|error|unauthorized).")),
   configReloads: reg(new Counter(`${P}_config_reloads_total`, "Config reloads by result (ok|error).")),
 };

@@ -1022,6 +1022,49 @@
           ]
         }
       },
+      "r5p4": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Optimal start (heating)",
+            "description": "Heating zones: start, reached and late events"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (zone, event) (increase(knx_actions_heating_events_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{zone}} {{event}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
       "r6p0": {
         "kind": "Panel",
         "spec": {
@@ -1613,37 +1656,46 @@
             {
               "x": 0,
               "y": 0,
-              "width": 6,
+              "width": 4,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p0"
               }
             },
             {
-              "x": 6,
+              "x": 4,
               "y": 0,
-              "width": 6,
+              "width": 4,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p1"
               }
             },
             {
-              "x": 12,
+              "x": 8,
               "y": 0,
-              "width": 6,
+              "width": 4,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p2"
               }
             },
             {
-              "x": 18,
+              "x": 12,
               "y": 0,
-              "width": 6,
+              "width": 4,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p3"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r5p4"
               }
             }
           ]

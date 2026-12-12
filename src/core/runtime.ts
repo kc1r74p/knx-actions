@@ -28,6 +28,7 @@ import type { Variables } from "./variables";
 import type { History } from "./history";
 import { historyKey, historyValue } from "../operators/history";
 import { PowerLimit } from "../monitors/powerlimit";
+import { Heating } from "../monitors/heating";
 import { log } from "./log";
 
 export interface Runtime {
@@ -54,6 +55,7 @@ export interface Runtime {
   departures?: DepartureFeed;
   onvif?: OnvifFeed;
   powerLimit?: PowerLimit;
+  heating?: Heating;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
 }
@@ -64,7 +66,7 @@ export interface Shared {
   /** Variables outlive reloads (and restarts, via STATE_PATH). */
   variables?: Pick<Variables, "get" | "set">;
   /** History store (top-level history): outlives reloads; feeds hand it their values, if.history reads it. */
-  history?: Pick<History, "onValues" | "onPoll" | "stats" | "valueAt" | "points" | "series">;
+  history?: Pick<History, "onValues" | "onPoll" | "stats" | "valueAt" | "points" | "series" | "getModel" | "setModel">;
   /** Rules paused by a rule action: kept across reloads, forgotten on restart (by design). */
   paused: Set<string>;
   /** The engine of the runtime in use: long-lived parts (grid, weather) deliver there, also after a reload. */
@@ -198,6 +200,21 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
+  // optimal start: a zone whose config didn't change keeps its current heat-up across a rebuild
+  const history = shared.history;
+  const heating = keepOrMake(prev?.heating, !!cfg.heating && !!history, same("heating", "location", "groupAddresses", "dryRun"), () => {
+    const h = new Heating(
+      cfg.heating!,
+      cfg.groupAddresses,
+      cfg.location,
+      { history: history!, state: (ga) => hub.state(hub.defaultInterface, ga), variable: (n) => shared.variables?.get(n) },
+      (ev) => void shared.current().onHeating(ev),
+      cfg.dryRun !== true,
+    );
+    if (prev?.heating) h.carryOver(prev.heating);
+    return h;
+  });
+
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
     write: (...a) => hub.write(...a),
@@ -252,5 +269,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, powerLimit, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, powerLimit, heating, fresh };
 }
