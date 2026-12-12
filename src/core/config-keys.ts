@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"updates":{"ref":"UpdatesConfig"},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"updates":{"ref":"UpdatesConfig"},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -77,11 +77,62 @@ export const DEFS: Record<string, KeyNode> = {
   "keys": {
    "every": null,
    "awayAfter": null,
+   "arp": null,
+   "routers": {
+    "values": {
+     "ref": "RouterConfig"
+    }
+   },
+   "owntracks": {
+    "ref": "OwnTracksConfig"
+   },
    "people": {
     "values": {
      "items": null
     }
    }
+  }
+ },
+ "RouterConfig": {
+  "keys": {
+   "type": null,
+   "host": null,
+   "user": null,
+   "password": null,
+   "apiKey": null,
+   "apiSecret": null,
+   "site": null,
+   "every": null,
+   "keepFor": null,
+   "leases": null,
+   "onFail": null
+  }
+ },
+ "OwnTracksConfig": {
+  "keys": {
+   "users": {
+    "values": null
+   },
+   "topic": null,
+   "http": {
+    "values": null
+   },
+   "maxAccuracy": null,
+   "keepFor": null,
+   "zones": {
+    "values": {
+     "ref": "OwnTracksZone"
+    }
+   },
+   "distance": null,
+   "coordinates": null
+  }
+ },
+ "OwnTracksZone": {
+  "keys": {
+   "latitude": null,
+   "longitude": null,
+   "radius": null
   }
  },
  "GridConfig": {
@@ -285,6 +336,12 @@ export const DEFS: Record<string, KeyNode> = {
    "ca": null
   }
  },
+ "CallMonitorConfig": {
+  "keys": {
+   "host": null,
+   "port": null
+  }
+ },
  "WaterConfig": {
   "keys": {
    "gauges": {
@@ -366,6 +423,31 @@ export const DEFS: Record<string, KeyNode> = {
    "failsafe": null
   }
  },
+ "HistoryConfig": {
+  "keys": {
+   "record": {
+    "items": {
+     "ref": "HistorySource"
+    }
+   },
+   "retention": null,
+   "raw": null,
+   "bucket": null,
+   "token": null
+  }
+ },
+ "HistorySource": {
+  "keys": {
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
+  }
+ },
  "ApplianceConfig": {
   "keys": {
    "ga": null,
@@ -433,6 +515,15 @@ export const DEFS: Record<string, KeyNode> = {
  "Trigger": {
   "tag": "type",
   "variants": {
+   "zone": {
+    "ref": "ZoneTrigger"
+   },
+   "call": {
+    "ref": "CallTrigger"
+   },
+   "anomaly": {
+    "ref": "AnomalyTrigger"
+   },
    "appliance": {
     "ref": "ApplianceTrigger"
    },
@@ -529,6 +620,57 @@ export const DEFS: Record<string, KeyNode> = {
    "reachable": {
     "ref": "ReachableTrigger"
    }
+  }
+ },
+ "ZoneTrigger": {
+  "keys": {
+   "type": null,
+   "person": null,
+   "zone": null,
+   "event": null,
+   "distance": {
+    "keys": {
+     "above": null,
+     "below": null
+    }
+   }
+  }
+ },
+ "CallTrigger": {
+  "keys": {
+   "type": null,
+   "event": null,
+   "from": {
+    "items": null
+   },
+   "to": {
+    "items": null
+   },
+   "answered": null
+  }
+ },
+ "AnomalyTrigger": {
+  "keys": {
+   "type": null,
+   "for": null,
+   "event": null,
+   "immediate": null,
+   "direction": null,
+   "sigma": null,
+   "factor": null,
+   "min": null,
+   "window": null,
+   "learn": null,
+   "samples": null,
+   "weekend": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
   }
  },
  "ApplianceTrigger": {
@@ -971,6 +1113,19 @@ export const DEFS: Record<string, KeyNode> = {
    "away": {
     "items": null
    },
+   "zone": {
+    "values": {
+     "items": null
+    }
+   },
+   "distance": {
+    "values": {
+     "keys": {
+      "above": null,
+      "below": null
+     }
+    }
+   },
    "grid": null,
    "price": {
     "keys": {
@@ -1084,6 +1239,16 @@ export const DEFS: Record<string, KeyNode> = {
      "ref": "SeenCondition"
     }
    },
+   "history": {
+    "items": {
+     "ref": "HistoryCondition"
+    }
+   },
+   "anomaly": {
+    "items": {
+     "ref": "AnomalySpec"
+    }
+   },
    "any": {
     "items": {
      "ref": "Conditions"
@@ -1159,6 +1324,44 @@ export const DEFS: Record<string, KeyNode> = {
    "path": null,
    "value": null,
    "within": null
+  }
+ },
+ "HistoryCondition": {
+  "keys": {
+   "window": null,
+   "stat": null,
+   "ago": null,
+   "change": null,
+   "above": null,
+   "below": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
+  }
+ },
+ "AnomalySpec": {
+  "keys": {
+   "direction": null,
+   "sigma": null,
+   "factor": null,
+   "min": null,
+   "window": null,
+   "learn": null,
+   "samples": null,
+   "weekend": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
   }
  },
  "Action": {

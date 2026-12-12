@@ -1,12 +1,12 @@
-// Everything a config reload can swap: rule engine, pollers, presence, grid monitor, price and weather feeds.
+// Everything a config reload can swap: rule engine, pollers, presence (with its routers), grid monitor, feeds.
 // The KNX hub and the MQTT bridge live longer (tunnel slots, broker session); a reload reconfigures them.
 
-import { conditionBlocks, type Conditions, type Config } from "./config";
+import { conditionBlocks, parseDuration, type Conditions, type Config } from "./config";
 import type { ActionContext } from "./actions";
 import type { KnxHub } from "../integrations/knx";
 import type { MqttBridge } from "../integrations/mqtt";
 import { RuleEngine } from "./engine";
-import { Pollers } from "../integrations/poll";
+import { poll, Pollers } from "../integrations/poll";
 import { Presence } from "../monitors/presence";
 import { GridMonitor } from "../monitors/grid";
 import { PriceFeed, RenewableFeed } from "../feeds/prices";
@@ -26,7 +26,12 @@ import { DepartureFeed } from "../feeds/departures";
 import { OnvifFeed } from "../integrations/onvif";
 import { MailFeed } from "../integrations/imap";
 import { sendMail } from "../integrations/smtp";
+import { CallMonitor } from "../integrations/callmonitor";
+import { OwnTracks } from "../integrations/owntracks";
 import type { Variables } from "./variables";
+import type { History } from "./history";
+import { historyKey, historyValue } from "../operators/history";
+import { Baselines } from "../operators/anomaly";
 import { PowerLimit } from "../monitors/powerlimit";
 import { Appliances } from "../monitors/appliance";
 import { log } from "./log";
@@ -37,6 +42,7 @@ export interface Runtime {
   engine: RuleEngine;
   pollers: Pollers;
   presence?: Presence;
+  owntracks?: OwnTracks;
   grid?: GridMonitor;
   prices?: PriceFeed;
   weather?: WeatherFeed;
@@ -55,7 +61,10 @@ export interface Runtime {
   departures?: DepartureFeed;
   onvif?: OnvifFeed;
   mail?: MailFeed;
+  callMonitor?: CallMonitor;
   powerLimit?: PowerLimit;
+  /** Learned usual values for anomaly rules (relearned daily from the history): kept across reloads. */
+  baselines: Baselines;
   appliances?: Appliances;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
@@ -66,6 +75,8 @@ export interface Shared {
   mqtt?: Pick<MqttBridge, "publish">;
   /** Variables outlive reloads (and restarts, via STATE_PATH). */
   variables?: Pick<Variables, "get" | "set">;
+  /** History store (top-level history): outlives reloads; feeds hand it their values, if.history reads it. */
+  history?: Pick<History, "onValues" | "onPoll" | "stats" | "valueAt" | "points" | "series">;
   /** Rules paused by a rule action: kept across reloads, forgotten on restart (by design). */
   paused: Set<string>;
   /** The engine of the runtime in use: long-lived parts (grid, weather) deliver there, also after a reload. */
@@ -91,7 +102,12 @@ export function mqttTopics(cfg: Config): string[] {
     return [];
   };
   const seenTopics = cfg.rules.flatMap((r) => (r.enabled === false ? [] : [...conditionBlocks(r.if)].flatMap((c) => (c.seen ?? []).flatMap((s) => (s.topic ? [s.topic] : [])))));
-  return [...new Set([...cfg.rules.flatMap(topics), ...seenTopics, ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : []), ...Object.values(cfg.appliances ?? {}).flatMap((a) => (a.mqtt ? [a.mqtt.topic] : []))])];
+  return [...new Set([...cfg.rules.flatMap(topics), ...seenTopics, ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : []), ...Object.values(cfg.appliances ?? {}).flatMap((a) => (a.mqtt ? [a.mqtt.topic] : [])), ...ownTracksTopics(cfg)])];
+}
+
+/** OwnTracks topics: subscribed, but their payloads (locations) are never logged. */
+export function ownTracksTopics(cfg: Config): string[] {
+  return cfg.presence?.owntracks ? [`${cfg.presence.owntracks.topic ?? "owntracks"}/#`] : [];
 }
 
 /** GAs to read after each connect, per interface: if.state, `since` meters and grid checks need their value early. */
@@ -139,7 +155,17 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     return next;
   };
 
+  // named sources: recorded (history) and handed to the current engine
+  const source = (kind: "ups" | "water" | "stock", name: string, values: Record<string, unknown>) => {
+    shared.history?.onValues(`${kind}:${name}`, values);
+    void shared.current().onSource(kind, name, values);
+  };
+
   const presence = keepOrMake(prev?.presence, !!cfg.presence, same("presence"), () => new Presence(cfg.presence!));
+  // OwnTracks feeds presence: a new presence (config changed) or another home location means a new one
+  const owntracks = keepOrMake(prev?.owntracks, !!cfg.presence?.owntracks, presence === prev?.presence && same("location"), () =>
+    new OwnTracks(cfg.presence!.owntracks!, cfg.location, presence, (ev) => void shared.current().onZone(ev)),
+  );
   const grid = keepOrMake(prev?.grid, !!cfg.grid, same("grid"), () =>
     new GridMonitor(cfg.grid!, (ev) => void shared.current().onGrid(ev), {
       state: (iface, ga) => hub.stateAt(iface ?? hub.defaultInterface, ga),
@@ -148,7 +174,10 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   );
   const prices = keepOrMake(prev?.prices, !!cfg.prices, same("prices"), () => new PriceFeed(cfg.prices!));
   const weather = keepOrMake(prev?.weather, !!cfg.weather, same("weather", "location"), () =>
-    new WeatherFeed(cfg.weather!, cfg.location!, (values) => void shared.current().onWeather(values)),
+    new WeatherFeed(cfg.weather!, cfg.location!, (values) => {
+      shared.history?.onValues("weather", values);
+      void shared.current().onWeather(values);
+    }),
   );
 
   const monitors = keepOrMake(prev?.monitors, !!cfg.monitors, same("monitors"), () =>
@@ -161,7 +190,10 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const renewables = keepOrMake(prev?.renewables, !!cfg.renewables, same("renewables"), () => new RenewableFeed(cfg.renewables!));
   const space = keepOrMake(prev?.space, !!cfg.space, same("space", "location"), () =>
-    new SpaceFeed(cfg.space!, cfg.location!, (values) => void shared.current().onSpace(values)),
+    new SpaceFeed(cfg.space!, cfg.location!, (values) => {
+      shared.history?.onValues("space", values);
+      void shared.current().onSpace(values);
+    }),
   );
   const earthquakes = keepOrMake(prev?.earthquakes, !!cfg.earthquakes, same("earthquakes", "location"), () =>
     new QuakeFeed(cfg.earthquakes!, cfg.location!, (list) => void shared.current().onQuakes(list)),
@@ -173,11 +205,11 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   const calendars = keepOrMake(prev?.calendars, !!cfg.calendars, same("calendars"), () => new CalendarFeed(cfg.calendars!));
   const holidays = keepOrMake(prev?.holidays, !!cfg.holidays, same("holidays"), () => new HolidayFeed(cfg.holidays!));
 
-  const ups = keepOrMake(prev?.ups, !!cfg.ups, same("ups"), () => new UpsMonitor(cfg.ups!, (name, values) => void shared.current().onSource("ups", name, values)));
+  const ups = keepOrMake(prev?.ups, !!cfg.ups, same("ups"), () => new UpsMonitor(cfg.ups!, (name, values) => source("ups", name, values)));
 
-  const water = keepOrMake(prev?.water, !!cfg.water, same("water"), () => new WaterFeed(cfg.water!, (gauge, values) => void shared.current().onSource("water", gauge, values)));
+  const water = keepOrMake(prev?.water, !!cfg.water, same("water"), () => new WaterFeed(cfg.water!, (gauge, values) => source("water", gauge, values)));
 
-  const stocks = keepOrMake(prev?.stocks, !!cfg.stocks, same("stocks"), () => new StockFeed(cfg.stocks!, (name, values) => void shared.current().onSource("stock", name, values)));
+  const stocks = keepOrMake(prev?.stocks, !!cfg.stocks, same("stocks"), () => new StockFeed(cfg.stocks!, (name, values) => source("stock", name, values)));
 
   const rss = keepOrMake(prev?.rss, !!cfg.rss, same("rss"), () => new RssFeed(cfg.rss!, (feed, items) => void shared.current().onRss(feed, items)));
 
@@ -190,9 +222,11 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // one connection per watched account + mailbox: kept while accounts and watched mailboxes stay the same
   const mailFeed = cfg.mail ? new MailFeed(cfg.mail, cfg.rules, (m) => shared.current().onMail(m)) : undefined;
   const mail = keepOrMake(prev?.mail, !!mailFeed?.watches.length, prev?.mail?.key === mailFeed?.key, () => mailFeed!);
+  const callMonitor = keepOrMake(prev?.callMonitor, !!cfg.callMonitor, same("callMonitor"), () => new CallMonitor(cfg.callMonitor!, (ev) => void shared.current().onCall(ev)));
 
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
+  const baselines = prev?.baselines ?? new Baselines(parseDuration);
   // appliances: a changed config builds a new set, but unchanged appliances keep their state (a run, a done waiting)
   const appliances = keepOrMake(prev?.appliances, !!cfg.appliances, same("appliances", "groupAddresses"), () => {
     const a = new Appliances(cfg.appliances!, (ev) => void shared.current().onAppliance(ev), undefined, (ga) => cfg.groupAddresses?.[ga]?.dpt);
@@ -211,6 +245,8 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     },
     state: (iface, ga) => hub.state(iface, ga),
     home: (person) => presence?.isHome(person),
+    zones: (person) => owntracks?.zonesFor(person),
+    distance: (person) => owntracks?.distanceFor(person),
     grid: () => grid?.state,
     prices: () => prices?.slots,
     weather: (field) => weather?.values[field],
@@ -236,7 +272,14 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
       kind === "ups" ? ups?.values.get(name)?.[field] : kind === "stock" ? stocks?.quotes.get(name)?.[field as "price"] : water?.readings.get(name)?.[field as "level"],
     publicHoliday: (day) => holidays?.publicHoliday(day),
     schoolHoliday: (day) => holidays?.schoolHoliday(day),
-    sendMail: (account, m) => sendMail(cfg.mail, account, m),
+    history: (c, now) => {
+      const key = shared.history && historyKey(c, cfg.groupAddresses);
+      return key ? historyValue(shared.history!, key, c, now.getTime(), parseDuration) : undefined;
+    },
+    anomaly: (s, now) => {
+      const key = shared.history && historyKey(s, cfg.groupAddresses);
+      return key ? baselines.reading(shared.history!, key, s, now) : undefined;
+    },
     dryRun: cfg.dryRun === true,
   };
 
@@ -247,10 +290,10 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     prev.pollers.stop();
   }
   // pollers deliver to their own engine: a poll still in flight after a reload can't fire a rule in the new one
-  const pollers = new Pollers(cfg.rules, (r, ev) => void engine.onPoll(r, ev));
+  const pollers = new Pollers(cfg.rules, (r, ev) => void engine.onPoll(r, ev), poll, (r, v) => shared.history?.onPoll(r.name, v));
   fresh.push(pollers);
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, mail, powerLimit, appliances, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, baselines, fresh };
 }

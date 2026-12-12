@@ -50,6 +50,7 @@ export const rows: Row[] = [
         ],
       },
       { title: "Cooldown remaining", kind: "timeseries", unit: "seconds", queries: [{ expr: `max by (rule) (${m("rule_locked_seconds")})`, legend: "{{rule}}" }] },
+      { title: "Anomalies", kind: "timeseries", description: "Anomalies detected by anomaly triggers (after their for)", queries: [{ expr: inc("anomalies_total", "rule"), legend: "{{rule}}" }] },
     ],
   },
   {
@@ -123,10 +124,14 @@ export const rows: Row[] = [
           { expr: `max by (person) (${m("presence_home")})`, legend: "{{person}} home" },
           { expr: `max by (monitor) (${m("monitor_up")})`, legend: "{{monitor}} reachable" },
           { expr: `max by (camera) (${m("onvif_connected")})`, legend: "{{camera}} events (ONVIF)" },
+          { expr: `max by (router) (${m("router_up")})`, legend: "router {{router}} answers" },
+          { expr: `max(${m("callmonitor_connected")})`, legend: "call monitor connected" },
           { expr: `max by (appliance) (${m("appliance_running")})`, legend: "{{appliance}} running" },
           { expr: `max by (account, mailbox) (${m("mail_connected")})`, legend: "{{account}} {{mailbox}} (IMAP)" },
         ],
       },
+      { title: "Phone calls", kind: "timeseries", queries: [{ expr: inc("calls_total", "event"), legend: "{{event}}" }] },
+      { title: "OwnTracks messages", kind: "timeseries", queries: [{ expr: inc("owntracks_messages_total", "result"), legend: "{{result}}" }] },
       {
         title: "Grid events",
         kind: "timeseries",
@@ -155,6 +160,16 @@ export const rows: Row[] = [
       { title: "Config reloads", kind: "timeseries", queries: [{ expr: inc("config_reloads_total", "result"), legend: "{{result}}" }] },
       { title: "MCP calls", kind: "timeseries", queries: [{ expr: inc("mcp_calls_total", "tool, result"), legend: "{{tool}} {{result}}" }] },
       { title: "Variable file saves", kind: "timeseries", queries: [{ expr: inc("state_writes_total", "result"), legend: "{{result}}" }] },
+      {
+        title: "History store",
+        kind: "timeseries",
+        description: "Values written (by result) and failures (by operation) of the history store",
+        queries: [
+          { expr: inc("history_writes_total", "result"), legend: "write {{result}}" },
+          { expr: inc("history_errors_total", "op"), legend: "error {{op}}" },
+        ],
+      },
+      { title: "History rows", kind: "timeseries", queries: [{ expr: `max(${m("history_rows")})`, legend: "rows" }] },
     ],
   },
 ];
