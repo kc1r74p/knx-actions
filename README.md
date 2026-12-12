@@ -2361,6 +2361,7 @@ rules:
 | `start` | RemoteStartTransaction with `idTag` (default the charger's `idTag`, `knx-actions`, always accepted by `idTags`) |
 | `stop` | RemoteStopTransaction of the running transaction (on `connector`, else the one charging) |
 | `limit` | SetChargingProfile: `limit` (in `unit`: `A`, default, or `W`; `0` pauses), `phases` (1 or 3), `profile` (`default`: TxDefaultProfile, stays for later sessions; `tx`: TxProfile, only the running transaction), `stackLevel` (`0`), `connector` (default `0` = whole box). Or `gridPower` instead of `limit`, see below |
+| `clear` | ClearChargingProfile of the profiles knx-actions sets (TxDefaultProfile and TxProfile; `connector`, default all): the box charges with its own default current again, and the next `limit` is sent even if unchanged. "Unknown" (nothing to clear) counts as done; a box that refuses the id filter gets an empty filter (clears every profile, of `connector` if given) |
 | `unlock` / `reset` | UnlockConnector (`connector`, default 1; fails unless `Unlocked`), Reset (soft, `hard: true`) |
 | `available` / `unavailable` | ChangeAvailability (`connector`, default `0` = whole box); `Scheduled` counts as done |
 
@@ -2371,8 +2372,8 @@ rules:
 - Meter values: the box decides what and how often it sends (`MeterValueSampleInterval`, often 60 s, and
   `MeterValuesSampledData`); per-phase power is summed. Session energy at the end comes from `meterStop - meterStart`.
 - `limit` is sent only when it changed since the last accepted one (per connector and profile; again after a
-  reconnect or reboot), so a rule may run it every minute. Profiles stay on the box: set a high limit (or `0`)
-  to undo one; `profile: tx` ends with the session.
+  reconnect or reboot), so a rule may run it every minute. Profiles stay on the box until `clear` (or a new
+  limit) replaces them; `profile: tx` ends with the session.
 - `/status` shows `ocpp` per charger: `path`, `connected`, `since`, `lastSeen`, `boot` (vendor, model, firmware)
   and per connector `status`, `errorCode`, `power`, `energy`, `sessionEnergy`, `current`, `soc`, `transaction`.
   Metrics: `knx_actions_ocpp_messages_total{direction, action, result}`, `knx_actions_ocpp_connected`,
@@ -2406,6 +2407,20 @@ default 3), rounded down; below `min` (6 A) it pauses (`0`), `max` caps it. Run 
 ```
 
 On a cloudy day this pauses and resumes the car; increase `reserve` or use a `cooldown` to switch less often.
+When PV charging ends, `clear` hands the current back to the box (otherwise the last limit, maybe `0`, stays):
+
+```yaml
+- name: Car unplugged -> wallbox back to its own current
+  when: { type: ocpp, charger: garage, event: stop }
+  then:
+    - { action: ocpp, charger: garage, command: clear }
+
+- name: Leaving PV mode -> wallbox back to its own current
+  when: { type: variable, name: charging }
+  if: { not: { variable: { charging: pv } } }
+  then:
+    - { action: ocpp, charger: garage, command: clear }
+```
 
 **Cheapest hours.** With [electricity prices](#electricity-prices), charge in the cheapest block of the night and
 pause the rest of the time (`limit: 0`; most cars wait in `SuspendedEVSE`):

@@ -11,7 +11,7 @@ class FakeCp {
   inbox: unknown[][] = [];
   private waiters: ((m: unknown[]) => void)[] = [];
   closed = false;
-  /** answers to central-system CALLs by action; default Accepted */
+  /** answers to central-system CALLs by action (or a function of the payload); default Accepted */
   answers: Record<string, unknown> = {};
   autoAnswer = true;
   calls: unknown[][] = [];
@@ -22,7 +22,8 @@ class FakeCp {
       if (m[0] === 2) {
         this.calls.push(m);
         if (this.autoAnswer) {
-          const a = this.answers[m[2] as string] ?? { status: "Accepted" };
+          const given = this.answers[m[2] as string] ?? { status: "Accepted" };
+          const a = typeof given === "function" ? given(m[3]) : given;
           if (a === "error") ws.send(JSON.stringify([4, m[1], "NotSupported", "no", {}]));
           else if (a !== "silent") ws.send(JSON.stringify([3, m[1], a]));
         }
@@ -297,6 +298,33 @@ describe("ocpp central system", () => {
   });
 });
 
+test("clear: the app's profiles by id, Unknown is fine, empty filter when the id filter is refused, limit sent again", async () => {
+  const { port } = start();
+  const cp = await garage(port);
+  await cp.call("StatusNotification", { connectorId: 1, errorCode: "NoError", status: "Charging" });
+  await server!.command({ charger: "garage", command: "limit", limit: 10 });
+  cp.answers.ClearChargingProfile = (p: { id?: number }) => ({ status: p.id === 1000 ? "Accepted" : "Unknown" });
+  const n = cp.calls.length;
+  expect(await server!.command({ charger: "garage", command: "clear" })).toBe("garage ClearChargingProfile 1 of 3 profile(s)");
+  expect(cp.calls.slice(n).map((m) => m.slice(2))).toEqual([
+    ["ClearChargingProfile", { id: 1000 }],
+    ["ClearChargingProfile", { id: 1001 }],
+    ["ClearChargingProfile", { id: 2001 }],
+  ]);
+  // the cache is gone: the same limit goes out again
+  await server!.command({ charger: "garage", command: "limit", limit: 10 });
+  expect(cp.calls.at(-1)![2]).toBe("SetChargingProfile");
+  // a box that doesn't take the id filter: everything on that connector is cleared
+  cp.answers.ClearChargingProfile = (p: { id?: number }) => (p.id !== undefined ? "error" : { status: "Accepted" });
+  const m = cp.calls.length;
+  expect(await server!.command({ charger: "garage", command: "clear", connector: 1 })).toBe("garage ClearChargingProfile all");
+  expect(cp.calls.slice(m).map((x) => x[3])).toEqual([{ id: 1001 }, { connectorId: 1 }]);
+  cp.answers.ClearChargingProfile = "silent";
+  expect(await fails(server!.command({ charger: "garage", command: "clear", timeout: "1s" }))).toMatch(/no answer within 1s/);
+  expect(dryRunText({ action: "ocpp", charger: "garage", command: "clear", connector: 1 }, { write: async () => {}, read: async () => {}, waitFor: async () => null, publish: async () => {}, defaultInterface: "h" })).toBe("ocpp garage clear connector 1");
+  cp.close();
+});
+
 describe("ocpp rules", () => {
   const ctx = (extra: Partial<ActionContext> = {}): ActionContext => ({ write: async () => {}, read: async () => {}, waitFor: async () => null, publish: async () => {}, defaultInterface: "house", ...extra });
   const ev = (e: Partial<OcppEvent>): OcppEvent => ({ kind: "ocpp", charger: "garage", event: "status", connector: 1, ...e });
@@ -379,6 +407,7 @@ describe("ocpp config", () => {
           { name: "a", when: { type: "ocpp", charger: "garage", event: "meter", field: "power", above: 1000, for: "1m" }, if: { ocpp: { garage: "Charging" } }, then: [{ action: "ocpp", charger: "garage", command: "limit", limit: "{{value}}", unit: "W" }] },
           { name: "b", when: { type: "ocpp", charger: "carport", event: "status", status: "Finishing", from: ["Charging"] }, then: [{ action: "ocpp", charger: "carport", command: "reset", hard: true }] },
           { name: "c", when: { type: "schedule", every: "1m" }, then: [{ action: "ocpp", charger: "garage", command: "limit", gridPower: -100, reserve: 100, max: 16, phases: 1 }] },
+          { name: "d", when: { type: "ocpp", charger: "garage", event: "stop" }, then: [{ action: "ocpp", charger: "garage", command: "clear" }, { action: "ocpp", charger: "garage", command: "clear", connector: 1 }] },
         ]),
       ),
     ).toBe("");
@@ -404,6 +433,7 @@ describe("ocpp config", () => {
     expect(act({ command: "limit", limit: 6, reserve: 100 })).toMatch(/reserve only goes with gridPower/);
     expect(act({ command: "stop", limit: 6 })).toMatch(/limit only goes with command limit/);
     expect(act({ command: "unlock", connector: 0 })).toMatch(/unlock needs a connector >= 1/);
+    expect(act({ command: "clear", limit: 0 })).toMatch(/limit only goes with command limit/);
     expect(act({ command: "limit", limit: 6, phases: 2 })).toMatch(/phases must be 1 or 3/);
     expect(errs({ interfaces: [], rules: r({ type: "schedule", every: "1m" }, [{ action: "ocpp", charger: "garage", command: "stop" }]) } as Config)).toMatch(/needs the top-level "ocpp"/);
   });

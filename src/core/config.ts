@@ -451,7 +451,7 @@ export const OCPP_STATUSES = ["Available", "Preparing", "Charging", "SuspendedEV
 export type OcppStatus = (typeof OCPP_STATUSES)[number];
 export const OCPP_EVENTS = ["connected", "disconnected", "status", "start", "stop", "meter"] as const;
 export const OCPP_FIELDS = ["power", "energy", "sessionEnergy", "current", "soc"] as const;
-export const OCPP_COMMANDS = ["start", "stop", "limit", "unlock", "reset", "available", "unavailable"] as const;
+export const OCPP_COMMANDS = ["start", "stop", "limit", "clear", "unlock", "reset", "available", "unavailable"] as const;
 
 export type Trigger =
   | OcppTrigger
@@ -652,7 +652,7 @@ export type Action =
 export interface OcppCommand {
   charger: string; // name in ocpp.chargers
   command: (typeof OCPP_COMMANDS)[number];
-  connector?: number; // start: let the box pick; stop / tx limit: the one charging; limit / availability: 0 = whole box; unlock: 1
+  connector?: number; // start: let the box pick; stop / tx limit: the one charging; limit / availability: 0 = whole box; unlock: 1; clear: default all
   idTag?: string; // start: default the charger's idTag
   limit?: number | string; // limit: in unit (0 = pause)
   gridPower?: number | string; // limit: instead of limit, W at the grid connection (+ import, - export)

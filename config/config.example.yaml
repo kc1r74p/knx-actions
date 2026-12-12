@@ -426,6 +426,11 @@ rules:
     then:
       - { action: ocpp, charger: garage, command: limit, gridPower: "{{value}}", reserve: 200, max: 16 }   # unchanged limits aren't sent again
 
+  - name: Car unplugged - wallbox back to its own current
+    when: { type: ocpp, charger: garage, event: stop }
+    then:
+      - { action: ocpp, charger: garage, command: clear }   # ClearChargingProfile of the profiles set by limit
+
   - name: Bedroom 2 °C colder within 5 minutes - window open, heating off
     when: { type: telegram, ga: 2/1/5, drop: 2, within: 5m }  # rise: the other way; {{change}} = the difference
     then:

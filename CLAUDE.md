@@ -91,7 +91,8 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   applies chargers/idTags; `ocpp.port` (or adding/removing `ocpp`) needs a restart (`restartNeeded()`). Hand-written
   framing; handles Boot/Heartbeat/Status/Authorize/Start/Stop/MeterValues (`parseMeterValues()`), first status per
   connector = baseline. `command()` (ocpp action via `ctx.ocpp`) awaits the CALLRESULT with timeout; `limit` skips
-  an unchanged profile, `gridPower` = own power + export - reserve. `RuleEngine.onOcpp()` (meter field edges via
+  an unchanged profile (cache reset by `clear` = ClearChargingProfile by our ids 1000+/2000+connector, empty filter
+  on a CALLERROR), `gridPower` = own power + export - reserve. `RuleEngine.onOcpp()` (meter field edges via
   `pollStep()` per rule+connector), `if.ocpp` via `ctx.ocppStatus`. Tests: fake charge point client (`ocpp.test.ts`;
   use `.then/catch` rather than `expect().rejects` on commands: it blocks the server's socket reads).
 - `src/core/updates.ts` – `UpdateCheck`: daily GET of the repo's `tags.atom` (parsed with `feeds/rss.ts`), newest semver vs

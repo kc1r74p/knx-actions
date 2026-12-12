@@ -133,6 +133,9 @@ class CallError extends Error {
   }
 }
 
+/** The charger answered a command with a CALLERROR. */
+class RemoteError extends Error {}
+
 const sha = (s: string) => createHash("sha256").update(s).digest();
 /** Constant-time compare (hashes have the same length). */
 const same = (a: string, b: string) => timingSafeEqual(sha(a), sha(b));
@@ -314,7 +317,7 @@ export class OcppServer {
     c.pending.delete(id);
     clearTimeout(p.timer);
     if (type === 3) p.resolve((msg[2] && typeof msg[2] === "object" ? msg[2] : {}) as Record<string, unknown>);
-    else p.reject(new Error(`${c.name} ${p.action}: ${msg[2]}${msg[3] ? ` (${msg[3]})` : ""}`));
+    else p.reject(new RemoteError(`${c.name} ${p.action}: ${msg[2]}${msg[3] ? ` (${msg[3]})` : ""}`));
   }
 
   private connector(c: Charger, n: number): Connector {
@@ -510,6 +513,8 @@ export class OcppServer {
         if (c.limits.get(key) === `${limit}${unit}`) return `${c.name} limit ${limit} ${unit} unchanged`;
         break;
       }
+      case "clear":
+        return this.clear(c, cmd.connector, timeout);
       case "unlock":
         action = "UnlockConnector";
         payload = { connectorId: cmd.connector ?? 1 };
@@ -528,6 +533,13 @@ export class OcppServer {
       default:
         throw new Error(`unknown ocpp command ${(cmd as { command: string }).command}`);
     }
+    const res = await this.exchange(c, action, payload, ok, timeout);
+    if (key) c.limits.set(key, `${(payload.csChargingProfiles as any).chargingSchedule.chargingSchedulePeriod[0].limit}${cmd.unit ?? "A"}`);
+    return `${c.name} ${action} ${String(res.status)}`;
+  }
+
+  /** One command and its answer, counted by result; throws on CALLERROR, timeout or an answer `ok` refuses. */
+  private async exchange(c: Charger, action: string, payload: Record<string, unknown>, ok: (r: Record<string, unknown>) => boolean, timeout?: number) {
     let res: Record<string, unknown>;
     try {
       res = await this.call(c.name, action, payload, timeout);
@@ -540,8 +552,30 @@ export class OcppServer {
       throw new Error(`${c.name} ${action}: ${String(res.status ?? "no status")}`);
     }
     metrics.ocppMessages.inc({ direction: "out", action, result: "ok" });
-    if (key) c.limits.set(key, `${(payload.csChargingProfiles as any).chargingSchedule.chargingSchedulePeriod[0].limit}${cmd.unit ?? "A"}`);
-    return `${c.name} ${action} ${String(res.status)}`;
+    return res;
+  }
+
+  /**
+   * ClearChargingProfile for the profiles this app sets (TxDefaultProfile 1000+connector, TxProfile 2000+connector;
+   * all known connectors and 0 without `connector`). A box that refuses the id filter (CALLERROR) gets an empty
+   * filter instead, which clears every profile (of that connector). "Unknown" (no such profile) is fine. After it
+   * the box charges with its own default current, and the next limit is sent again.
+   */
+  private async clear(c: Charger, connector: number | undefined, timeout?: number): Promise<string> {
+    const connectors = connector !== undefined ? [connector] : [0, ...[...c.connectors.keys()].filter((n) => n > 0)];
+    const ids = connectors.flatMap((n) => (n === 0 ? [1000] : [1000 + n, 2000 + n]));
+    const ok = (r: Record<string, unknown>) => r.status === "Accepted" || r.status === "Unknown";
+    let cleared = 0;
+    try {
+      for (const id of ids) if ((await this.exchange(c, "ClearChargingProfile", { id }, ok, timeout)).status === "Accepted") cleared++;
+    } catch (e) {
+      if (!(e instanceof RemoteError)) throw e;
+      log.warn(`ocpp: ${e.message}; clearing without an id filter`);
+      await this.exchange(c, "ClearChargingProfile", connector !== undefined ? { connectorId: connector } : {}, ok, timeout);
+      cleared = -1;
+    }
+    c.limits.clear();
+    return `${c.name} ClearChargingProfile ${cleared < 0 ? "all" : `${cleared} of ${ids.length} profile(s)`}`;
   }
 
   /**
