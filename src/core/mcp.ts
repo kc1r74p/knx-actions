@@ -116,7 +116,7 @@ const TOOLS: Tool[] = [
     name: "status",
     title: "Server status",
     description:
-      "Overview of the house server: KNX interfaces, dry run, sun, presence (who is home), grid, prices, weather, monitors, warnings, calendars, UPS, power limit, variables (house mode) and per rule its trigger, cooldown and runs.",
+      "Overview of the house server: KNX interfaces, dry run, sun, presence (who is home), grid, prices, weather, monitors, warnings, calendars, UPS, power limit, appliances, variables (house mode) and per rule its trigger, cooldown and runs.",
     inputSchema: obj(),
     run: (_a, d) => d.status(),
   },

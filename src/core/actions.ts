@@ -51,6 +51,8 @@ export interface ActionContext {
   reachable?(monitor: string): boolean | undefined;
   /** The grid operator's power limit is active (if.limited); undefined while unknown or not configured. */
   limited?(): boolean | undefined;
+  /** State of an appliance (if.appliance): idle, running or done; undefined when not configured. */
+  appliance?(name: string): string | undefined;
   /** Current value of a variable (if.variable); undefined when unset. */
   variable?(name: string): unknown;
   /** Set a variable (set action); throws when the value isn't allowed. */

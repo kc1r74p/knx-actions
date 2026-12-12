@@ -404,6 +404,13 @@ export interface LimitTrigger {
   event?: "start" | "end" | "change"; // default start
 }
 
+/** An appliance (top-level `appliances`) started, is done, or was reset (emptied, switched off). */
+export interface ApplianceTrigger {
+  type: "appliance";
+  appliance: string; // name in appliances
+  event?: "start" | "done" | "reset"; // default done
+}
+
 /** An aggregate over several GAs (min, max, avg, sum, count) changes / enters a range; checked on each of their telegrams. */
 export interface AggregateTrigger extends AggregateSpec {
   type: "aggregate";
@@ -424,6 +431,7 @@ export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "f
 export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
 
 export type Trigger =
+  | ApplianceTrigger
   | OnvifTrigger
   | WebhookTrigger
   | RssTrigger
@@ -496,6 +504,7 @@ export interface Conditions {
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
   limited?: boolean; // the grid operator's power limit is active (top-level `powerLimit`)
+  appliance?: Record<string, ApplianceState | ApplianceState[]>; // { washer: running } or { dryer: [running, done] }
   variable?: Record<string, string | number | boolean | { above?: number; below?: number }>; // { mode: away, guests: false }
   aggregate?: AggregateSpec[]; // e.g. { gas: [...], fn: min, below: 18 }; count + match: n of them have that value
   fired?: { rule: string; within: string }; // that rule fired within the last `within` (use not: for "didn't")
@@ -871,6 +880,28 @@ export interface PowerLimitConfig {
   failsafe?: number; // W in failsafe, default: limit
 }
 
+export const APPLIANCE_STATES = ["idle", "running", "done"] as const;
+export type ApplianceState = (typeof APPLIANCE_STATES)[number];
+
+/**
+ * An appliance watched by its power draw (washer, dryer, dishwasher): idle -> running -> done -> idle.
+ * One power source: ga, mqtt, modbus or http (the last two polled every `every`).
+ */
+export interface ApplianceConfig {
+  ga?: string; // power in W (DPT 14.056) or kW (9.024, converted), must be in groupAddresses
+  interface?: string;
+  mqtt?: { topic: string; path?: string }; // e.g. a smart plug: { topic: tele/washer/SENSOR, path: ENERGY.Power }
+  modbus?: ModbusSource; // a meter: register or sunspec point, in W
+  http?: { url: string; path?: string; headers?: Record<string, string>; timeout?: string }; // GET, JSON field at path
+  every?: string; // modbus/http: poll interval, default "10s"
+  start: number; // W: running once above this for startAfter
+  startAfter?: string; // default "1m"
+  finish?: number; // W: done once below this for finishAfter; default: start
+  finishAfter?: string; // default "5m"; longer than the longest pause (soaking, drying gaps)
+  standby?: number; // W: done -> idle once the power drops to this or below (switched off)
+  reset?: { ga?: string; interface?: string; value?: unknown; after?: string }; // door contact / button (value default true), or a time
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -908,6 +939,7 @@ export interface Config {
   departures?: DeparturesConfig;
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
+  appliances?: Record<string, ApplianceConfig>;
   updates?: UpdatesConfig;
   rules: Rule[];
 }
@@ -1469,6 +1501,69 @@ export function validate(cfg: Config): Config {
     if (p?.timeout !== undefined && !((parseDuration(p.timeout) ?? 0) >= 10_000)) errs.push('powerLimit.timeout must be a duration of at least 10s, like "2m"');
   }
 
+  const applianceNames = new Set<string>();
+  if (cfg.appliances !== undefined) {
+    if (!isMap(cfg.appliances) || !Object.keys(cfg.appliances).length)
+      errs.push("appliances needs at least one appliance, like { washer: { ga: 4/1/10, start: 10, finish: 5 } }");
+    else
+      for (const [name, a] of Object.entries(cfg.appliances)) {
+        applianceNames.add(name);
+        const where = `appliances.${name}`;
+        if (!/^[\w-]+$/.test(name)) errs.push(`${where}: name may only use letters, digits, _ and -`);
+        if (!isMap(a)) {
+          errs.push(`${where} must be a mapping like { ga: 4/1/10, start: 10, finish: 5 }`);
+          continue;
+        }
+        const sources = (["ga", "mqtt", "modbus", "http"] as const).filter((k) => a[k] !== undefined);
+        if (sources.length !== 1) errs.push(`${where}: give exactly one power source: ga, mqtt, modbus or http`);
+        const checkGa = (ga: unknown, iface: unknown, what: string) => {
+          if (!knx) errs.push(`${where}: ${needsKnx(what)}`);
+          if (typeof ga !== "string" || !GROUP_ADDR.test(ga)) errs.push(`${where}: ${what} must be a group address like 4/1/10`);
+          else if (!cfg.groupAddresses?.[ga]) errs.push(`${where}: ${ga} must be listed in groupAddresses (its DPT decodes the value)`);
+          if (iface !== undefined && !names.has(iface as string)) errs.push(`${where}: unknown interface "${iface}"`);
+        };
+        const dotted = (v: unknown) => typeof v === "string" && /^[\w-]+(\.[\w-]+)*$/.test(v);
+        if (a.ga !== undefined) checkGa(a.ga, a.interface, "ga");
+        else if (a.interface !== undefined) errs.push(`${where}: interface only goes with ga`);
+        if (a.mqtt !== undefined) {
+          if (!cfg.mqtt) errs.push(`${where}.mqtt needs the top-level "mqtt" config`);
+          if (!isMap(a.mqtt) || typeof a.mqtt.topic !== "string" || !a.mqtt.topic || /[+#]/.test(a.mqtt.topic)) errs.push(`${where}.mqtt.topic must be a topic without wildcards`);
+          if (isMap(a.mqtt) && a.mqtt.path !== undefined && !dotted(a.mqtt.path)) errs.push(`${where}.mqtt.path must be a field or dotted path like "ENERGY.Power"`);
+        }
+        if (a.modbus !== undefined) {
+          if (!isMap(a.modbus)) errs.push(`${where}.modbus must be a mapping like { host: 192.168.1.70, register: 30775, kind: input, format: int32 }`);
+          else checkModbusSource(a.modbus as ModbusSource, (m) => errs.push(`${where}: ${m}`));
+        }
+        if (a.http !== undefined) {
+          const h = a.http;
+          if (!isMap(h) || !isUrl(h.url)) errs.push(`${where}.http.url must be an http(s) URL`);
+          if (isMap(h) && h.path !== undefined && !dotted(h.path)) errs.push(`${where}.http.path must be a field or dotted path like "apower"`);
+          if (isMap(h) && h.headers !== undefined && !(isMap(h.headers) && Object.values(h.headers).every((v) => typeof v === "string"))) errs.push(`${where}.http.headers must be a mapping of text values`);
+          if (isMap(h) && h.timeout !== undefined && !((parseDuration(h.timeout) ?? 0) >= 100)) errs.push(`${where}.http.timeout must be a duration like "5s"`);
+        }
+        if (a.every !== undefined) {
+          if (a.modbus === undefined && a.http === undefined) errs.push(`${where}: every is for modbus/http sources (ga and mqtt deliver on their own)`);
+          if (!((parseDuration(a.every) ?? 0) >= 1000)) errs.push(`${where}.every must be a duration of at least 1s, like "10s"`);
+        }
+        const watt = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+        if (!(watt(a.start) && a.start > 0)) errs.push(`${where}.start must be a number of watts > 0, like 10 (running above it)`);
+        if (a.finish !== undefined && !(watt(a.finish) && a.finish > 0)) errs.push(`${where}.finish must be a number of watts > 0, like 5 (done below it)`);
+        else if (a.finish !== undefined && watt(a.start) && a.finish > a.start) errs.push(`${where}.finish must not be above start`);
+        if (a.standby !== undefined && !watt(a.standby)) errs.push(`${where}.standby must be a number of watts, like 0.5`);
+        else if (a.standby !== undefined && watt(a.start) && a.standby >= (a.finish ?? a.start)) errs.push(`${where}.standby must be below finish (the draw of a finished but switched-on appliance is between them)`);
+        for (const k of ["startAfter", "finishAfter"] as const) if (a[k] !== undefined && parseDuration(a[k]) === null) errs.push(`${where}.${k} must be a duration like "${k === "startAfter" ? "1m" : "5m"}" (or "0s")`);
+        if (a.reset !== undefined) {
+          const r = a.reset;
+          if (!isMap(r) || (r.ga === undefined && r.after === undefined)) errs.push(`${where}.reset needs ga (door contact, button) and/or after, like { after: "2h" }`);
+          else {
+            if (r.ga !== undefined) checkGa(r.ga, r.interface, "reset.ga");
+            else if (r.interface !== undefined || r.value !== undefined) errs.push(`${where}.reset: interface and value only go with ga`);
+            if (r.after !== undefined && !((parseDuration(r.after) ?? 0) >= 1000)) errs.push(`${where}.reset.after must be a duration like "2h"`);
+          }
+        }
+      }
+  }
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -1646,6 +1741,16 @@ export function validate(cfg: Config): Config {
       errs.push(`${where}: if.date must be two month-days, like ["12-01", "01-06"] (quote them)`);
     if (cond.seasons !== undefined && !(Array.isArray(cond.seasons) && cond.seasons.length && cond.seasons.every((s) => SEASONS.includes(s))))
       errs.push(`${where}: if.seasons must be a list of ${SEASONS.join(", ")}`);
+    if (cond.appliance !== undefined) {
+      if (!cfg.appliances) errs.push(`${where}: if.appliance needs the top-level "appliances" config`);
+      else if (!isMap(cond.appliance) || !Object.keys(cond.appliance).length) errs.push(`${where}: if.appliance must be a mapping like { washer: running }`);
+      else
+        for (const [name, st] of Object.entries(cond.appliance)) {
+          if (!applianceNames.has(name)) errs.push(`${where}: if.appliance: unknown appliance "${name}" (not in appliances)`);
+          const list = Array.isArray(st) ? st : [st];
+          if (!list.length || !list.every((x) => (APPLIANCE_STATES as readonly unknown[]).includes(x))) errs.push(`${where}: if.appliance ${name} must be ${APPLIANCE_STATES.join(", ")} or a list of them`);
+        }
+    }
     if (cond.limited !== undefined) {
       if (typeof cond.limited !== "boolean") errs.push(`${where}: if.limited must be true or false`);
       if (!cfg.powerLimit) errs.push(`${where}: if.limited needs the top-level "powerLimit" config`);
@@ -1905,6 +2010,11 @@ export function validate(cfg: Config): Config {
         if (!parseDuration(r.when.for)) errs.push(`${where}: for must be a duration like "10m"`);
         if (r.when.value === undefined && r.when.above === undefined && r.when.below === undefined) errs.push(`${where}: for needs value, above or below`);
       }
+    }
+    if (r.when?.type === "appliance") {
+      if (!cfg.appliances) errs.push(`${where}: appliance trigger needs the top-level "appliances" config`);
+      else if (!applianceNames.has(r.when.appliance)) errs.push(`${where}: unknown appliance "${r.when.appliance}" (not in appliances)`);
+      if (r.when.event !== undefined && !["start", "done", "reset"].includes(r.when.event)) errs.push(`${where}: appliance event must be start, done or reset`);
     }
     if (r.when?.type === "limit") {
       if (!cfg.powerLimit) errs.push(`${where}: limit trigger needs the top-level "powerLimit" config`);
