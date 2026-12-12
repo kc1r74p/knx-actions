@@ -201,6 +201,8 @@ groupAddresses:
   2/1/1:  { name: Living room temperature,    dpt: "9.001" }
   2/1/5:  { name: Bedroom temperature,        dpt: "9.001" }
   2/1/6:  { name: Bedroom heating enable,     dpt: "1.001" }
+  2/1/4:  { name: Heat pump setpoint,         dpt: "9.001" }
+  2/1/9:  { name: Outdoor temperature,        dpt: "9.001" }
   3/1/1:  { name: Blinds living room,         dpt: "1.008" }
   3/2/1:  { name: Awning terrace,             dpt: "1.008" }
   4/1/1:  { name: Living room dimmer,         dpt: "5.001" }
@@ -389,7 +391,34 @@ rules:
     then:
       - { action: write, ga: 7/3/10, value: "{{value}}" }
 
+  - name: KNX setpoint to the heat pump, confirmed   # verify: read the register back and compare
+    when: { type: telegram, ga: 2/1/4, above: 15, below: 55 }   # only plausible values
+    cooldown: 1m
+    then:
+      - action: modbus
+        host: 192.168.1.71
+        register: 1200
+        value: "{{value}}"
+        format: int16
+        scale: 0.1                            # register in tenths of °C
+        verify: { after: 2s, onFail: [{ action: webhook, url: *ntfy, body: "Heat pump setpoint not taken: {{error}}" }] }
+
   # --- House mode (top-level "variables") ---
+
+  - name: Vacation - pause the staircase light rule   # rule action: pause/resume another rule (until restart)
+    when: { type: variable, name: mode, value: vacation }
+    then:
+      - { action: rule, rule: Staircase light for 3 minutes, enabled: false }
+
+  - name: Back home - resume it
+    when: { type: variable, name: mode, value: home }
+    then:
+      - { action: rule, rule: Staircase light for 3 minutes, enabled: true }
+
+  - name: Every 15 minutes - read the outdoor temperature   # every: 15m, 2h ... counted from midnight
+    when: { type: schedule, every: 15m }
+    then:
+      - { action: read, ga: 2/1/9 }
 
   - name: Scene button 4 - mode party
     when: { type: telegram, ga: 5/1/3, value: 3 }       # KNX scenes are 0-based: 3 = scene 4

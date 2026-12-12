@@ -4,7 +4,7 @@ import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../op
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
 import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
 import { isMac } from "../integrations/wol";
-import { FAMILIES, parsePoint, pointNames } from "../integrations/sunspec";
+import { FAMILIES, isWritable, parsePoint, pointNames, writableNames } from "../integrations/sunspec";
 import { regionNames, type GridLimits, type Region } from "../monitors/gridlimits";
 import { AIR_FIELDS, WEATHER_FIELDS } from "../feeds/weather";
 import { SPACE_FIELDS } from "../feeds/space";
@@ -96,10 +96,11 @@ export interface TelegramTrigger extends Tracking {
   below?: number;
 }
 
-/** Fires once a day at HH:MM (local time of the container, set TZ). */
+/** Fires once a day `at` a time, or `every` N minutes/hours counted from midnight (local time; set timezone). */
 export interface ScheduleTrigger {
   type: "schedule";
-  at: string; // "HH:MM", "sunrise", "sunset", "dawn", "dusk", optional offset: "sunset-30m"
+  at?: string; // "HH:MM", "sunrise", "sunset", "dawn", "dusk", optional offset: "sunset-30m"
+  every?: string; // "15m", "2h": at :00, :15, ... (whole minutes, counted from midnight)
 }
 
 /** Fires on an MQTT message. Payload is JSON-parsed when possible ("true" -> true, "21.5" -> 21.5). */
@@ -568,6 +569,13 @@ export interface Verify {
   onFail?: Action[]; // run when all attempts failed; {{error}} holds the reason
 }
 
+/** Read the register (or SunSpec point) back after a modbus write and compare it with what was written. */
+export interface ModbusVerify {
+  after?: string; // wait before reading back, default "1s" (some devices apply writes with a delay)
+  tolerance?: number; // allowed difference, default 0 (the read value must equal the encoded written one)
+  onFail?: Action[]; // run when the value read back differs or the read fails; {{error}} holds the reason
+}
+
 export type Action =
   | { action: "write"; interface?: string; ga: string; value: unknown; dpt?: string; verify?: Verify }
   | { action: "read"; interface?: string; ga: string }
@@ -584,7 +592,8 @@ export type Action =
   | { action: "delay"; for: string }
   | { action: "repeat"; times: number; every?: string; then: Action[] } // run `then` times times, `every` apart (blink)
   | { action: "wol"; mac: string; address?: string; port?: number } // address: broadcast IP, default 255.255.255.255
-  | ({ action: "modbus"; value: unknown } & ModbusTarget)
+  | ({ action: "modbus"; value: unknown; verify?: boolean | ModbusVerify } & ModbusSource) // register, or a writable sunspec point
+  | { action: "rule"; rule: string; enabled: boolean | string } // pause (false) / resume (true) a rule until restart; may be a {{placeholder}}
   | { action: "set"; variable: string; value: unknown } // set a variable (top-level `variables`); value may be a {{placeholder}}
   | WledAction
   | HueAction;
@@ -1482,10 +1491,33 @@ export function validate(cfg: Config): Config {
       else checkVarValue(a.variable, a.value, where);
       if (a.value === undefined) errs.push(`${where}: set action needs "value"`);
     }
+    if (a.action === "rule") {
+      if (!ruleNames.has(a.rule)) errs.push(`${where}: rule action: unknown rule "${a.rule}"`);
+      if (!(typeof a.enabled === "boolean" || (typeof a.enabled === "string" && isPlaceholder(a.enabled))))
+        errs.push(`${where}: rule action needs enabled: true or false (or a "{{placeholder}}")`);
+    }
     if (a.action === "delay" && !parseDuration(a.for)) errs.push(`${where}: delay needs "for", a duration like "5m" or "500ms"`);
     if (a.action === "modbus") {
-      checkModbus(a, true, (m) => errs.push(`${where}: ${m}`));
-      if (a.value === undefined) errs.push(`${where}: modbus action needs "value"`);
+      const err = (m: string) => errs.push(`${where}: ${m}`);
+      if (a.sunspec === undefined) checkModbus(a as ModbusTarget, true, err);
+      else {
+        checkModbusSource(a, err);
+        const p = parsePoint(a.sunspec);
+        if (p && !isWritable(p.family, p.point)) err(`sunspec point "${a.sunspec}" is read-only; writable: ${writableNames(p.family) || "none in this model"}`);
+      }
+      if (a.value === undefined) err(`modbus action needs "value"`);
+      const v = a.verify;
+      if (v !== undefined && typeof v !== "boolean") {
+        if (!v || typeof v !== "object" || Array.isArray(v)) err("modbus verify must be true or { after?, tolerance?, onFail? }");
+        else {
+          if (v.after !== undefined && parseDuration(v.after) === null) err(`modbus verify.after must be a duration like "1s"`);
+          if (v.tolerance !== undefined && !(typeof v.tolerance === "number" && v.tolerance >= 0)) err("modbus verify.tolerance must be a number >= 0");
+          if (v.onFail !== undefined) {
+            if (!Array.isArray(v.onFail)) err("modbus verify.onFail must be a list of actions");
+            else for (const fa of v.onFail) checkAction(fa, `${where} onFail`);
+          }
+        }
+      }
     }
     if (a.action === "mqtt") {
       if (!cfg.mqtt) errs.push(`${where}: mqtt action needs the top-level "mqtt" config`);
@@ -1692,9 +1724,16 @@ export function validate(cfg: Config): Config {
     if (!r.when || !Array.isArray(r.then)) errs.push(`${where}: needs "when" and "then"`);
     const timeErr = (t: string) => checkTimeSpec(t, !!cfg.location);
     if (r.when?.type === "schedule") {
-      const e = r.when.at === undefined ? null : timeErr(r.when.at);
-      if (r.when.at === undefined) errs.push(`${where}: schedule needs at (once a day: at: "07:00", at: sunset-30m)`);
-      else if (e) errs.push(`${where}: schedule.at ${e}`);
+      const { at, every } = r.when;
+      if (at === undefined && every === undefined) errs.push(`${where}: schedule needs at (once a day: at: "07:00", at: sunset-30m) or every (every: 15m)`);
+      else if (at !== undefined && every !== undefined) errs.push(`${where}: schedule takes at or every, not both`);
+      else if (at !== undefined) {
+        const e = timeErr(at);
+        if (e) errs.push(`${where}: schedule.at ${e}`);
+      } else {
+        const ms = parseDuration(every!);
+        if (ms === null || ms < 60_000 || ms % 60_000 !== 0 || ms > 86_400_000) errs.push(`${where}: schedule.every must be whole minutes from 1m to 24h, like "15m" or "2h"`);
+      }
     }
     if (r.when?.type === "telegram" && !knx) errs.push(`${where}: ${needsKnx("telegram trigger")}`);
     if (r.when && isValueTrigger(r.when) && r.when.since !== undefined && !knx) errs.push(`${where}: ${needsKnx("since")}`);
@@ -2041,8 +2080,14 @@ export function unknownFields(cfg: unknown): string[] {
     }
     if (!isMapping(value)) return;
     if (n.tag) {
-      const variant = n.variants?.[String(value[n.tag])];
-      if (variant) walk(value, variant, label, path); // unknown type/action: validate() reports it
+      const tag = value[n.tag];
+      const variant = typeof tag === "string" && Object.hasOwn(n.variants ?? {}, tag) ? n.variants![tag] : undefined;
+      if (variant !== undefined) return walk(value, variant, label, path);
+      const where = [label, path].filter(Boolean).join(": ") || "top level";
+      const names = Object.keys(n.variants ?? {});
+      if (tag === undefined) return void errs.push(`${where}: needs "${n.tag}" (${names.join(", ")})`);
+      const near = names.filter((v) => distance(v, String(tag).toLowerCase()) <= Math.max(1, Math.min(2, Math.floor(v.length / 3))));
+      errs.push(`${where}: unknown ${n.tag} "${String(tag)}" (${near.length ? `did you mean ${near.map((v) => `"${v}"`).join(" or ")}?` : `one of: ${names.join(", ")}`})`);
       return;
     }
     const sub = (k: string) => (path ? `${path}.${k}` : k);

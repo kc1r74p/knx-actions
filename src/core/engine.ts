@@ -6,7 +6,7 @@ import type { MonitorEvent } from "../monitors/reachability";
 import { parseDistance, type Aircraft } from "../feeds/aircraft";
 import type { Quake } from "../feeds/quakes";
 import type { Warning } from "../feeds/warnings";
-import { moonNow, moonPassed, resolveTime, sunMatches, sunPosition, type Location } from "../operators/sun";
+import { everyMatches, moonNow, moonPassed, resolveTime, sunMatches, sunPosition, type Location } from "../operators/sun";
 import {
   increaseRange,
   isPollTrigger,
@@ -255,7 +255,7 @@ export class RuleEngine {
   }
 
   private active() {
-    return this.rules.filter((r) => r.enabled !== false);
+    return this.rules.filter((r) => r.enabled !== false && !this.ctx.paused?.has(r.name));
   }
 
   private track(r: Rule): Track {
@@ -533,7 +533,12 @@ export class RuleEngine {
     const skipped = prev !== undefined && cur - prev > 1 && cur - prev <= 61;
     const out: Rule[] = [];
     for (const r of this.active()) {
-      if (r.when.type !== "schedule" || this.scheduledOn.get(r.name) === day) continue;
+      if (r.when.type !== "schedule") continue;
+      if (r.when.every !== undefined) {
+        if (everyMatches(Math.round(parseDuration(r.when.every)! / 60_000), cur)) out.push(r); // no catch-up after a clock jump
+        continue;
+      }
+      if (this.scheduledOn.get(r.name) === day || r.when.at === undefined) continue;
       const at = resolveTime(r.when.at, now, this.location);
       if (at === null || !(at === cur || (skipped && at > prev! && at < cur))) continue;
       this.scheduledOn.set(r.name, day);

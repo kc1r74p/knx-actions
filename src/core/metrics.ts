@@ -66,6 +66,7 @@ export const metrics = {
   presenceScans: reg(new Counter(`${P}_presence_scans_total`, "Reads of the ARP table for presence, by result (ok|error).")),
   gridEvents: reg(new Counter(`${P}_grid_events_total`, "Grid state changes by event (down|unstable|up).")),
   gridRecoveryRestarts: reg(new Counter(`${P}_grid_recovery_restarts_total`, "Grid was recovering but a check failed or left its range before upAfter (wait restarted).")),
+  modbusVerify: reg(new Counter(`${P}_modbus_verify_total`, "Modbus writes read back (verify) by result (confirmed|failed).")),
   verifyRetries: reg(new Counter(`${P}_verify_retries_total`, "Write attempts repeated because no status confirmation arrived.")),
   dryRunActions: reg(new Counter(`${P}_dry_run_actions_total`, "Actions only logged because dryRun is on, by type.")),
   priceFetches: reg(new Counter(`${P}_price_fetches_total`, "Electricity price fetches by result (ok|error).")),

@@ -38,7 +38,7 @@ const server = createServer((sock) => {
       return reply(pdu);
     }
     if (fc === 6) {
-      holding[addr] = pdu.readUInt16BE(3);
+      if (addr !== 99) holding[addr] = pdu.readUInt16BE(3); // register 99 accepts writes but ignores them (verify test)
       return reply(pdu);
     }
     if (fc === 16) {
@@ -111,6 +111,33 @@ describe("modbus over TCP (fake device)", () => {
   });
 });
 
+describe("modbus verify (read back)", () => {
+  const errors: string[] = [];
+  const ctx = {
+    defaultInterface: "house", read: async () => {}, waitFor: async () => null, publish: async () => {},
+    write: async (_i: string | undefined, _g: string, v: unknown) => void errors.push(String(v)),
+  } as unknown as ActionContext;
+  const onFail = [{ action: "write" as const, ga: "0/0/9", value: "{{error}}", dpt: "16.001" }];
+
+  test("confirmed: scaled value read back equals the encoded one", async () => {
+    await runAction({ action: "modbus", host, register: 30, value: 21.55, scale: 0.1, verify: { after: "0s" }, timeout: "1s" }, ctx);
+    expect(holding[30]).toBe(216); // 21.55 / 0.1 rounded: 21.6 is what the device holds, and what verify expects
+  });
+
+  test("device ignored the write: onFail with {{error}}, the action fails", async () => {
+    holding[99] = 5;
+    await expect(runAction({ action: "modbus", host, register: 99, value: 7, verify: { after: "0s", onFail }, timeout: "1s" }, ctx)).rejects.toThrow(/wrote 7, read back 5/);
+    expect(errors.at(-1)).toMatch(/register 99: wrote 7, read back 5/);
+  });
+
+  test("tolerance; coils; verify: true", async () => {
+    holding[99] = 6;
+    await runAction({ action: "modbus", host, register: 99, value: 7, verify: { after: "0s", tolerance: 1 }, timeout: "1s" }, ctx);
+    await runAction({ action: "modbus", host, register: 3, kind: "coil", value: "on", verify: true, timeout: "1s" }, ctx);
+    expect(coils[3]).toBe(true);
+  });
+});
+
 describe("validation", () => {
   const cfg = (when: unknown, then: unknown[] = []): Config =>
     ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then }] }) as Config;
@@ -122,6 +149,10 @@ describe("validation", () => {
     expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 1, kind: "input", value: 1 }]))).toThrow(/read-only/);
     expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 1 }]))).toThrow(/needs "value"/);
     expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 70000, value: 1 }]))).toThrow(/register must be/);
+    expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 1, value: 1, verify: { after: "2s", tolerance: 0.5, onFail: [{ action: "log", message: "{{error}}" }] } }]))).not.toThrow();
+    expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 1, value: 1, verify: { after: "soon" } }]))).toThrow(/verify.after/);
+    expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 1, value: 1, verify: { tolerance: -1 } }]))).toThrow(/verify.tolerance/);
+    expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 1, value: 1, verify: { onFail: [{ action: "delay" }] } }]))).toThrow(/onFail: delay needs "for"/);
     expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 1, kind: "coil", format: "int16", value: 1 }]))).toThrow(/values are bool/);
     expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 1, format: "bool", value: 1 }]))).toThrow(/only for kind coil/);
     expect(() => validate(cfg(tg, [{ action: "modbus", host: "h", register: 1, format: "int64", value: 1 }]))).toThrow(/format must be/);

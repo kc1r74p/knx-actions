@@ -17,6 +17,7 @@ function setup() {
       state: () => undefined,
       stateAt: () => undefined,
     },
+    paused: new Set(),
     current: () => rt.engine,
   };
   const build = (cfg: Config) => (rt = buildRuntime(cfg, shared, rt));

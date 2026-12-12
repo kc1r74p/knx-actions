@@ -22,8 +22,18 @@ describe("unknownFields", () => {
   });
 
   test("field of another trigger: lists the allowed ones", () => {
-    expect(unknownFields(rule({ when: { type: "schedule", every: "1m" } }))).toEqual([
-      'rule "r": when: unknown field "every" (allowed here: type, at)',
+    expect(unknownFields(rule({ when: { type: "schedule", hour: 7 } }))).toEqual([
+      'rule "r": when: unknown field "hour" (allowed here: type, at, every)',
+    ]);
+  });
+
+  test("unknown trigger type or action: did you mean, else the list; missing action", () => {
+    const errs = unknownFields(rule({ when: { type: "shedule", at: "07:00" }, then: [{ action: "wirte" }, { action: "zzz" }, { ga: "1/1/1" }] }));
+    expect(errs).toEqual([
+      'rule "r": then[0]: unknown action "wirte" (did you mean "write"?)',
+      expect.stringMatching(/^rule "r": then\[1\]: unknown action "zzz" \(one of: write, read, log/),
+      expect.stringMatching(/^rule "r": then\[2\]: needs "action" \(write, read/),
+      'rule "r": when: unknown type "shedule" (did you mean "schedule"?)',
     ]);
   });
 

@@ -5,7 +5,7 @@ import { KnxHub } from "./integrations/knx";
 import { startScheduler } from "./core/engine";
 import { MqttBridge } from "./integrations/mqtt";
 import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./core/runtime";
-import { sunPosition, sunToday } from "./operators/sun";
+import { nextRun, sunPosition, sunToday } from "./operators/sun";
 import { gauge, metrics, renderMetrics } from "./core/metrics";
 import { log } from "./core/log";
 import { Variables } from "./core/variables";
@@ -52,7 +52,7 @@ const hub = new KnxHub(
 const statePath = process.env.STATE_PATH ?? "./data/state.json";
 const variables = new Variables(statePath || undefined, (name, value, previous) => void rt.engine.onVariable(name, value, previous));
 variables.configure(config.variables ?? {});
-const shared: Shared = { hub, mqtt, variables, current: () => rt.engine };
+const shared: Shared = { hub, mqtt, variables, paused: new Set(), current: () => rt.engine };
 
 const dryRunNotice = (cfg: Config) => {
   if (cfg.dryRun) log.warn("DRY RUN: actions that change something are logged, not sent (KNX writes, MQTT, webhooks, Modbus, WLED, Hue, WOL)");
@@ -186,7 +186,9 @@ const rulesStatus = () => {
   return rt.config.rules.map((r) => ({
     name: r.name,
     enabled: r.enabled !== false,
+    paused: shared.paused.has(r.name) || undefined, // by a rule action, until resumed or restart
     trigger: r.when.type,
+    next: r.when.type === "schedule" && r.enabled !== false ? nextRun(r.when, new Date(), rt.config.location)?.toISOString() : undefined,
     lastFired: fired[r.name] === undefined ? undefined : new Date(fired[r.name]!).toISOString(), // since start (in memory)
     cooldown: r.cooldown,
     lockedForSeconds: Math.ceil((rt.engine.locks()[r.name] ?? 0) / 1000) || undefined,
