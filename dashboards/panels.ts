@@ -112,8 +112,11 @@ export const rows: Row[] = [
           { expr: `max by (person) (${m("presence_home")})`, legend: "{{person}} home" },
           { expr: `max by (monitor) (${m("monitor_up")})`, legend: "{{monitor}} reachable" },
           { expr: `max by (camera) (${m("onvif_connected")})`, legend: "{{camera}} events (ONVIF)" },
+          { expr: `max by (router) (${m("router_up")})`, legend: "router {{router}} answers" },
+          { expr: `max(${m("callmonitor_connected")})`, legend: "call monitor connected" },
         ],
       },
+      { title: "Phone calls", kind: "timeseries", queries: [{ expr: inc("calls_total", "event"), legend: "{{event}}" }] },
       {
         title: "Grid events",
         kind: "timeseries",

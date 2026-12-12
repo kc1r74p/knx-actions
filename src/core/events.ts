@@ -157,6 +157,21 @@ export interface OnvifEvent {
   data: Record<string, string>;
 }
 
+/** A call trigger fired: a FRITZ!Box call monitor event. */
+export interface CallEvent {
+  kind: "call";
+  event: "ring" | "call" | "connect" | "disconnect";
+  id: string; // connection id of the box: the same for all events of one call
+  time: string; // as the box sends it: "12.12.26 18:30:05"
+  direction: "in" | "out";
+  caller: string; // "" when hidden
+  callee: string;
+  line?: string; // SIP0, POTS, ISDN, ...
+  extension?: string; // the box's internal port (CALL, CONNECT)
+  duration?: number; // disconnect: seconds connected
+  answered?: boolean; // disconnect: whether the call was connected
+}
+
 /** A webhook trigger fired: POST (or GET) /hooks/<hook>. */
 export interface WebhookEvent {
   kind: "webhook";
@@ -192,6 +207,6 @@ export interface AggregateEvent {
   source: string; // the GA whose telegram caused the check
 }
 
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | CallEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

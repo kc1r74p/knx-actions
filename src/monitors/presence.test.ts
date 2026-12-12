@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { normMac, parseArp, Presence, subnetHosts, type PresenceIO } from "./presence";
 import { conditionsMet } from "../operators/conditions";
-import { validate, type Config } from "../core/config";
+import { validate, type Config, type RouterConfig } from "../core/config";
+import type { RouterClient } from "../integrations/routers";
 
 const ARP = `IP address       HW type     Flags       HW address            Mask     Device
 192.168.1.23     0x1         0x2         AA:BB:CC:DD:EE:01     *        eth0
@@ -100,6 +101,97 @@ describe("Presence", () => {
   });
 });
 
+describe("Presence with routers", () => {
+  /** Fake routers: set `lists[name]` to what it reports, or an Error to fail. */
+  function setup(routers: Record<string, Partial<RouterConfig>>, extra: object = {}) {
+    const io = fake();
+    const lists: Record<string, RouterClient[] | Error> = {};
+    const full = Object.fromEntries(Object.entries(routers).map(([n, r]) => [n, { type: "fritzbox", host: "192.168.178.1", password: "x", ...r } as RouterConfig]));
+    const made: string[] = [];
+    const p = new Presence({ awayAfter: "10m", routers: full, people: { anna: ["aa:bb:cc:dd:ee:01"], ben: ["aa:bb:cc:dd:ee:03"] }, ...extra }, io, (c) => {
+      const name = Object.keys(full).find((n) => full[n] === c)!;
+      made.push(name);
+      return {
+        list: async () => {
+          const l = lists[name];
+          if (l instanceof Error) throw l;
+          return l ?? [];
+        },
+      };
+    });
+    return { io, p, lists, made };
+  }
+
+  test("a router's connected devices make their owners home; names and source in status; ARP off by default", async () => {
+    const { io, p, lists, made } = setup({ fritz: {}, ap: { type: "openwrt" } });
+    expect(made).toEqual(["fritz", "ap"]);
+    lists.fritz = [{ mac: "AA:BB:CC:DD:EE:01", ip: "192.168.178.20", name: "Annas-Phone" }, { mac: "11:22:33:44:55:66" }];
+    io.t = 11 * MIN;
+    await p.poll("fritz");
+    await p.poll("ap");
+    expect(p.isHome("anna")).toBe(true);
+    expect(p.isHome("ben")).toBe(false);
+    expect(p.status().anna!.devices[0]).toMatchObject({ ip: "192.168.178.20", name: "Annas-Phone", via: "fritz", here: true });
+    expect(p.routerStatus()).toEqual({
+      fritz: { type: "fritzbox", ok: true, lastOk: new Date(11 * MIN).toISOString(), clients: 2 },
+      ap: { type: "openwrt", ok: true, lastOk: new Date(11 * MIN).toISOString(), clients: 0 },
+    });
+    p.start();
+    p.stop();
+    expect(io.probes).toEqual([]); // no ARP with routers unless arp: true
+  });
+
+  test("a failing router: last list counts for keepFor, then devices age out (onFail: away)", async () => {
+    const { io, p, lists } = setup({ fritz: { keepFor: "5m" } });
+    lists.fritz = [{ mac: "aa:bb:cc:dd:ee:01" }];
+    await p.poll("fritz");
+    lists.fritz = new Error("HTTP 500");
+    io.t = 4 * MIN;
+    await p.poll("fritz"); // within keepFor: anna still seen now
+    expect(p.routerStatus().fritz).toMatchObject({ ok: false, error: "HTTP 500" });
+    io.t = 6 * MIN;
+    await p.poll("fritz"); // past keepFor: not refreshed any more
+    io.t = 14 * MIN - 1;
+    expect(p.isHome("anna")).toBe(true); // seen at 4 min
+    io.t = 14 * MIN;
+    expect(p.isHome("anna")).toBe(false);
+    lists.fritz = [{ mac: "aa:bb:cc:dd:ee:01" }];
+    await p.poll("fritz");
+    expect(p.isHome("anna")).toBe(true);
+    expect(p.routerStatus().fritz!.ok).toBe(true);
+  });
+
+  test("onFail: home: everyone counts as home while the router is down past keepFor", async () => {
+    const { io, p, lists } = setup({ fritz: { keepFor: "1m", onFail: "home" } });
+    lists.fritz = new Error("timeout");
+    io.t = 30 * MIN;
+    await p.poll("fritz");
+    expect(p.isHome("anna")).toBe(true);
+    expect(p.isHome("ben")).toBe(true);
+  });
+
+  test("routers and ARP together: any source counts", async () => {
+    const { io, p, lists } = setup({ fritz: {} }, { arp: true });
+    io.table.set("aa:bb:cc:dd:ee:03", "192.168.1.30");
+    lists.fritz = [{ mac: "aa:bb:cc:dd:ee:01" }];
+    io.t = 11 * MIN;
+    await p.scan();
+    await p.poll("fritz");
+    expect([p.isHome("anna"), p.isHome("ben")]).toEqual([true, true]);
+    expect(p.status().ben!.devices[0]!.via).toBe("arp");
+  });
+
+  test("report(): a push source can name a person directly", () => {
+    const { io, p } = setup({ fritz: {} });
+    io.t = 20 * MIN;
+    expect(p.isHome("ben")).toBe(false);
+    p.report("geofence", [{ person: "ben" }, { person: "nobody" }, { mac: "not a mac" }]);
+    expect(p.isHome("ben")).toBe(true);
+    io.t = 30 * MIN;
+    expect(p.isHome("ben")).toBe(false);
+  });
+});
+
 describe("if.home / if.away", () => {
   const where = { anna: true, ben: false } as Record<string, boolean>;
   const home = (p: string) => where[p];
@@ -131,5 +223,31 @@ describe("validate presence", () => {
     expect(() => validate(base({ presence: { people: { anna: ["aa:bb:cc:dd:ee:01"] } } }, { home: ["ben"] }))).toThrow(/unknown person "ben"/);
     expect(() => validate(base({ presence: { every: "1s", people: { anna: ["aa:bb:cc:dd:ee:01"] } } }))).toThrow(/at least 5s/);
     expect(() => validate(base({ presence: { every: "1m", awayAfter: "1m", people: { anna: ["aa:bb:cc:dd:ee:01"] } } }))).toThrow(/twice/);
+  });
+  const people = { anna: ["aa:bb:cc:dd:ee:01"] };
+  const router = (r: object) => validate(base({ presence: { people, routers: { r: r as RouterConfig } } }));
+  test("routers ok", () => {
+    expect(() => router({ type: "fritzbox", host: "192.168.178.1", user: "knx", password: "x" })).not.toThrow();
+    expect(() => router({ type: "fritzbox", host: "https://fritz.box:49443", password: "x", every: "1m", keepFor: "0s", onFail: "home" })).not.toThrow();
+    expect(() => router({ type: "glinet", host: "192.168.8.1", password: "x" })).not.toThrow();
+    expect(() => router({ type: "unifi", host: "192.168.1.1", apiKey: "k", site: "default" })).not.toThrow();
+    expect(() => router({ type: "unifi", host: "https://192.168.1.2:8443", user: "u", password: "p" })).not.toThrow();
+    expect(() => router({ type: "openwrt", host: "http://192.168.1.2", password: "x" })).not.toThrow();
+    expect(() => router({ type: "pfsense", host: "192.168.1.1", apiKey: "k" })).not.toThrow();
+    expect(() => router({ type: "opnsense", host: "192.168.1.1", apiKey: "k", apiSecret: "s" })).not.toThrow();
+    expect(() => validate(base({ presence: { people, arp: true, routers: { a: { type: "pfsense", host: "fw", apiKey: "k" } } } }))).not.toThrow();
+  });
+  test("routers errors", () => {
+    expect(() => router({ type: "netgear", host: "x" })).toThrow(/type must be one of fritzbox, glinet/);
+    expect(() => router({ type: "fritzbox", host: "192.168.178.1" })).toThrow(/fritzbox needs password/);
+    expect(() => router({ type: "unifi", host: "h", user: "u" })).toThrow(/unifi needs apiKey/);
+    expect(() => router({ type: "opnsense", host: "h", apiKey: "k" })).toThrow(/apiKey and apiSecret/);
+    expect(() => router({ type: "fritzbox", host: "http://h/path", password: "x" })).toThrow(/no path/);
+    expect(() => router({ type: "fritzbox", host: "h", password: "x", apiKey: "k" })).toThrow(/apiKey not used by fritzbox/);
+    expect(() => router({ type: "fritzbox", host: "h", password: "x", every: "5s" })).toThrow(/at least 10s/);
+    expect(() => router({ type: "fritzbox", host: "h", password: "x", every: "6m" })).toThrow(/twice the router's every/);
+    expect(() => router({ type: "fritzbox", host: "h", password: "x", onFail: "maybe" })).toThrow(/onFail must be away or home/);
+    expect(() => validate(base({ presence: { people, routers: {} } }))).toThrow(/at least one router/);
+    expect(() => validate(base({ presence: { people, arp: false } }))).toThrow(/arp: false needs presence.routers/);
   });
 });

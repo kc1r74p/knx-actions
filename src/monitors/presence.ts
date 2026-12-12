@@ -1,14 +1,21 @@
-// Presence from the kernel's ARP table: a device on the LAN has to answer ARP, so sending it a packet
-// and then reading /proc/net/arp tells whether it is here. No router API needed. Linux + host networking.
+// Who is home. Sources report sightings (a device by MAC, or a person directly) through `report()`; a person is
+// home while any of their devices (or they themselves) was seen within awayAfter.
 //
-// Each scan: read the table (it reflects the probes of the previous scan), then probe again: the last
-// known IP of every configured device, plus the whole local subnet now and then to find devices whose
-// IP is unknown or changed. Probing also turns stale entries into failed ones when a device left.
+// Built-in sources:
+// - ARP: a device on the LAN has to answer ARP, so sending it a packet and then reading /proc/net/arp tells
+//   whether it is here. No router API needed. Linux + host networking. Each scan: read the table (it reflects the
+//   probes of the previous scan), then probe again: the last known IP of every configured device, plus the whole
+//   local subnet now and then to find devices whose IP is unknown or changed.
+// - routers (presence.routers, src/integrations/routers.ts): polled, their list of connected devices is a sighting.
+//   A failing router's last list still counts for keepFor; after that its devices age out (onFail: away) or
+//   everyone counts as home (onFail: home).
+// Push sources (e.g. a geofence app) call `report(source, [{ person }])` whenever they know someone is here.
 
 import { createSocket } from "node:dgram";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
-import { parseDuration, type PresenceConfig } from "../core/config";
+import { parseDuration, type PresenceConfig, type RouterConfig } from "../core/config";
+import { createRouter, type RouterSource } from "../integrations/routers";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
 
@@ -72,23 +79,58 @@ export interface PresenceIO {
 
 const realIO: PresenceIO = { readArp: () => readFile("/proc/net/arp", "utf8"), probe, hosts: () => subnetHosts(), now: Date.now };
 
+/** What a source saw: a device by MAC (with what it knows about it), or a person directly. */
+export interface Sighting {
+  mac?: string;
+  person?: string;
+  ip?: string;
+  name?: string;
+}
+
+interface Router {
+  name: string;
+  cfg: RouterConfig;
+  source: RouterSource;
+  every: number;
+  keepFor: number;
+  last: Sighting[]; // the last list that came through
+  lastOk?: number;
+  error?: string;
+}
+
 export class Presence {
   private people: [string, string[]][];
-  private seen = new Map<string, number>(); // mac -> last time it was in the table
+  private seen = new Map<string, number>(); // mac -> last time a source saw it
   private ips = new Map<string, string>(); // mac -> last known IP
+  private names = new Map<string, string>(); // mac -> name the router knows it by
+  private via = new Map<string, string>(); // mac -> source that saw it last
+  private personSeen = new Map<string, number>(); // person -> last direct sighting
   private started: number;
   private lastSweep = -Infinity;
   private failing = false;
-  private timer?: ReturnType<typeof setTimeout>;
+  private timers = new Set<ReturnType<typeof setTimeout>>();
+  private running = false;
   private awayAfter: number;
+  private arp: boolean;
+  private routers: Router[];
 
   constructor(
     private cfg: PresenceConfig,
     private io: PresenceIO = realIO,
+    makeRouter: (cfg: RouterConfig) => RouterSource = (c) => createRouter(c),
   ) {
     this.people = Object.entries(cfg.people).map(([name, macs]) => [name, macs.map(normMac)]);
     this.awayAfter = parseDuration(cfg.awayAfter ?? "10m")!;
     this.started = io.now(); // everyone counts as home for awayAfter after start: no alerts on a restart
+    this.arp = cfg.arp ?? !cfg.routers;
+    this.routers = Object.entries(cfg.routers ?? {}).map(([name, c]) => ({
+      name,
+      cfg: c,
+      source: makeRouter(c),
+      every: parseDuration(c.every ?? "30s")!,
+      keepFor: parseDuration(c.keepFor ?? "5m")!,
+      last: [],
+    }));
   }
 
   private macs() {
@@ -99,12 +141,37 @@ export class Presence {
     return now - (this.seen.get(mac) ?? this.started) < this.awayAfter;
   }
 
-  /** true while any of the person's devices was seen within awayAfter. A table that can't be read means away (fail-safe for alarms). */
+  /** true while any of the person's devices was seen within awayAfter. Nothing seen (a table that can't be read, a dead router) means away: fail-safe for alarms. */
   isHome(person: string): boolean | undefined {
     const macs = this.people.find(([n]) => n === person)?.[1];
     if (!macs) return undefined;
     const now = this.io.now();
-    return macs.some((m) => this.here(m, now));
+    const direct = this.personSeen.get(person);
+    return macs.some((m) => this.here(m, now)) || (direct !== undefined && now - direct < this.awayAfter);
+  }
+
+  /**
+   * A source saw these devices / people now. Unknown MACs and people are ignored. The extension point for new
+   * sources: pollers like the routers call it every round, push sources whenever they hear something.
+   */
+  report(source: string, sightings: Sighting[], now = this.io.now()) {
+    const wanted = new Set(this.macs());
+    const people = new Set(this.people.map(([n]) => n));
+    for (const s of sightings) {
+      if (s.person !== undefined && people.has(s.person)) this.personSeen.set(s.person, now);
+      if (s.mac === undefined) continue;
+      let mac: string;
+      try {
+        mac = normMac(s.mac);
+      } catch {
+        continue; // not a MAC
+      }
+      if (!wanted.has(mac)) continue;
+      this.seen.set(mac, now);
+      this.via.set(mac, source);
+      if (s.ip) this.ips.set(mac, s.ip);
+      if (s.name) this.names.set(mac, s.name);
+    }
   }
 
   async scan() {
@@ -112,11 +179,13 @@ export class Presence {
     let missing = false;
     try {
       const table = parseArp(await this.io.readArp());
+      const found: Sighting[] = [];
       for (const mac of this.macs()) {
         const ip = table.get(mac);
         if (!ip) missing = true;
-        else this.seen.set(mac, now), this.ips.set(mac, ip);
+        else found.push({ mac, ip });
       }
+      this.report("arp", found, now);
       metrics.presenceScans.inc({ result: "ok" });
       if (this.failing) log.info("presence: ARP table readable again");
       this.failing = false;
@@ -134,18 +203,53 @@ export class Presence {
     await this.io.probe([...targets]).catch((e) => log.warn(`presence: probe failed: ${(e as Error).message}`));
   }
 
-  start() {
-    const every = parseDuration(this.cfg.every ?? "15s")!;
-    const loop = async () => {
-      await this.scan();
-      if (this.timer !== undefined) this.timer = setTimeout(loop, every);
+  /** One round of a router (by name). A failure keeps its last list for keepFor, then onFail decides. */
+  async poll(name: string) {
+    const r = this.routers.find((x) => x.name === name);
+    if (!r) return;
+    try {
+      const list = await r.source.list();
+      const now = this.io.now();
+      if (r.error) log.info(`presence: router ${name} answers again`);
+      r.error = undefined;
+      r.last = list;
+      r.lastOk = now;
+      metrics.routerPolls.inc({ router: name, result: "ok" });
+      this.report(name, list, now);
+    } catch (e) {
+      const now = this.io.now();
+      const msg = (e as Error).name === "TimeoutError" ? "no answer (timeout)" : (e as Error).message;
+      metrics.routerPolls.inc({ router: name, result: "error" });
+      if (r.error !== msg) log.warn(`presence: router ${name}: ${msg}`);
+      r.error = msg;
+      if (now - (r.lastOk ?? this.started) < r.keepFor) this.report(name, r.last, now);
+      else if (r.cfg.onFail === "home") this.report(name, this.macs().map((mac) => ({ mac })), now);
+    }
+  }
+
+  private loop(every: number, round: () => Promise<void>) {
+    const run = async () => {
+      this.timers.delete(t);
+      await round();
+      if (this.running) {
+        t = setTimeout(run, every);
+        this.timers.add(t);
+      }
     };
-    this.timer = setTimeout(loop, 0);
+    let t = setTimeout(run, 0);
+    this.timers.add(t);
+  }
+
+  start() {
+    this.running = true;
+    if (this.arp) this.loop(parseDuration(this.cfg.every ?? "15s")!, () => this.scan());
+    for (const r of this.routers) this.loop(r.every, () => this.poll(r.name));
   }
 
   stop() {
-    clearTimeout(this.timer);
-    this.timer = undefined;
+    this.running = false;
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
   }
 
   /** For /status. */
@@ -158,8 +262,23 @@ export class Presence {
           home: this.isHome(name),
           devices: macs.map((mac) => {
             const at = this.seen.get(mac);
-            return { mac, ip: this.ips.get(mac), lastSeen: at && new Date(at).toISOString(), here: this.here(mac, now) };
+            return { mac, ip: this.ips.get(mac), name: this.names.get(mac), via: this.via.get(mac), lastSeen: at && new Date(at).toISOString(), here: this.here(mac, now) };
           }),
+        },
+      ]),
+    );
+  }
+
+  /** For /status (routers) and the router_up gauge. */
+  routerStatus() {
+    return Object.fromEntries(
+      this.routers.map((r) => [
+        r.name,
+        {
+          type: r.cfg.type,
+          ok: r.lastOk !== undefined && !r.error,
+          ...(r.error && { error: r.error }),
+          ...(r.lastOk !== undefined && { lastOk: new Date(r.lastOk).toISOString(), clients: r.last.length }),
         },
       ]),
     );

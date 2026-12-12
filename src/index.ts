@@ -68,6 +68,12 @@ if (mqtt) gauge("mqtt_connected", "1 if connected to the MQTT broker.", () => [[
 gauge("presence_home", "1 if the person is home (any of their devices seen within awayAfter).", () =>
   Object.entries(rt.presence?.status() ?? {}).map(([person, p]) => [{ person }, p.home ? 1 : 0]),
 );
+gauge("router_up", "1 while a presence router (presence.routers) answers.", () =>
+  Object.entries(rt.presence?.routerStatus() ?? {}).map(([router, r]) => [{ router }, r.ok ? 1 : 0]),
+);
+gauge("callmonitor_connected", "1 while the FRITZ!Box call monitor connection (top-level callMonitor) is open.", () =>
+  rt.callMonitor ? [[{}, rt.callMonitor.connected ? 1 : 0]] : [],
+);
 gauge("grid_up", "1 if the grid is up and in spec (0 when unstable or down).", () => (rt.grid ? [[{}, rt.grid.state === "up" ? 1 : 0]] : []));
 gauge("grid_state", "1 for the grid monitor's current state.", () =>
   rt.grid ? (["up", "unstable", "down"] as const).map((state) => [{ state }, rt.grid!.state === state ? 1 : 0]) : [],
@@ -167,6 +173,7 @@ const statusBody = () => ({
   interfaces: hub.status(),
   state: hub.states(),
   ...(rt.presence && { presence: rt.presence.status() }),
+  ...(rt.config.presence?.routers && rt.presence && { routers: rt.presence.routerStatus() }),
   ...(rt.grid && { grid: rt.grid.status() }),
   ...(rt.prices && { prices: rt.prices.status() }),
   ...(rt.weather && { weather: rt.weather.status() }),
@@ -184,6 +191,7 @@ const statusBody = () => ({
   ...(rt.rss && { rss: rt.rss.status() }),
   ...(rt.departures && { departures: rt.departures.status() }),
   ...(rt.onvif && { onvif: rt.onvif.status() }),
+  ...(rt.callMonitor && { calls: rt.callMonitor.status() }),
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
@@ -275,6 +283,7 @@ const shutdown = async () => {
   rt.rss?.stop();
   rt.departures?.stop();
   rt.onvif?.stop();
+  rt.callMonitor?.stop();
   rt.powerLimit?.stop();
   updateCheck?.stop();
   rt.engine.stop();

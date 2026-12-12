@@ -8,7 +8,7 @@ import type { AircraftFeed } from "../feeds/aircraft";
 import type { Rule } from "./config";
 
 export const SIMULATE_HELP =
-  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start" }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
+  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "call": "ring", "caller": "0301234567", "callee": "0309876543" }, { "onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start" }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
 
 export interface SimulateDeps {
   engine: RuleEngine; // the live engine; it is copied, never changed
@@ -49,6 +49,17 @@ export async function simulate(body: any, deps: SimulateDeps, rules?: Rule[]): P
       value: b.event !== "end",
       source: b.source && typeof b.source === "object" ? b.source : {},
       data: b.data && typeof b.data === "object" ? b.data : {},
+    });
+  else if (typeof b?.call === "string" && ["ring", "call", "connect", "disconnect"].includes(b.call))
+    run = e.onCall({
+      kind: "call",
+      event: b.call,
+      id: "0",
+      time: new Date().toISOString(),
+      direction: b.call === "call" || b.direction === "out" ? "out" : "in",
+      caller: typeof b.caller === "string" ? b.caller : "",
+      callee: typeof b.callee === "string" ? b.callee : "",
+      ...(b.call === "disconnect" && { duration: typeof b.duration === "number" ? b.duration : 0, answered: b.answered === true }),
     });
   else if (typeof b?.webhook === "string") run = e.onWebhook(b.webhook, b.body, b.query && typeof b.query === "object" ? b.query : {});
   else if (typeof b?.rss === "string" && Array.isArray(b.items))

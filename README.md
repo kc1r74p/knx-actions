@@ -143,7 +143,7 @@ What each piece can be used for:
 | [Calendars and holidays](#calendars-and-holidays) | `calendar` | `calendar`, `holiday`, `schoolHoliday` | | Bin goes out tomorrow → reminder at 19:00 |
 | [House mode](#house-mode-variables) | `variable` | `variable` | `set` | Mode "sleep" → all lights off, blinds down |
 | [Sun position](#sun-position-shading) | `sun` | `sun` | | Shade the south facade while the sun is on it |
-| [Presence](#presence-who-is-home) | | `home`, `away` | | Push alert on motion while nobody is home |
+| [Presence](#presence-who-is-home) (ARP, [routers](#presence-from-routers)) | | `home`, `away` | | Push alert on motion while nobody is home |
 | [Grid monitor](#grid-monitor-power-outages) | `grid` | `grid` | | Outage: emergency light on, NAS shut down |
 | [UPS](#ups-nut) | `ups` | `ups` | | On battery for a minute → heating rod off |
 | [Power limit (§14a)](#power-limit-14a) | `limit` | `limited` | | Grid operator limit → wallbox to minimum first |
@@ -167,6 +167,7 @@ What each piece can be used for:
 | [HTTP](#polling-http-apis) ([webhooks](#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
 | [Incoming webhooks](#incoming-webhooks) | `webhook` | | | Phone shortcut "Leaving" → house mode away |
 | [ONVIF events](#onvif-events) (cameras, NVRs, intercoms) | `onvif` | | | Person at the front door → hall light on |
+| [Phone calls](#phone-calls-fritzbox-call-monitor) (FRITZ!Box) | `call` | | | Phone rings → lights flash, music quieter |
 | [Modbus TCP](#modbus-tcp) | `modbus` (poll) | | `modbus` | PV surplus → heating rod on |
 | [WLED](#wled) | | | `wled` | Doorbell → LED strip blinks red |
 | [Philips Hue](#philips-hue) | | | `hue` | KNX scene → Hue scene Relax |
@@ -206,7 +207,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 **Triggers and conditions from the outside world**
 
 - *Home:* [Sun position](#sun-position-shading) (shade a facade while the sun is on it),
-  [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table),
+  [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table or [the router](#presence-from-routers): FRITZ!Box, UniFi, GL.iNet, OpenWrt, pfSense, OPNsense),
   [Calendars and holidays](#calendars-and-holidays) (ICS calendars, waste pickup, vacation, public and school holidays)
 - *Energy:* [Grid monitor](#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
   [UPS](#ups-nut) (on battery, battery low, from a NUT server),
@@ -230,6 +231,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Incoming webhooks](#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
 - [ONVIF events](#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
   [door intercoms and cameras](#recipes-door-intercoms-and-cameras) (Reolink, Akuvox, ...)
+- [Phone calls](#phone-calls-fritzbox-call-monitor): incoming, outgoing, answered and missed calls from the FRITZ!Box call monitor
 - [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, meters; [SunSpec](#sunspec-pv-inverters-and-meters) points by name
 - [WLED](#wled): LED controllers via their JSON API
 - [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
@@ -364,6 +366,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
 | `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional) or `query` (URL parameter, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
 | `when` onvif | `camera` (a name from `onvif`), `detect` (`motion`, `person`, `vehicle`, `animal`, `face`, `package`, `visitor`, `line`, `intrusion`, `tamper`, `input`, `any`; default any), `topic` (text in the topic, optional), `source` (a source value such as an NVR channel's token, optional), `event` (`start`, default, or `end`). See [ONVIF events](#onvif-events). |
+| `when` call | `event` (`ring`, default, `call`, `connect`, `disconnect`), `from` / `to` (number or list, quoted; `"0171*"` prefix, `anonymous`), `answered` (`true` / `false`, disconnect only: `false` = missed call). Needs `callMonitor`. See [Phone calls](#phone-calls-fritzbox-call-monitor). |
 | `when` rss | `feed` (a name from `rss`), `match` (text in title or summary, optional). See [News feeds](#news-feeds-rss-atom). |
 | `when` departure | `stop` (a name from `departures.stops`), `field` (`delay` minutes, default, `cancelled`, `in`), `value` / `above` / `below` + `for` (optional). See [Departures](#public-transport-departures). |
 | `when` stock | `symbol` (a name from `stocks`), `field` (`price`, default, or `change` in % against the previous close), `value` / `above` / `below` + `for`, or `rise` / `drop` (number or `"3%"`) + `within`. See [Stocks](#stocks-and-indices). |
@@ -391,7 +394,8 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `stocks` | `symbols` (name → Yahoo Finance symbol: `AAPL`, `SAP.DE`, `"^GDAXI"`, `EURUSD=X`, `BTC-EUR`), `every` (`5m`, at least `1m`). See [Stocks](#stocks-and-indices). |
 | `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
 | `holidays` | `country`, `region`, `school`, `every` (`1d`). See [Calendars and holidays](#calendars-and-holidays). |
-| `presence` | `people` (name → list of device MACs), `every` (`15s`, probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every`). See [Presence](#presence-who-is-home). |
+| `presence` | `people` (name → list of device MACs), `every` (`15s`, ARP probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every` and twice each router's `every`), `arp` (default `true` without routers, `false` with), `routers` (name → `{ type, host, user?, password?, apiKey?, apiSecret?, site?, every?, keepFor?, onFail? }`, see [Presence from routers](#presence-from-routers)). See [Presence](#presence-who-is-home). |
+| `callMonitor` | `host` (the FRITZ!Box), `port` (`1012`). See [Phone calls](#phone-calls-fritzbox-call-monitor). |
 | `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
 | `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
 | `renewables` | `country` (`de`), `every` (`15m`). See [Renewable share](#renewable-share-green-hours). |
@@ -1009,9 +1013,15 @@ for your `location`. A `sun` trigger fires when the sun enters (or leaves) that 
 
 ### Presence (who is home)
 
-`if.home` / `if.away` check who is home, e.g. "alert on motion, but only when nobody is home". No router API:
-a device on the LAN has to answer ARP, so knx-actions sends each device a tiny UDP packet and reads the
-kernel's ARP table (`/proc/net/arp`). Works with any router.
+`if.home` / `if.away` check who is home, e.g. "alert on motion, but only when nobody is home". Two ways to see
+the devices, alone or together:
+
+- **ARP** (default, below): no router API. A device on the LAN has to answer ARP, so knx-actions sends each device
+  a tiny UDP packet and reads the kernel's ARP table (`/proc/net/arp`). Works with any router, but needs Linux and
+  the same LAN segment ([LAN requirement](#lan-requirement)).
+- **The router** ([Presence from routers](#presence-from-routers)): FRITZ!Box, UniFi, GL.iNet, OpenWrt, pfSense or
+  OPNsense report which devices are connected. Works from anywhere that reaches the router: Docker bridge,
+  another VLAN, Windows/macOS.
 
 ```yaml
 presence:
@@ -1049,7 +1059,55 @@ rules:
 - **After a start everyone counts as home** for `awayAfter`: a restart sends no alerts.
 - **Fail-safe:** if the ARP table can't be read, nobody is seen, so everyone turns *away* after
   `awayAfter` and alarms still fire. Watch `knx_actions_presence_scans_total{result="error"}`.
-- `/status` shows each person and device (`presence`: `home`, `ip`, `lastSeen`).
+- `/status` shows each person and device (`presence`: `home`, `ip`, `lastSeen`, `via` = the source that saw it
+  last, `name` = how the router calls it).
+
+#### Presence from routers
+
+Routers, access points and firewalls know which devices are connected right now. List them under
+`presence.routers`: their device lists then count like ARP sightings. With routers, ARP is off unless you set
+`arp: true` (both together: a device seen by any source counts).
+
+```yaml
+presence:
+  awayAfter: 10m
+  routers:
+    fritz:   { type: fritzbox, host: 192.168.178.1, user: knx, password: "${FRITZ_PASSWORD}" }
+    # unifi: { type: unifi, host: 192.168.1.1, apiKey: "${UNIFI_API_KEY}" }               # site: default
+    # glinet: { type: glinet, host: 192.168.8.1, password: "${GLINET_PASSWORD}" }          # user root
+    # ap:    { type: openwrt, host: 192.168.1.2, password: "${OPENWRT_PASSWORD}" }         # user root
+    # fw:    { type: pfsense, host: 192.168.1.1, apiKey: "${PFSENSE_API_KEY}" }
+    # fw:    { type: opnsense, host: 192.168.1.1, apiKey: "${OPNSENSE_KEY}", apiSecret: "${OPNSENSE_SECRET}" }
+  people:
+    anna: ["aa:bb:cc:dd:ee:01"]
+```
+
+| `type` | API | Credentials | What counts as connected |
+| --- | --- | --- | --- |
+| `fritzbox` | TR-064 (`Hosts` service, `X_AVM-DE_GetHostListPath`; older firmware: `GetGenericHostEntry`), HTTP Digest, `http://host:49000` | `user` + `password` of a FRITZ!Box user. Turn on Home Network → Network → Network Settings → "Allow access for applications" | hosts marked active |
+| `unifi` | Integration API (`/proxy/network/integration/v1/sites/{site}/clients`), header `X-API-KEY` | `apiKey` (UniFi Network → Settings → Control Plane → Integrations), `site` (`default`, or its name) | connected clients |
+| `unifi` (older) | web UI API (`/api/auth/login`, `stat/sta`; self-hosted controllers: `/api/login`, host `https://host:8443`) | `user` + `password` of a local admin (read-only is enough) | connected stations |
+| `glinet` | firmware 4.x JSON-RPC (`/rpc`: `challenge`, `login`, `clients.get_list`) | `password` of the web admin (`user` `root`) | clients marked online |
+| `openwrt` | ubus over HTTP (`/ubus`: `session.login`, `iwinfo.assoclist`, names from `luci-rpc.getHostHints`), needs LuCI | `password` (`user` `root`, or a user with rights for `iwinfo`) | Wi-Fi clients associated now (wired devices: not seen) |
+| `pfsense` | [pfREST](https://pfrest.org) package (`GET /api/v2/diagnostics/arp_table`), header `X-API-Key` | `apiKey` (enable "API Key" authentication in the package settings) | ARP entries |
+| `opnsense` | built-in API (`GET /api/diagnostics/interface/get_arp`), Basic auth | `apiKey` + `apiSecret` (System → Access → Users → API keys; privilege "Diagnostics: ARP Table") | ARP entries not expired |
+
+- `host`: IP or hostname; a URL picks scheme and port (`"https://192.168.178.1:49443"` for TR-064 over TLS,
+  `"http://192.168.1.2"` for OpenWrt without HTTPS). Default: `http://host:49000` for `fritzbox`, `https://host`
+  for the rest. Self-signed certificates are accepted (LAN devices).
+- `every` (`30s`, at least `10s`): poll interval per router. `awayAfter` must be at least twice it.
+- **A router that doesn't answer:** its last list still counts for `keepFor` (`5m`): a router reboot doesn't
+  make anyone leave. After that `onFail` decides: `away` (default, fail-safe for alarms: the devices age out after
+  `awayAfter` like with an unreadable ARP table) or `home` (everyone counts as home while it fails, e.g. so the
+  heating doesn't go to "away"). `knx_actions_router_polls_total{result="error"}` counts failures,
+  `knx_actions_router_up` is 1 per answering router, `/status` `routers` shows `ok`, `error`, `lastOk` and
+  `clients` (how many devices it reported).
+- Firewalls (`pfsense`, `opnsense`) see devices through their ARP table, whose entries outlive a device that left
+  (pfSense: up to 20 minutes): leaving shows up later than with an access point. Several access points: list
+  each one; a device seen by any of them counts.
+- Use a separate user or key with as few rights as possible. Credentials go in `${VAR}`.
+- Tested against fake devices built from the vendors' documentation, not yet on every brand's hardware: please
+  report what your router answers when something doesn't match.
 
 #### LAN requirement
 
@@ -2191,6 +2249,51 @@ rules:
 - Battery cameras sleep: they report through their hub (Reolink Home Hub) or a [webhook](#recipes-door-intercoms-and-cameras), not directly.
 
 Simulate: `curl -X POST -d '{"onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start"}' http://knx-actions:8080/simulate`.
+
+### Phone calls (FRITZ!Box call monitor)
+
+The FRITZ!Box reports every call on a TCP port (1012). Turn it on once by dialing `#96*5*` from a phone connected
+to the box (`#96*4*` turns it off). knx-actions only listens; nothing is changed on the box.
+
+```yaml
+callMonitor:
+  host: 192.168.178.1
+
+rules:
+  - name: Phone rings -> flash the living room light
+    when: { type: call, event: ring, to: "0309876543" }        # only calls to the home number
+    then:
+      - action: repeat
+        times: 3
+        every: 400ms
+        then:
+          - { action: write, ga: 1/1/1, value: true }
+          - { action: delay, for: 400ms }
+          - { action: write, ga: 1/1/1, value: false }
+
+  - name: Missed call -> push
+    when: { type: call, event: disconnect, answered: false }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Missed call from {{caller}}" }
+
+  - name: Grandma or the office calls -> hallway LED blue
+    when: { type: call, from: ["0301234567", "0171*"] }
+    then:
+      - { action: wled, host: 192.168.1.60, color: "#0000ff" }
+```
+
+- `event`: `ring` (incoming call rings, default), `call` (an outgoing call starts), `connect` (answered),
+  `disconnect` (over; `{{duration}}` in seconds, `answered` tells a missed call from a finished one).
+- `from` / `to`: a number or a list, **quoted** (YAML drops leading zeros from unquoted numbers). Spaces, `-`,
+  `/` and brackets are ignored; `"0171*"` matches a prefix; `anonymous` matches a hidden number. For outgoing
+  calls `from` is your own number used and `to` the number dialed.
+- Placeholders: `{{caller}}`, `{{callee}}`, `{{event}}`, `{{direction}}` (`in` / `out`), `{{line}}` (`SIP0`, ...),
+  `{{extension}}`, `{{duration}}`, `{{answered}}`, `{{id}}` (the box's connection id), `{{time}}`.
+- A lost connection is retried (5 s, doubling up to a minute); `knx_actions_callmonitor_connected` is 1 while it's
+  open, `knx_actions_calls_total` counts events. `/status` `calls` shows the calls going on and the last event.
+- A call that started before the connection: its `disconnect` is not reported (nothing known about it).
+
+Simulate: `curl -X POST -d '{"call": "disconnect", "caller": "0301234567", "answered": false}' http://knx-actions:8080/simulate`.
 
 ### Polling HTTP APIs
 
@@ -3368,7 +3471,7 @@ The config file is watched: save it and the change is live in about a second. `k
 An **invalid file changes nothing**: the error is logged, the running config stays in use, and
 `knx_actions_config_reloads_total{result="error"}` counts it.
 
-- **Applied live:** rules, `groupAddresses`, `location`/`timezone`, `presence`, `grid`, `prices`, `weather`, `dryRun`.
+- **Applied live:** rules, `groupAddresses`, `location`/`timezone`, `presence` (with `routers`), `callMonitor`, `grid`, `prices`, `weather`, `dryRun`.
 - **Need a restart:** `interfaces`, `mqtt` and `http`. A reload logs that and keeps the old values.
 - **Kept:** the KNX and MQTT connections and the known bus values. Presence, the grid monitor and the
   price/weather feeds are kept when their section didn't change; a changed one starts fresh (grid assumed up,
@@ -3383,7 +3486,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), presence routers (`routers`), FRITZ!Box calls (`calls`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
@@ -3405,6 +3508,10 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_verify_retries_total` | | repeated write attempts |
 | `knx_actions_modbus_verify_total` | `result` | Modbus writes read back: `confirmed`, `failed` |
 | `knx_actions_presence_scans_total` | `result` | ARP table reads for presence, `result="ok"\|"error"` |
+| `knx_actions_router_polls_total` | `router`, `result` | [presence router](#presence-from-routers) polls, `result="ok"\|"error"` |
+| `knx_actions_router_up` | `router` | gauge, 1 while the router answers |
+| `knx_actions_calls_total` | `event` | [call monitor](#phone-calls-fritzbox-call-monitor) events: `ring`, `call`, `connect`, `disconnect` |
+| `knx_actions_callmonitor_connected` | | gauge, 1 while the call monitor connection is open (only with `callMonitor`) |
 | `knx_actions_interface_connected` | `interface` | gauge, 1/0 |
 | `knx_actions_mqtt_connected` | | gauge, 1/0 (only with MQTT) |
 | `knx_actions_presence_home` | `person` | gauge, 1/0 (only with `presence`) |
