@@ -173,6 +173,23 @@ export interface CallEvent {
   answered?: boolean; // disconnect: whether the call was connected
 }
 
+/**
+ * OwnTracks (presence.owntracks): a person entered or left a zone, or (event "move") a new location fix for
+ * distance triggers. No coordinates: events end up in /trace and in actions.
+ */
+export interface ZoneEvent {
+  kind: "zone";
+  event: "enter" | "leave" | "move";
+  person: string;
+  zone: string; // enter/leave: that zone; move: the zones the person is in now, comma-separated ("" when none)
+  distance?: number; // m from home, rounded to 10 m
+  speed?: number; // km/h, as the app reports it (vel)
+  battery?: number; // % (batt)
+  accuracy?: number; // m (acc)
+  device: string;
+  via: "location" | "transition"; // computed from a fix, or a region event of the app
+}
+
 /** A webhook trigger fired: POST (or GET) /hooks/<hook>. */
 export interface WebhookEvent {
   kind: "webhook";
@@ -220,6 +237,6 @@ export interface AnomalyEvent {
   days: number; // days learned for this hour
 }
 
-export type TriggerEvent = (AnomalyEvent | ApplianceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | CallEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (AnomalyEvent | ApplianceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | ZoneEvent | CallEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

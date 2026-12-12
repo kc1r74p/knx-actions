@@ -31,6 +31,9 @@ export interface FeedLookups {
   calendar?: (name: string) => Occurrence[] | undefined;
   variable?: (name: string) => unknown;
   limited?: () => boolean | undefined;
+  /** OwnTracks: zones a person is in now, m from home; undefined = unknown. */
+  zones?: (person: string) => string[] | undefined;
+  distance?: (person: string) => number | undefined;
   /** Appliance state (idle, running, done); undefined unknown. */
   appliance?: (name: string) => string | undefined;
   /** When a rule last fired / an if.seen entry was last seen (epoch ms); undefined = not since start. */
@@ -101,6 +104,18 @@ export function conditionFailure(
   if (c.away) {
     const notAway = c.away.filter((p) => home?.(p) !== false);
     if (notAway.length) return `not away: ${notAway.join(", ")}`;
+  }
+  for (const [p, z] of Object.entries(c.zone ?? {})) {
+    const now_ = feeds?.zones?.(p);
+    if (now_ === undefined) return `zone of ${p} unknown`;
+    const want_ = Array.isArray(z) ? z : [z];
+    const lower = now_.map((x) => x.toLowerCase());
+    if (!want_.some((x) => lower.includes(x.toLowerCase()))) return `${p} is ${now_.length ? `in ${now_.join(", ")}` : "in no zone"} (want ${want_.join(" or ")})`;
+  }
+  for (const [p, m] of Object.entries(c.distance ?? {})) {
+    const d = feeds?.distance?.(p);
+    if (d === undefined) return `distance of ${p} unknown`;
+    if (!matchesValue(m, d)) return `${p} is ${d} m from home (want ${want(m)})`;
   }
   for (const s of c.state ?? []) {
     const v = state?.(s);

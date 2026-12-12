@@ -144,6 +144,7 @@ What each piece can be used for:
 | [House mode](#house-mode-variables) | `variable` | `variable` | `set` | Mode "sleep" → all lights off, blinds down |
 | [Sun position](#sun-position-shading) | `sun` | `sun` | | Shade the south facade while the sun is on it |
 | [Presence](#presence-who-is-home) (ARP, [routers](#presence-from-routers)) | | `home`, `away` | | Push alert on motion while nobody is home |
+| [OwnTracks](#owntracks-geofencing) (geofencing) | `zone` | `zone`, `distance` | | 10 km from home and approaching → heating on |
 | [Grid monitor](#grid-monitor-power-outages) | `grid` | `grid` | | Outage: emergency light on, NAS shut down |
 | [UPS](#ups-nut) | `ups` | `ups` | | On battery for a minute → heating rod off |
 | [Power limit (§14a)](#power-limit-14a) | `limit` | `limited` | | Grid operator limit → wallbox to minimum first |
@@ -211,6 +212,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 
 - *Home:* [Sun position](#sun-position-shading) (shade a facade while the sun is on it),
   [Presence](#presence-who-is-home) (who is home, from the LAN's ARP table or [the router](#presence-from-routers): FRITZ!Box, UniFi, GL.iNet, OpenWrt, pfSense, OPNsense),
+  [OwnTracks](#owntracks-geofencing) (geofencing: zones, distance from home, away at once when leaving),
   [Calendars and holidays](#calendars-and-holidays) (ICS calendars, waste pickup, vacation, public and school holidays)
 - *Energy:* [Grid monitor](#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
   [UPS](#ups-nut) (on battery, battery low, from a NUT server),
@@ -370,6 +372,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
 | `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional) or `query` (URL parameter, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
 | `when` onvif | `camera` (a name from `onvif`), `detect` (`motion`, `person`, `vehicle`, `animal`, `face`, `package`, `visitor`, `line`, `intrusion`, `tamper`, `input`, `any`; default any), `topic` (text in the topic, optional), `source` (a source value such as an NVR channel's token, optional), `event` (`start`, default, or `end`). See [ONVIF events](#onvif-events). |
+| `when` zone | `zone` + `event` (`enter`, default, or `leave`), or `distance` (`{ below?, above? }`, m from home, fires on entering the range); `person` (optional, default anyone). Needs `presence.owntracks`. See [OwnTracks](#owntracks-geofencing). |
 | `when` call | `event` (`ring`, default, `call`, `connect`, `disconnect`), `from` / `to` (number or list, quoted; `"0171*"` prefix, `anonymous`), `answered` (`true` / `false`, disconnect only: `false` = missed call). Needs `callMonitor`. See [Phone calls](#phone-calls-fritzbox-call-monitor). |
 | `when` rss | `feed` (a name from `rss`), `match` (text in title or summary, optional). See [News feeds](#news-feeds-rss-atom). |
 | `when` departure | `stop` (a name from `departures.stops`), `field` (`delay` minutes, default, `cancelled`, `in`), `value` / `above` / `below` + `for` (optional). See [Departures](#public-transport-departures). |
@@ -383,7 +386,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
 | `when` anomaly | A recorded source (`ga`, `weather`, `space`, `ups` + `field`, `water`, `stock`, `poll`), `direction` (`above`, default, \| `below` \| `both`), `sigma` (default 3) and/or `factor`, `min` (smallest deviation), `window` (`15m`), `learn` (`14d`), `samples` (days before it arms, 7), `weekend` (learn weekends apart), `for`, `event`: `start` (default) \| `end`, `immediate` (fire at once if already unusual at start/reload). Needs `history`. See [Anomalies and leaks](#anomalies-and-leaks). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `history: [{ga | weather | space | ups | water | stock | poll, field?, window?, stat?, ago?, change?, above? | below?}]` ([history](#history-recorded-values)), `anomaly: [{source, direction?, sigma?, factor?, min?, window?, learn?, samples?, weekend?}]` ([anomalies](#anomalies-and-leaks)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `zone: {person: zone \| [zone, ...]}`, `distance: {person: {above?, below?}}` (m from home) ([OwnTracks](#owntracks-geofencing)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `history: [{ga | weather | space | ups | water | stock | poll, field?, window?, stat?, ago?, change?, above? | below?}]` ([history](#history-recorded-values)), `anomaly: [{source, direction?, sigma?, factor?, min?, window?, learn?, samples?, weekend?}]` ([anomalies](#anomalies-and-leaks)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -401,7 +404,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `stocks` | `symbols` (name → Yahoo Finance symbol: `AAPL`, `SAP.DE`, `"^GDAXI"`, `EURUSD=X`, `BTC-EUR`), `every` (`5m`, at least `1m`). See [Stocks](#stocks-and-indices). |
 | `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
 | `holidays` | `country`, `region`, `school`, `every` (`1d`). See [Calendars and holidays](#calendars-and-holidays). |
-| `presence` | `people` (name → list of device MACs), `every` (`15s`, ARP probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every` and twice each router's `every`), `arp` (default `true` without routers, `false` with), `routers` (name → `{ type, host, user?, password?, apiKey?, apiSecret?, site?, every?, keepFor?, onFail? }`, see [Presence from routers](#presence-from-routers)). See [Presence](#presence-who-is-home). |
+| `presence` | `people` (name → list of device MACs), `every` (`15s`, ARP probe interval, min `5s`), `awayAfter` (`10m`, at least twice `every` and twice each router's `every`), `arp` (default `true` without routers, `false` with), `routers` (name → `{ type, host, user?, password?, apiKey?, apiSecret?, site?, every?, keepFor?, onFail? }`, see [Presence from routers](#presence-from-routers)), `owntracks` (`users` (user or user/device → person), `topic` (`owntracks`), `http` (user → password, enables `POST /owntracks`), `zones` (name → `{ latitude?, longitude?, radius? }`, `home` defaults to `location`, radius `100`), `maxAccuracy` (`200` m), `keepFor` (`1d`), `distance` (`false`), `coordinates` (`false`); see [OwnTracks](#owntracks-geofencing); a person may have `[]` MACs then). See [Presence](#presence-who-is-home). |
 | `callMonitor` | `host` (the FRITZ!Box), `port` (`1012`). See [Phone calls](#phone-calls-fritzbox-call-monitor). |
 | `grid` | `checks` (each: `modbus {…}` or `ga` (+ `interface`, `maxAge`), plus `measure: voltage \| frequency` or `value` / `above` / `below`, `name`), `region` (`eu`, `uk`, `au`, `na`, `nz`, `cn`, `in`, `kr`, `jp-east`, `jp-west`), `limits` (`voltage`, `frequency`, `outage`), `every` (`2s`), `downAfter` (`5s`), `unstableAfter` (`10s`), `upAfter` (`1m`), `unreachable` (`down` \| `ignore`). See [Grid monitor](#grid-monitor-power-outages). |
 | `prices` | `source` (`energy-charts` \| `awattar` \| `tibber`), `zone`, `token` (Tibber), `every` (`1h`). See [Electricity prices](#electricity-prices). |
@@ -1168,7 +1171,7 @@ for your `location`. A `sun` trigger fires when the sun enters (or leaves) that 
 ### Presence (who is home)
 
 `if.home` / `if.away` check who is home, e.g. "alert on motion, but only when nobody is home". Two ways to see
-the devices, alone or together:
+the devices, alone or together (plus the phone's own location, [OwnTracks](#owntracks-geofencing)):
 
 - **ARP** (default, below): no router API. A device on the LAN has to answer ARP, so knx-actions sends each device
   a tiny UDP packet and reads the kernel's ARP table (`/proc/net/arp`). Works with any router, but needs Linux and
@@ -1310,6 +1313,117 @@ networks:
 - Kubernetes: the same with [Multus](https://github.com/k8snetworkplumbingwg/multus-cni) and a macvlan
   `NetworkAttachmentDefinition` instead of `hostNetwork`.
 - Wake-on-LAN broadcasts also work over macvlan; KNX Multicast should too (not tested).
+
+### OwnTracks (geofencing)
+
+[OwnTracks](https://owntracks.org) (iOS, Android, open source) reports the phone's location to your own server:
+over MQTT or HTTP, no cloud. knx-actions turns that into zones ("home", "work", or regions you draw in the app),
+the distance from home, and presence: inside the home zone counts as home, leaving it means away **at once**
+instead of after `awayAfter`. Works from anywhere (no LAN requirement), alone or next to ARP and routers.
+
+```yaml
+location: { latitude: 52.52, longitude: 13.405 }       # the home zone's center (or zones.home)
+
+presence:
+  people:
+    anna: ["aa:bb:cc:dd:ee:01"]                         # Wi-Fi and OwnTracks together
+    ben: []                                             # OwnTracks only
+  owntracks:
+    users:                                              # OwnTracks user (or user/device) -> person
+      anna: anna
+      ben/phone: ben                                    # only this device of user ben
+    # topic: owntracks                                  # MQTT base topic (app default), needs top-level mqtt
+    # http: { anna: "${OWNTRACKS_ANNA}", ben: "${OWNTRACKS_BEN}" }   # HTTP mode: POST /owntracks, Basic auth
+    zones:
+      home: { radius: 150 }                             # center: location; radius in m (default 100)
+      work: { latitude: 52.50, longitude: 13.30, radius: 300 }
+    # maxAccuracy: 200                                  # m: less accurate fixes are ignored
+    # keepFor: 1d                                       # a fix inside home counts this long without news
+    # distance: false                                   # true: /status shows distance, age, battery, accuracy
+    # coordinates: false                                # true: /status shows the last latitude/longitude
+
+rules:
+  # start heating when 10 km away and approaching: fires when the distance drops below 10 km
+  - name: Heat up before Anna is home
+    when: { type: zone, person: anna, distance: { below: 10000 } }
+    if: { variable: { mode: away } }
+    cooldown: 1h
+    then:
+      - { action: set, variable: mode, value: home }
+
+  # lights on arrival after sunset
+  - name: Welcome light
+    when: { type: zone, zone: home, event: enter }      # anyone
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+      - { action: log, message: "{{person}} arrived ({{battery}} % battery)" }
+
+  - name: Last one out
+    when: { type: zone, zone: home, event: leave }
+    if: { away: [anna, ben] }                           # every source agrees: nobody home
+    then:
+      - { action: set, variable: mode, value: away }
+
+  - name: Anna still at work at 18:00
+    when: { type: schedule, at: "18:00" }
+    if: { zone: { anna: work }, distance: { ben: { below: 1000 } } }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Anna is still at work" }
+```
+
+- **Zone trigger** `type: zone`: `zone` + `event` (`enter`, default, or `leave`), or `distance` (`below` /
+  `above` in meters from home: fires when the distance enters that range, like other value triggers; "below
+  10 km" coming from farther away is "approaching"). `person` (optional): only that person, default anyone.
+  The first fix after a start (or a reload that changed `presence` or `location`) is the baseline: no event.
+- **Conditions:** `if.zone: { anna: home }` (or a list: `{ anna: [home, work] }`, any of them),
+  `if.distance: { anna: { above: 2000 } }`. Unknown (no fix yet) never matches, also not inside `not`.
+- **Placeholders:** `{{person}}`, `{{zone}}` (distance triggers: the zones the person is in, comma-separated),
+  `{{event}}` (`enter`, `leave`, `move` for distance), `{{distance}}` (m from home, to 10 m), `{{speed}}` (km/h,
+  the app's `vel`), `{{battery}}` (%), `{{accuracy}}` (m), `{{device}}`, `{{via}}` (`location` or `transition`).
+  No coordinates: events show up in `/trace`.
+- **Zones** come from the config (a circle; `home` always exists, centered on `location`) or from the app's
+  **regions** (Regions in the app: their enter/leave `transition` events are zone events by the region's name,
+  case-insensitive; a region named like a config zone sets that zone until the next fix). Use one or the other per
+  place, with the same radius: two different circles for one name make it flap.
+- Inside a config zone: the fix is within the radius. Leaving needs the **whole accuracy circle** outside (a fix
+  130 m away with 50 m accuracy is still inside a 100 m zone): GPS jitter doesn't flap.
+- Fixes with an accuracy (`acc`) worse than `maxAccuracy` (`200` m) are ignored, and so are fixes older than the
+  last one (`tst`: queued messages arrive late, QoS 1 resends): an old fix can't move anyone back.
+- **Presence:** a fix inside the home zone counts as a sighting for `keepFor` (`1d`: OwnTracks may not send
+  anything while the phone lies still). A fix outside home after being inside (or the first fix after a start)
+  calls *forget*: only OwnTracks' own report stops counting. Other sources (Wi-Fi, routers, ARP, the grace
+  after a start) age out normally, so the person is away once none of them has seen them for `awayAfter`
+  (up to `awayAfter` later; at once if OwnTracks was the only source). A phone still in the Wi-Fi keeps them home. People without MACs (`ben: []`) work
+  with OwnTracks only; ARP is then off unless another person has MACs or `arp: true`.
+- Map only the phone the person carries: a tablet at home with OwnTracks would keep them home.
+- **Privacy:** coordinates are never logged (the MQTT log line for OwnTracks topics is skipped), never put into
+  events, `/trace` or actions, and `/status` (`owntracks`: per person `zones`; with `distance: true` also `distance`, `lastFix`, `age`,
+  `battery`, `accuracy`, `device`) leaves coordinates out unless `coordinates: true`. `/status` has no login: keep the
+  port in your LAN. Distances are on `/status` only with `distance: true`.
+- `knx_actions_owntracks_messages_total{result}`: `accepted`, `inaccurate`, `stale`, `unknown` (user/device not
+  in `users`), `invalid`, `unauthorized` (HTTP).
+
+**App setup, MQTT mode** (recommended with a broker, needs top-level `mqtt`): Settings → Connection → Mode MQTT,
+host and port of your broker (TLS if it's reachable from outside), user name and password of a broker user,
+**UserID** = the OwnTracks user (`anna`) and **DeviceID** (`phone`): the app publishes to
+`owntracks/anna/phone` (locations, retained) and `owntracks/anna/phone/event` (region events). knx-actions
+subscribes `owntracks/#` (`topic` changes the base). Let the broker allow each user to write only their own
+topic (ACL `pattern write owntracks/%u/#` in Mosquitto).
+
+**App setup, HTTP mode** (no broker): Mode HTTP, URL `https://your-host/owntracks`, Authentication on with
+**UserID** `anna` and the password from `presence.owntracks.http.anna`, DeviceID `phone` (sent as `X-Limit-D`).
+The phone must reach knx-actions: put a reverse proxy with TLS in front (never plain HTTP over the internet:
+Basic auth sends the password with every request) and forward only `/owntracks`. The reply is always `[]`, also
+for ignored fixes, so the app doesn't send them again.
+
+- iOS: location permission "Always", Monitoring mode **Significant** (battery friendly) or Move; Android:
+  Monitoring **Significant** or Move. More often = faster arrivals, more battery.
+- Regions (Map → +, or Regions): define `Home` there too if you want the phone's own geofencing (it fires even
+  when the app sleeps) with the same radius as `zones.home`.
+
+Simulate: `curl -s localhost:8080/simulate -d '{"zone": "home", "person": "anna", "event": "enter"}'`, or
+`'{"person": "anna", "distance": 8000}'` for distance rules.
 
 ### Calendars and holidays
 
@@ -3633,6 +3747,7 @@ curl -s localhost:8080/simulate -d '{"earthquakes": [{"magnitude": 6, "distance"
 curl -s localhost:8080/simulate -d '{"webhook": "phone", "body": {"mode": "away"}}'          # + query
 curl -s localhost:8080/simulate -d '{"rss": "news", "items": [{"title": "Outage tonight", "link": "https://x"}]}'
 curl -s localhost:8080/simulate -d '{"departure": "work", "values": {"delay": 7, "line": "S5", "direction": "Spandau"}}'
+curl -s localhost:8080/simulate -d '{"zone": "home", "person": "anna", "event": "enter"}'   # or {"person": "anna", "distance": 8000}
 ```
 
 ```json
@@ -3716,7 +3831,7 @@ The config file is watched: save it and the change is live in about a second. `k
 An **invalid file changes nothing**: the error is logged, the running config stays in use, and
 `knx_actions_config_reloads_total{result="error"}` counts it.
 
-- **Applied live:** rules, `groupAddresses`, `location`/`timezone`, `presence` (with `routers`), `callMonitor`, `grid`, `prices`, `weather`, `dryRun`.
+- **Applied live:** rules, `groupAddresses`, `location`/`timezone`, `presence` (with `routers` and `owntracks`), `callMonitor`, `grid`, `prices`, `weather`, `dryRun`.
 - **Need a restart:** `interfaces`, `mqtt` and `http`. A reload logs that and keeps the old values.
 - **Kept:** the KNX and MQTT connections and the known bus values. Presence, the grid monitor and the
   price/weather feeds are kept when their section didn't change; a changed one starts fresh (grid assumed up,
@@ -3731,13 +3846,14 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), presence routers (`routers`), FRITZ!Box calls (`calls`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), presence routers (`routers`), OwnTracks zone names per person (`owntracks`; distance, age, battery and accuracy only with `presence.owntracks.distance: true`, coordinates only with `coordinates: true`), FRITZ!Box calls (`calls`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /history` – recorded keys and row count; `?key=ga:1/2/3&window=24h&bucket=1h`: statistics and averages per bucket ([history](#history-recorded-values))
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](#incoming-webhooks))
-- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items or departures to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
+- `POST /owntracks` – OwnTracks HTTP mode, Basic auth; 404 without `presence.owntracks.http` ([OwnTracks](#owntracks-geofencing))
+- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items, departures or OwnTracks zone/distance events to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
 - `POST /mcp` – tools for AI assistants, with a bearer token; 404 without `mcp` in the config ([MCP](#ai-assistants-mcp))
 - `GET /metrics` – Prometheus metrics:
 
@@ -3756,6 +3872,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_presence_scans_total` | `result` | ARP table reads for presence, `result="ok"\|"error"` |
 | `knx_actions_router_polls_total` | `router`, `result` | [presence router](#presence-from-routers) polls, `result="ok"\|"error"` |
 | `knx_actions_router_up` | `router` | gauge, 1 while the router answers |
+| `knx_actions_owntracks_messages_total` | `result` | [OwnTracks](#owntracks-geofencing) messages: `accepted`, `inaccurate`, `stale`, `unknown`, `invalid`, `unauthorized` |
 | `knx_actions_calls_total` | `event` | [call monitor](#phone-calls-fritzbox-call-monitor) events: `ring`, `call`, `connect`, `disconnect` |
 | `knx_actions_callmonitor_connected` | | gauge, 1 while the call monitor connection is open (only with `callMonitor`) |
 | `knx_actions_interface_connected` | `interface` | gauge, 1/0 |

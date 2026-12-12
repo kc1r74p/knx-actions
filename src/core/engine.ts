@@ -58,6 +58,7 @@ import {
   type RssEvent,
   type OnvifEvent,
   type CallEvent,
+  type ZoneEvent,
   type SourceKind,
   type WebhookEvent,
   type AnomalyEvent,
@@ -124,6 +125,8 @@ export class RuleEngine {
   private tracks = new Map<string, Track>();
   private priceRuns = new Map<string, PriceRun>();
   private weatherStates = new Map<string, PollState>();
+  /** zone distance rules: edge state per rule and person */
+  private distanceStates = new Map<string, PollState>();
   /** aircraft rules: whether a matching aircraft is inside, and the last one seen inside (for leave) */
   private aircraftRuns = new Map<string, { inside: boolean; last?: AircraftEvent }>();
   private sunInside = new Map<string, boolean>();
@@ -187,6 +190,8 @@ export class RuleEngine {
         calendar: (n) => this.ctx.calendar?.(n),
         variable: (n) => this.ctx.variable?.(n),
         limited: () => this.ctx.limited?.(),
+        zones: (p) => this.ctx.zones?.(p),
+        distance: (p) => this.ctx.distance?.(p),
         appliance: (n) => this.ctx.appliance?.(n),
         firedAt: (rule) => this.firedAt.get(rule),
         seenAt: (key) => this.seenAt.get(key),
@@ -230,6 +235,7 @@ export class RuleEngine {
       if (p) this.priceRuns.set(r.name, { ...p });
       const w = old.weatherStates.get(r.name);
       if (w) this.weatherStates.set(r.name, { ...w });
+      for (const [k, d] of old.distanceStates) if (k.startsWith(`${r.name}\0`)) this.distanceStates.set(k, { ...d });
       const a = old.aircraftRuns.get(r.name);
       if (a) this.aircraftRuns.set(r.name, { ...a });
       const s = old.sunInside.get(r.name);
@@ -871,6 +877,38 @@ export class RuleEngine {
       if (!onvifMatches(ev, w)) continue; // other topics of the same camera: not worth a trace line each
       if ((w.event ?? "start") !== ev.event) {
         this.note(r, `${ev.topic} ${ev.event}`, ev);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /**
+   * OwnTracks: a person entered or left a zone (zone rules), or a new fix (event move: distance rules fire on
+   * entering their range, per person; the first fix after a start is the baseline).
+   */
+  async onZone(ev: ZoneEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      const w = r.when;
+      if (w.type !== "zone" || (w.person !== undefined && w.person !== ev.person)) continue;
+      if (w.distance !== undefined) {
+        if (ev.event !== "move" || ev.distance === undefined) continue;
+        const key = `${r.name}\0${ev.person}`;
+        const prev = this.distanceStates.get(key) ?? { known: false, matched: false };
+        const step = pollStep({ type: "weather", field: "distance", ...w.distance } as WeatherTrigger, prev, ev.distance, now.getTime());
+        this.distanceStates.set(key, step.state);
+        if (!step.fire) {
+          if (!prev.known) this.note(r, `baseline: ${ev.person} ${ev.distance} m from home`, ev);
+          continue;
+        }
+        if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+        continue;
+      }
+      if (ev.event === "move" || w.zone?.toLowerCase() !== ev.zone.toLowerCase()) continue;
+      if ((w.event ?? "enter") !== ev.event) {
+        this.note(r, `${ev.person} ${ev.event === "enter" ? "entered" : "left"} ${ev.zone}`, ev);
         continue;
       }
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));

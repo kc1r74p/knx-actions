@@ -20,7 +20,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 
 - `core/` – config, rule engine, events, actions, runtime (reload), variables, template, trace, metrics, log.
 - `operators/` – pure matching and condition logic (`match.ts`, `conditions.ts`), time specs / sun / moon (`sun.ts`). No IO.
-- `integrations/` – devices and protocols: KNX, MQTT, Modbus/SunSpec, http/modbus polling, Hue, WLED, Wake-on-LAN, NUT (UPS), ONVIF, routers (presence), FRITZ!Box call monitor.
+- `integrations/` – devices and protocols: KNX, MQTT, Modbus/SunSpec, http/modbus polling, Hue, WLED, Wake-on-LAN, NUT (UPS), ONVIF, routers (presence), OwnTracks, FRITZ!Box call monitor.
 - `feeds/` – data from the internet: prices/renewables, weather, warnings, earthquakes, space, aircraft, calendars, holidays, water, stocks, departures, rss.
 - `monitors/` – local state machines with their own timers: grid, presence, reachability, power limit.
 
@@ -50,8 +50,17 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   `/status` = last source). Built in: ARP (`scan()`: `/proc/net/arp`, probe last known IPs via UDP, sweep the subnet every 5 min
   while a device is missing; on by default only without routers, `presence.arp`) and routers (`poll(name)` per
   `presence.routers` entry, own `every`; a failure re-reports the last list for `keepFor`, then `onFail: away` (age out) or
-  `home` (report all MACs)). A new source (e.g. OwnTracks/geofence via MQTT or webhook) calls `report()` from its own feed and
-  validates its config in the `presence` block. IO injected (`PresenceIO`, router factory) for tests.
+  `home` (report all MACs)). A new source calls `report()` from its own feed (`keep` = how long a person sighting counts,
+  default `awayAfter`) and validates its config in the `presence` block. `forget(person, source)`: a source knows the person
+  left: only that source's own report stops counting; other sources (Wi-Fi/router/ARP, start grace) age out normally (away takes up to `awayAfter`; a person without devices has no other source, so they're away at once).
+  ARP is on by default only without routers and with at least one MAC. IO injected (`PresenceIO`, router factory) for tests.
+- `src/integrations/owntracks.ts` – `OwnTracks` (`presence.owntracks`): messages from MQTT (`onMqtt()`, `<topic>/<user>/<device>[/event]`,
+  index.ts hands every message over; the bridge never logs payloads of `ownTracksTopics()`) or `POST /owntracks`
+  (`handleOwnTracksHttp()`, Basic auth per user, reply `[]`). Per person: last fix (`tst` out-of-order and `acc` > `maxAccuracy`
+  dropped), zones (config circles with hysteresis: leave only when the accuracy circle is outside; app regions via `transition`),
+  distance from home (`distanceM()` from `feeds/aircraft.ts`). Home zone → `Presence.report(keep: keepFor)`, leaving → `forget()`. `/status.owntracks`: zone names only; flags `distance`/`coordinates` (default false) add fix details.
+  Emits `ZoneEvent` (no coordinates) → `RuleEngine.onZone()`: `zone` triggers (enter/leave; `distance` edges via `pollStep()`,
+  per rule+person, first fix = baseline); `if.zone`/`if.distance` via `ctx.zones`/`ctx.distance`. Rebuilt with presence or `location`.
 - `src/integrations/routers.ts` – `RouterSource` (`list()` → connected `RouterClient[]`), `createRouter()` per `type`, injectable
   `HttpIO` (fetch, self-signed TLS accepted, Set-Cookie list). One file per brand, parsers pure, tests against fake devices
   (`routers.test.ts`): `router-fritzbox.ts` (TR-064 Hosts, Digest via `digestAuth()` from `onvif.ts`, host list path or

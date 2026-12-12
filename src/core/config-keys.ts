@@ -83,6 +83,9 @@ export const DEFS: Record<string, KeyNode> = {
      "ref": "RouterConfig"
     }
    },
+   "owntracks": {
+    "ref": "OwnTracksConfig"
+   },
    "people": {
     "values": {
      "items": null
@@ -103,6 +106,33 @@ export const DEFS: Record<string, KeyNode> = {
    "keepFor": null,
    "leases": null,
    "onFail": null
+  }
+ },
+ "OwnTracksConfig": {
+  "keys": {
+   "users": {
+    "values": null
+   },
+   "topic": null,
+   "http": {
+    "values": null
+   },
+   "maxAccuracy": null,
+   "keepFor": null,
+   "zones": {
+    "values": {
+     "ref": "OwnTracksZone"
+    }
+   },
+   "distance": null,
+   "coordinates": null
+  }
+ },
+ "OwnTracksZone": {
+  "keys": {
+   "latitude": null,
+   "longitude": null,
+   "radius": null
   }
  },
  "GridConfig": {
@@ -447,6 +477,9 @@ export const DEFS: Record<string, KeyNode> = {
  "Trigger": {
   "tag": "type",
   "variants": {
+   "zone": {
+    "ref": "ZoneTrigger"
+   },
    "call": {
     "ref": "CallTrigger"
    },
@@ -545,6 +578,20 @@ export const DEFS: Record<string, KeyNode> = {
    },
    "reachable": {
     "ref": "ReachableTrigger"
+   }
+  }
+ },
+ "ZoneTrigger": {
+  "keys": {
+   "type": null,
+   "person": null,
+   "zone": null,
+   "event": null,
+   "distance": {
+    "keys": {
+     "above": null,
+     "below": null
+    }
    }
   }
  },
@@ -1012,6 +1059,19 @@ export const DEFS: Record<string, KeyNode> = {
    },
    "away": {
     "items": null
+   },
+   "zone": {
+    "values": {
+     "items": null
+    }
+   },
+   "distance": {
+    "values": {
+     "keys": {
+      "above": null,
+      "below": null
+     }
+    }
    },
    "grid": null,
    "price": {

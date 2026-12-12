@@ -30,6 +30,9 @@ export interface ActionContext {
   state?(iface: string, ga: string): unknown;
   /** Presence of a person (for if.home / if.away); undefined when unknown. */
   home?(person: string): boolean | undefined;
+  /** OwnTracks: zones the person is in now (if.zone) / m from home (if.distance); undefined when unknown. */
+  zones?(person: string): string[] | undefined;
+  distance?(person: string): number | undefined;
   /** Grid monitor state (for if.grid); undefined without a grid monitor. */
   grid?(): "up" | "unstable" | "down" | undefined;
   /** Known electricity price slots (for price triggers and if.price); undefined without `prices`. */

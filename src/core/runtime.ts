@@ -25,6 +25,7 @@ import { RssFeed } from "../feeds/rss";
 import { DepartureFeed } from "../feeds/departures";
 import { OnvifFeed } from "../integrations/onvif";
 import { CallMonitor } from "../integrations/callmonitor";
+import { OwnTracks } from "../integrations/owntracks";
 import type { Variables } from "./variables";
 import type { History } from "./history";
 import { historyKey, historyValue } from "../operators/history";
@@ -39,6 +40,7 @@ export interface Runtime {
   engine: RuleEngine;
   pollers: Pollers;
   presence?: Presence;
+  owntracks?: OwnTracks;
   grid?: GridMonitor;
   prices?: PriceFeed;
   weather?: WeatherFeed;
@@ -97,7 +99,12 @@ export function mqttTopics(cfg: Config): string[] {
     return [];
   };
   const seenTopics = cfg.rules.flatMap((r) => (r.enabled === false ? [] : [...conditionBlocks(r.if)].flatMap((c) => (c.seen ?? []).flatMap((s) => (s.topic ? [s.topic] : [])))));
-  return [...new Set([...cfg.rules.flatMap(topics), ...seenTopics, ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : []), ...Object.values(cfg.appliances ?? {}).flatMap((a) => (a.mqtt ? [a.mqtt.topic] : []))])];
+  return [...new Set([...cfg.rules.flatMap(topics), ...seenTopics, ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : []), ...Object.values(cfg.appliances ?? {}).flatMap((a) => (a.mqtt ? [a.mqtt.topic] : [])), ...ownTracksTopics(cfg)])];
+}
+
+/** OwnTracks topics: subscribed, but their payloads (locations) are never logged. */
+export function ownTracksTopics(cfg: Config): string[] {
+  return cfg.presence?.owntracks ? [`${cfg.presence.owntracks.topic ?? "owntracks"}/#`] : [];
 }
 
 /** GAs to read after each connect, per interface: if.state, `since` meters and grid checks need their value early. */
@@ -152,6 +159,10 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   };
 
   const presence = keepOrMake(prev?.presence, !!cfg.presence, same("presence"), () => new Presence(cfg.presence!));
+  // OwnTracks feeds presence: a new presence (config changed) or another home location means a new one
+  const owntracks = keepOrMake(prev?.owntracks, !!cfg.presence?.owntracks, presence === prev?.presence && same("location"), () =>
+    new OwnTracks(cfg.presence!.owntracks!, cfg.location, presence, (ev) => void shared.current().onZone(ev)),
+  );
   const grid = keepOrMake(prev?.grid, !!cfg.grid, same("grid"), () =>
     new GridMonitor(cfg.grid!, (ev) => void shared.current().onGrid(ev), {
       state: (iface, ga) => hub.stateAt(iface ?? hub.defaultInterface, ga),
@@ -228,6 +239,8 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     },
     state: (iface, ga) => hub.state(iface, ga),
     home: (person) => presence?.isHome(person),
+    zones: (person) => owntracks?.zonesFor(person),
+    distance: (person) => owntracks?.distanceFor(person),
     grid: () => grid?.state,
     prices: () => prices?.slots,
     weather: (field) => weather?.values[field],
@@ -276,5 +289,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, baselines, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, baselines, fresh };
 }

@@ -8,7 +8,7 @@ import type { AircraftFeed } from "../feeds/aircraft";
 import type { Rule } from "./config";
 
 export const SIMULATE_HELP =
-  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "call": "ring", "caller": "0301234567", "callee": "0309876543" }, { "onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start" }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "appliance": "washer", "event": "done" }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
+  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "call": "ring", "caller": "0301234567", "callee": "0309876543" }, { "zone": "home", "person": "anna", "event": "enter" }, { "person": "anna", "distance": 8000 }, { "onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start" }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "appliance": "washer", "event": "done" }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
 
 export interface SimulateDeps {
   engine: RuleEngine; // the live engine; it is copied, never changed
@@ -64,6 +64,18 @@ export async function simulate(body: any, deps: SimulateDeps, rules?: Rule[]): P
       caller: typeof b.caller === "string" ? b.caller : "",
       callee: typeof b.callee === "string" ? b.callee : "",
       ...(b.call === "disconnect" && { duration: typeof b.duration === "number" ? b.duration : 0, answered: b.answered === true }),
+    });
+  else if (typeof b?.person === "string" && (typeof b.zone === "string" || typeof b.distance === "number"))
+    run = e.onZone({
+      kind: "zone",
+      person: b.person,
+      event: typeof b.zone === "string" ? (b.event === "leave" ? "leave" : "enter") : "move",
+      zone: typeof b.zone === "string" ? b.zone : "",
+      ...(typeof b.distance === "number" && { distance: b.distance }),
+      ...(typeof b.speed === "number" && { speed: b.speed }),
+      ...(typeof b.battery === "number" && { battery: b.battery }),
+      device: "simulated",
+      via: "location",
     });
   else if (typeof b?.webhook === "string") run = e.onWebhook(b.webhook, b.body, b.query && typeof b.query === "object" ? b.query : {});
   else if (typeof b?.rss === "string" && Array.isArray(b.items))

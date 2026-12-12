@@ -9,7 +9,8 @@
 // - routers (presence.routers, src/integrations/routers.ts): polled, their list of connected devices is a sighting.
 //   A failing router's last list still counts for keepFor; after that its devices age out (onFail: away) or
 //   everyone counts as home (onFail: home).
-// Push sources (e.g. a geofence app) call `report(source, [{ person }])` whenever they know someone is here.
+// Push sources (e.g. a geofence app) call `report(source, [{ person }])` whenever they know someone is here, and
+// `forget(person, source)` when they know the person left (see there).
 
 import { createSocket } from "node:dgram";
 import { readFile } from "node:fs/promises";
@@ -108,7 +109,8 @@ export class Presence {
   private ips = new Map<string, string>(); // mac -> last known IP
   private names = new Map<string, string>(); // mac -> name the router knows it by
   private via = new Map<string, string>(); // mac -> source that saw it last
-  private personSeen = new Map<string, number>(); // person -> last direct sighting
+  private personSeen = new Map<string, Map<string, { at: number; until: number }>>(); // person -> source -> direct sighting
+  private noGrace = new Set<string>(); // people without devices whose source said they left: no start grace
   private started: number;
   private lastSweep = -Infinity;
   private failing = false;
@@ -126,7 +128,8 @@ export class Presence {
     this.people = Object.entries(cfg.people).map(([name, devs]) => [name, devs.map(deviceKey)]);
     this.awayAfter = parseDuration(cfg.awayAfter ?? "10m")!;
     this.started = io.now(); // everyone counts as home for awayAfter after start: no alerts on a restart
-    this.arp = cfg.arp ?? !cfg.routers;
+    // people without MACs (OwnTracks only) need no ARP
+    this.arp = cfg.arp ?? (!cfg.routers && this.macs().length > 0);
     this.routers = Object.entries(cfg.routers ?? {}).map(([name, c]) => ({
       name,
       cfg: c,
@@ -150,24 +153,36 @@ export class Presence {
     return now - (this.seen.get(mac) ?? this.started) < this.awayAfter;
   }
 
-  /** true while any of the person's devices was seen within awayAfter. Nothing seen (a table that can't be read, a dead router) means away: fail-safe for alarms. */
+  /**
+   * true while any of the person's devices was seen within awayAfter, or a source reported the person directly
+   * (and that hasn't run out, unless that source called forget()). Nothing seen (a table
+   * that can't be read, a dead router) means away: fail-safe for alarms.
+   */
   isHome(person: string): boolean | undefined {
     const macs = this.people.find(([n]) => n === person)?.[1];
     if (!macs) return undefined;
     const now = this.io.now();
-    const direct = this.personSeen.get(person);
-    return macs.some((m) => this.here(m, now)) || (direct !== undefined && now - direct < this.awayAfter);
+    const recent = (at: number) => now - at < this.awayAfter;
+    if (macs.some((m) => recent(this.seen.get(m) ?? this.started))) return true;
+    if (!macs.length && !this.noGrace.has(person) && recent(this.started)) return true; // no devices (OwnTracks only): the same grace after a start
+    for (const s of this.personSeen.get(person)?.values() ?? []) if (now < s.until) return true;
+    return false;
   }
 
   /**
    * A source saw these devices / people now. Unknown MACs and people are ignored. The extension point for new
    * sources: pollers like the routers call it every round, push sources whenever they hear something.
+   * `keep`: a person sighting counts this long instead of awayAfter (a geofence that only speaks on changes).
    */
-  report(source: string, sightings: Sighting[], now = this.io.now()) {
+  report(source: string, sightings: Sighting[], now = this.io.now(), keep = this.awayAfter) {
     const wanted = new Set(this.keys());
     const people = new Set(this.people.map(([n]) => n));
     for (const s of sightings) {
-      if (s.person !== undefined && people.has(s.person)) this.personSeen.set(s.person, now);
+      if (s.person !== undefined && people.has(s.person)) {
+        let bySource = this.personSeen.get(s.person);
+        if (!bySource) this.personSeen.set(s.person, (bySource = new Map()));
+        bySource.set(source, { at: now, until: now + keep });
+      }
       const keys: string[] = [];
       if (s.mac !== undefined) {
         try {
@@ -185,6 +200,17 @@ export class Presence {
         if (s.name) this.names.set(key, s.name);
       }
     }
+  }
+
+  /**
+   * A source knows the person left (a geofence: outside the home zone): only that source's own report stops
+   * counting. Other sources (Wi-Fi, routers, ARP) age out normally, so the person is away once the last of them
+   * is older than awayAfter (a device still seen keeps them home). A person without devices has no other source, so
+   * the grace after a start ends for them too. So "away" takes up to awayAfter.
+   */
+  forget(person: string, source: string, _now = this.io.now()) {
+    this.personSeen.get(person)?.delete(source);
+    if (this.people.some(([n, d]) => n === person && !d.length)) this.noGrace.add(person); // nobody else could have seen them
   }
 
   async scan() {
