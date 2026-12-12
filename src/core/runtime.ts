@@ -27,6 +27,7 @@ import { OnvifFeed } from "../integrations/onvif";
 import type { Variables } from "./variables";
 import type { History } from "./history";
 import { historyKey, historyValue } from "../operators/history";
+import { Baselines } from "../operators/anomaly";
 import { PowerLimit } from "../monitors/powerlimit";
 import { Appliances } from "../monitors/appliance";
 import { log } from "./log";
@@ -55,6 +56,8 @@ export interface Runtime {
   departures?: DepartureFeed;
   onvif?: OnvifFeed;
   powerLimit?: PowerLimit;
+  /** Learned usual values for anomaly rules (relearned daily from the history): kept across reloads. */
+  baselines: Baselines;
   appliances?: Appliances;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
@@ -202,6 +205,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
+  const baselines = prev?.baselines ?? new Baselines(parseDuration);
   // appliances: a changed config builds a new set, but unchanged appliances keep their state (a run, a done waiting)
   const appliances = keepOrMake(prev?.appliances, !!cfg.appliances, same("appliances", "groupAddresses"), () => {
     const a = new Appliances(cfg.appliances!, (ev) => void shared.current().onAppliance(ev), undefined, (ga) => cfg.groupAddresses?.[ga]?.dpt);
@@ -249,6 +253,10 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
       const key = shared.history && historyKey(c, cfg.groupAddresses);
       return key ? historyValue(shared.history!, key, c, now.getTime(), parseDuration) : undefined;
     },
+    anomaly: (s, now) => {
+      const key = shared.history && historyKey(s, cfg.groupAddresses);
+      return key ? baselines.reading(shared.history!, key, s, now) : undefined;
+    },
     dryRun: cfg.dryRun === true,
   };
 
@@ -264,5 +272,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, powerLimit, appliances, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, powerLimit, appliances, baselines, fresh };
 }

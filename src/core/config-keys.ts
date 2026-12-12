@@ -420,6 +420,9 @@ export const DEFS: Record<string, KeyNode> = {
  "Trigger": {
   "tag": "type",
   "variants": {
+   "anomaly": {
+    "ref": "AnomalyTrigger"
+   },
    "appliance": {
     "ref": "ApplianceTrigger"
    },
@@ -513,6 +516,30 @@ export const DEFS: Record<string, KeyNode> = {
    "reachable": {
     "ref": "ReachableTrigger"
    }
+  }
+ },
+ "AnomalyTrigger": {
+  "keys": {
+   "type": null,
+   "for": null,
+   "event": null,
+   "immediate": null,
+   "direction": null,
+   "sigma": null,
+   "factor": null,
+   "min": null,
+   "window": null,
+   "learn": null,
+   "samples": null,
+   "weekend": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
   }
  },
  "ApplianceTrigger": {
@@ -1061,6 +1088,11 @@ export const DEFS: Record<string, KeyNode> = {
      "ref": "HistoryCondition"
     }
    },
+   "anomaly": {
+    "items": {
+     "ref": "AnomalySpec"
+    }
+   },
    "any": {
     "items": {
      "ref": "Conditions"
@@ -1146,6 +1178,26 @@ export const DEFS: Record<string, KeyNode> = {
    "change": null,
    "above": null,
    "below": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
+  }
+ },
+ "AnomalySpec": {
+  "keys": {
+   "direction": null,
+   "sigma": null,
+   "factor": null,
+   "min": null,
+   "window": null,
+   "learn": null,
+   "samples": null,
+   "weekend": null,
    "ga": null,
    "weather": null,
    "space": null,

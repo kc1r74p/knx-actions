@@ -102,6 +102,11 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   `if.history`, reached through `ActionContext.history`). Errors never throw: logged once, `history_errors_total`.
   Statements are prepared and finalized by hand (`Database.transaction()`/`query()` keep the file locked on Windows).
   `GET /history` in index.ts.
+- `src/operators/anomaly.ts` – `anomaly` trigger / `if.anomaly`: `learnModel()` (per local hour, optionally weekday/weekend:
+  median + 1.4826 x MAD of time-weighted `window` pieces of the last `learn` days, today left out), `isAnomalous()`
+  (direction, sigma/factor, `min` floor, armed after `samples` days). `Baselines` caches models per key+settings and
+  relearns once a day (in memory, `Runtime.baselines`, kept across reloads) → `ActionContext.anomaly`.
+  `RuleEngine.anomalyHits()` in `onTick` (first check = baseline, `for`, start/end, `anomalies_total`).
 - `src/monitors/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT
   before the engine; `RuleEngine.onLimit()` (start/end cancel each other), `if.limited`. No EEBus (SHIP needs client certs).
 - `src/monitors/appliance.ts` – `Appliances` (top-level `appliances`): washer/dryer/dishwasher from power draw (ga, mqtt, modbus/http

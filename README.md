@@ -199,6 +199,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Recent events](#recent-events-fired-seen): `if.seen` (motion within 10 minutes), `if.fired` (a rule ran recently)
 - [House mode (variables)](#house-mode-variables): `variables`, `set` action, `if.variable`, `variable` trigger (home, away, vacation, party, sleep)
 - [History](#history-recorded-values): `history` records values over time (SQLite), `if.history` (average of the last 24 h, warmer than yesterday)
+- [Anomalies and leaks](#anomalies-and-leaks): `anomaly` trigger and `if.anomaly` (learned usual value per hour: power draw much higher than usual), water running at night
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
 - [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
@@ -377,8 +378,9 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` aggregate | `gas` (2+), `interface`, `fn`: `min` | `max` | `avg` | `sum` | `count` (+ `match`), `value` / `above` / `below`, `for`. See [Aggregates](#aggregates-several-gas). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
+| `when` anomaly | A recorded source (`ga`, `weather`, `space`, `ups` + `field`, `water`, `stock`, `poll`), `direction` (`above`, default, \| `below` \| `both`), `sigma` (default 3) and/or `factor`, `min` (smallest deviation), `window` (`15m`), `learn` (`14d`), `samples` (days before it arms, 7), `weekend` (learn weekends apart), `for`, `event`: `start` (default) \| `end`, `immediate` (fire at once if already unusual at start/reload). Needs `history`. See [Anomalies and leaks](#anomalies-and-leaks). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `history: [{ga | weather | space | ups | water | stock | poll, field?, window?, stat?, ago?, change?, above? | below?}]` ([history](#history-recorded-values)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `history: [{ga | weather | space | ups | water | stock | poll, field?, window?, stat?, ago?, change?, above? | below?}]` ([history](#history-recorded-values)), `anomaly: [{source, direction?, sigma?, factor?, min?, window?, learn?, samples?, weekend?}]` ([anomalies](#anomalies-and-leaks)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
@@ -415,7 +417,7 @@ Actions default to the interface the telegram came from (MQTT and schedules: the
 Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
 telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
 http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}` (`{{sunspec}}` instead of `{{register}}` with SunSpec), grid triggers `{{event}} {{from}} {{reason}} {{downFor}} {{since}}`,
-and `increase` triggers add `{{increase}} {{baseline}}`.
+`increase` triggers add `{{increase}} {{baseline}}`, and anomaly triggers have `{{value}} {{expected}} {{deviation}} {{sigmas}} {{days}} {{source}} {{event}}` ([anomalies](#anomalies-and-leaks)).
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
 as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
 
@@ -805,6 +807,83 @@ rules:
 - `history.token` (at least 16 characters, e.g. `"${HISTORY_TOKEN}"`) protects `/history`: send
   `Authorization: Bearer <token>` or `?token=`; without it the answer is 401. `/status.history` then shows only the
   row count (no keys or path). Off by default, like the rest of the unauthenticated endpoints.
+
+### Anomalies and leaks
+
+With [history](#history-recorded-values) on, knx-actions learns what is **usual** for a value at each hour of the
+day, and an `anomaly` trigger fires when the value is far from it: the house draws 3 kW at 3 am where it usually
+draws 200 W, the heat pump runs at noon on a warm day, the water meter turns at night.
+
+```yaml
+history:
+  record:
+    - { ga: House power }        # W
+    - { ga: Water flow }         # l/min
+    - { ga: Heating pump }       # on/off, recorded as 1/0
+
+rules:
+  - name: Power draw much higher than usual -> notify
+    when: { type: anomaly, ga: House power, sigma: 4, min: 500, for: 15m, immediate: true }   # immediate: also if already unusual after a restart
+    cooldown: 2h
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Power {{value}} W, usual {{expected}} W at this hour" }
+
+  - name: Heating running unusually long -> notify
+    # share of the last 3 hours the pump was on, against the usual share at this hour (weekends apart)
+    when: { type: anomaly, ga: Heating pump, window: 3h, factor: 1.5, min: 0.25, weekend: true, learn: 28d }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Heating on {{value}} of the time, usual {{expected}}" }
+```
+
+How it learns: for each of the last `learn` days (default `14d`, not today) and each hour of the day, the
+time-weighted average over `window`-long pieces of that hour (a `15m` window gives four pieces per hour and
+day). Per hour the usual value is the median of those pieces and the spread is a robust standard deviation
+(1.4826 × the median absolute deviation), so one earlier leak or party in the learning days barely moves it.
+The current value is the average over the last `window`, compared with the hour it is in. Booleans count as
+1/0, so the average is the share of the time on. Learning happens once a day from the history store (kept in
+memory, nothing extra on disk); a restart or reload relearns.
+
+| `anomaly` field | Meaning |
+| --- | --- |
+| source | One of `ga`, `weather`, `space`, `ups` + `field`, `water` (+ `field`), `stock` (+ `field`), `poll` (a rule name), as in `history.record`. It must be recorded. |
+| `direction` | `above` (default): higher than usual; `below`: lower; `both`. |
+| `sigma` | At least this many spreads away from the usual value. Default 3 when `factor` isn't set. |
+| `factor` | Above: value ≥ usual × factor; below: value ≤ usual / factor (for positive values). With `sigma` too, both must hold. |
+| `min` | The deviation must be at least this much, in the value's unit: no alarm for 5 W over a usual 1 W, or for a flow when the usual value is exactly 0 and a sensor reports noise. |
+| `window` | The current value = average over this long, `1m`-`24h`, default `15m`. Longer = calmer. |
+| `learn` | Learn from this many past days, default `14d`; at most `history.retention`. |
+| `samples` | Days with data an hour needs before it arms, default 7 (4 with `weekend: true`). While an hour is learning, nothing there is unusual (the trace says `learning: n day(s)`). |
+| `weekend` | `true`: learn Saturdays/Sundays and weekdays apart (needs about 4 weeks of `learn` for 7 weekend days). |
+| `for` (trigger) | The anomaly must last this long (checked every minute). |
+| `event` (trigger) | `start` (default): fires once per anomaly; `end`: when it is back to normal after a start. |
+| `immediate` (trigger) | `true`: an anomaly already going on at the first check (start or reload) fires right away (after `for`) instead of being the baseline. Default `false`. Use it for leak alerts, where a restart must not hide a running leak. |
+
+- Checked every minute. Like other triggers, the first check after a start or reload is the baseline: an
+  anomaly already going on then fires only after the value was normal again (with `immediate: true` it fires
+  right away, after `for`).
+- `if.anomaly: [{ ga: House power, sigma: 3 }]` holds while the value is unusual now (same fields, without
+  `for` and `event`), e.g. on a schedule or a telegram trigger.
+- Every anomaly a trigger detects (after its `for`) counts in `knx_actions_anomalies_total{rule}`, also when
+  conditions or a cooldown stop the rule.
+- A usual value that never varies (always 0 at night) has no spread: then any deviation counts, so set `min`.
+
+**Water running at night (no learning needed).** "Flow above 0 for 30 minutes between 01:00 and 05:00" is
+better written with `if.history` than with `for`: a telegram trigger with `for: 30m` fires once, 30 minutes
+after the flow started, so a leak that started at 22:00 fires at 22:30, outside `between`, and never again. A
+schedule that looks back at the recorded minimum catches it at 01:00 too:
+
+```yaml
+  - name: Water running at night -> close the main valve
+    when: { type: schedule, every: 5m }
+    if:
+      between: ["01:00", "05:00"]
+      history:
+        - { ga: Water flow, window: 30m, stat: min, above: 0 }   # never 0 in the last 30 minutes
+    cooldown: 4h
+    then:
+      - { action: write, ga: 5/0/1, value: false }
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Water ran for 30 minutes at night: main valve closed" }
+```
 
 ### Energy counters and durations
 
@@ -3594,6 +3673,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_history_writes_total` | `result` | values written to the [history](#history-recorded-values), `result="ok"\|"error"` |
 | `knx_actions_history_errors_total` | `op` | history store failures, `op="open"\|"write"\|"read"\|"prune"` |
 | `knx_actions_history_rows` | | gauge, rows in the history store (only with `history`) |
+| `knx_actions_anomalies_total` | `rule` | anomalies detected by [anomaly](#anomalies-and-leaks) triggers (after their `for`) |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_update_available` | `current`, `latest` | gauge, 1 when a newer release exists ([update check](#security-and-updates)) |
 | `knx_actions_start_time_seconds` | | gauge |

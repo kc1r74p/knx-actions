@@ -418,6 +418,49 @@
           ]
         }
       },
+      "r1p3": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Anomalies",
+            "description": "Anomalies detected by anomaly triggers (after their for)"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (rule) (increase(knx_actions_anomalies_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{rule}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
       "r2p0": {
         "kind": "Panel",
         "spec": {
@@ -1560,28 +1603,37 @@
             {
               "x": 0,
               "y": 0,
-              "width": 8,
+              "width": 6,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r1p0"
               }
             },
             {
-              "x": 8,
+              "x": 6,
               "y": 0,
-              "width": 8,
+              "width": 6,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r1p1"
               }
             },
             {
-              "x": 16,
+              "x": 12,
               "y": 0,
-              "width": 8,
+              "width": 6,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r1p2"
+              }
+            },
+            {
+              "x": 18,
+              "y": 0,
+              "width": 6,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r1p3"
               }
             }
           ]
