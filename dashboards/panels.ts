@@ -117,6 +117,7 @@ export const rows: Row[] = [
         ],
       },
       { title: "Phone calls", kind: "timeseries", queries: [{ expr: inc("calls_total", "event"), legend: "{{event}}" }] },
+      { title: "OwnTracks messages", kind: "timeseries", queries: [{ expr: inc("owntracks_messages_total", "result"), legend: "{{result}}" }] },
       {
         title: "Grid events",
         kind: "timeseries",

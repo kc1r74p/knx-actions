@@ -73,6 +73,20 @@ presence:
   #   travel: { type: glinet, host: 192.168.8.1, password: "${GLINET_PASSWORD}" }
   #   ap: { type: openwrt, host: 192.168.1.2, password: "${OPENWRT_PASSWORD}" }                   # Wi-Fi clients only
   #   fw: { type: opnsense, host: 192.168.1.1, apiKey: "${OPNSENSE_KEY}", apiSecret: "${OPNSENSE_SECRET}", onFail: home }
+  # OwnTracks app (geofencing): the phone reports its location over MQTT (owntracks/<user>/<device>, needs the
+  # top-level mqtt) or HTTP (POST /owntracks, Basic auth). Inside the home zone = home; leaving it = away at once
+  # (unless Wi-Fi/routers see the phone again). Enables "zone" triggers, if.zone and if.distance. Coordinates are
+  # never logged and not on /status unless coordinates: true. A person may then have [] MACs (OwnTracks only).
+  owntracks:
+    users: { anna: anna, "ben/phone": ben }          # OwnTracks user (or user/device) -> person
+    # topic: owntracks                              # MQTT base topic (the app's default)
+    # http: { anna: "${OWNTRACKS_ANNA}" }            # HTTP mode: user -> password (at least 12 characters)
+    zones:
+      home: { radius: 150 }                         # center: top-level location; radius in m (default 100)
+      work: { latitude: 52.50, longitude: 13.30, radius: 300 }
+    # maxAccuracy: 200                              # m; less accurate fixes are ignored
+    # keepFor: 1d                                   # a fix inside home counts this long without a new one
+    # coordinates: false                            # true: /status shows the last latitude/longitude
   people:
     anna: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]   # phone, watch
     ben:  ["aa:bb:cc:dd:ee:03"]
@@ -665,6 +679,18 @@ rules:
     when: { type: call, event: disconnect, answered: false }   # from/to: "0301234567", "0171*", anonymous
     then:
       - { action: webhook, url: *ntfy, body: "Missed call from {{caller}}" }
+
+  # OwnTracks (presence.owntracks): zone: home|work|<app region> + event: enter|leave, or
+  # distance: { below/above: m from home } (fires on entering the range). {{person}} {{zone}} {{distance}} {{speed}} {{battery}}
+  - name: Anna 10 km away and approaching - push
+    when: { type: zone, person: anna, distance: { below: 10000 } }
+    then:
+      - { action: webhook, url: *ntfy, body: "{{person}} is {{distance}} m away, heating up" }
+  - name: Arrival after sunset - hall light
+    when: { type: zone, zone: home, event: enter }   # person: optional, default anyone
+    if: { between: [sunset, sunrise] }              # also if.zone: { anna: work }, if.distance: { ben: { above: 2000 } }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
 
   - name: New Bun release - push
     when: { type: rss, feed: bun }                      # match: "text" to filter by title/summary

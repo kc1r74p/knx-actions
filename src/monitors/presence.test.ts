@@ -190,6 +190,45 @@ describe("Presence with routers", () => {
     io.t = 30 * MIN;
     expect(p.isHome("ben")).toBe(false);
   });
+
+  test("report() with keep: a person sighting counts that long instead of awayAfter", () => {
+    const { io, p } = setup({ fritz: {} });
+    io.t = 20 * MIN;
+    p.report("owntracks", [{ person: "ben" }], io.t, 60 * MIN);
+    io.t = 79 * MIN;
+    expect(p.isHome("ben")).toBe(true);
+    io.t = 81 * MIN;
+    expect(p.isHome("ben")).toBe(false);
+  });
+
+  test("forget(): away at once, earlier sightings of every source end; a later sighting counts again", async () => {
+    const io = fake();
+    const p = new Presence({ awayAfter: "10m", people: { anna: ["aa:bb:cc:dd:ee:01"], ben: [] } }, io);
+    expect([p.isHome("anna"), p.isHome("ben")]).toEqual([true, true]); // the grace after a start, also without devices
+    io.table.set("aa:bb:cc:dd:ee:01", "192.168.1.23");
+    io.t = 1 * MIN;
+    await p.scan(); // phone on the Wi-Fi
+    p.report("owntracks", [{ person: "anna" }], io.t, 24 * 60 * MIN);
+    io.t = 2 * MIN;
+    p.forget("anna", "owntracks");
+    p.forget("ben", "owntracks");
+    p.forget("nobody", "owntracks"); // unknown: ignored
+    expect([p.isHome("anna"), p.isHome("ben")]).toEqual([false, false]); // without waiting for awayAfter
+    expect(p.status().anna).toMatchObject({ home: false, leftVia: "owntracks" });
+    io.t = 2 * MIN + 15_000;
+    await p.scan(); // the phone still answers: another source sees her again
+    expect(p.isHome("anna")).toBe(true);
+    p.report("owntracks", [{ person: "ben" }]);
+    expect(p.isHome("ben")).toBe(true);
+  });
+
+  test("ARP is off by default when nobody has a MAC (OwnTracks only)", () => {
+    const io = fake();
+    const arp = (c: object) => (new Presence({ people: { ben: [] }, ...c }, io) as unknown as { arp: boolean }).arp;
+    expect(arp({})).toBe(false);
+    expect(arp({ people: { anna: ["aa:bb:cc:dd:ee:01"], ben: [] } })).toBe(true);
+    expect(arp({ arp: true })).toBe(true);
+  });
 });
 
 describe("if.home / if.away", () => {

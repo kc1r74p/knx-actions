@@ -420,6 +420,18 @@ export interface OnvifTrigger {
   event?: "start" | "end"; // default start
 }
 
+/**
+ * OwnTracks (presence.owntracks): a person enters or leaves a zone (from the zones in the config, or a region
+ * defined in the app), or their distance from home enters a range (edge, like value triggers).
+ */
+export interface ZoneTrigger {
+  type: "zone";
+  person?: string; // default: anyone
+  zone?: string; // with event
+  event?: "enter" | "leave"; // default enter
+  distance?: { above?: number; below?: number }; // m from home, instead of zone
+}
+
 /** A phone call on a FRITZ!Box (top-level callMonitor): ring (incoming), call (outgoing), connect, disconnect. */
 export interface CallTrigger {
   type: "call";
@@ -436,6 +448,7 @@ export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "f
 export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
 
 export type Trigger =
+  | ZoneTrigger
   | CallTrigger
   | OnvifTrigger
   | WebhookTrigger
@@ -492,6 +505,8 @@ export interface Conditions {
   state?: StateCondition[];
   home?: string[]; // presence: at least one of these people is home
   away?: string[]; // presence: all of these people are away
+  zone?: Record<string, string | string[]>; // OwnTracks: person -> zone(s) they are in now (any of them)
+  distance?: Record<string, { above?: number; below?: number }>; // OwnTracks: person -> m from home
   grid?: "up" | "unstable" | "down"; // state of the grid monitor
   price?: { below?: number; above?: number }; // current electricity price (top-level `prices`)
   weather?: WeatherCondition[]; // values from the weather feed (top-level `weather`)
@@ -713,7 +728,30 @@ export interface PresenceConfig {
   awayAfter?: string; // default "10m"
   arp?: boolean; // ARP probing; default true without routers, false with
   routers?: Record<string, RouterConfig>;
-  people: Record<string, string[]>; // name -> MACs of the devices they carry (phones, watches, ...)
+  owntracks?: OwnTracksConfig;
+  people: Record<string, string[]>; // name -> MACs of the devices they carry (phones, watches, ...); [] with owntracks only
+}
+
+/**
+ * OwnTracks (presence.owntracks): the app reports the phone's location over MQTT (owntracks/<user>/<device>) or
+ * HTTP (POST /owntracks). Inside the home zone counts as home, leaving it as away at once; zone triggers and
+ * if.zone / if.distance use the zones.
+ */
+export interface OwnTracksConfig {
+  users: Record<string, string>; // OwnTracks user ("anna") or user/device ("anna/phone") -> person in presence.people
+  topic?: string; // MQTT base topic, default "owntracks" (used when top-level mqtt is set)
+  http?: Record<string, string>; // HTTP mode: user -> password (Basic auth) for POST /owntracks; use ${VAR}
+  maxAccuracy?: number; // m, default 200: fixes less accurate than this are ignored
+  keepFor?: string; // a fix inside home counts this long without a newer message, default "1d"
+  zones?: Record<string, OwnTracksZone>; // "home" is always there (default: location, radius 100)
+  coordinates?: boolean; // /status shows latitude/longitude of the last fix; default false (privacy)
+}
+
+/** A circle; home defaults to the top-level location. */
+export interface OwnTracksZone {
+  latitude?: number;
+  longitude?: number;
+  radius?: number; // m, default 100
 }
 
 export const ROUTER_TYPES = ["fritzbox", "glinet", "unifi", "openwrt", "pfsense", "opnsense"] as const;
@@ -1201,6 +1239,50 @@ function checkRouter(where: string, r: RouterConfig | undefined, awayAfter: numb
   if (r.onFail !== undefined && r.onFail !== "away" && r.onFail !== "home") err(`${where}.onFail must be away or home`);
 }
 
+/** presence.owntracks: users map to known people, a transport (MQTT or HTTP), zones with a center and radius. */
+function checkOwnTracks(cfg: Config, people: Set<string>, err: (m: string) => void) {
+  const o = cfg.presence!.owntracks!;
+  const w = "presence.owntracks";
+  if (!o || typeof o !== "object" || Array.isArray(o)) return err(`${w} must be a mapping like { users: { anna: anna } }`);
+  if (!o.users || typeof o.users !== "object" || Array.isArray(o.users) || !Object.keys(o.users).length)
+    err(`${w}.users needs at least one OwnTracks user, like { anna: anna } or { "anna/phone": anna } (user[/device] -> person)`);
+  else
+    for (const [u, person] of Object.entries(o.users)) {
+      if (!/^[^/\s+#]+(\/[^/\s+#]+)?$/.test(u)) err(`${w}.users: "${u}" must be an OwnTracks user or user/device, like anna or anna/phone`);
+      if (typeof person !== "string" || !people.has(person)) err(`${w}.users.${u}: unknown person "${String(person)}" (not in presence.people)`);
+    }
+  if (o.topic !== undefined && !(typeof o.topic === "string" && /^[^+#\s]+$/.test(o.topic) && !o.topic.endsWith("/")))
+    err(`${w}.topic must be an MQTT topic without wildcards, like "owntracks"`);
+  if (o.http !== undefined) {
+    if (!o.http || typeof o.http !== "object" || Array.isArray(o.http) || !Object.keys(o.http).length)
+      err(`${w}.http must map OwnTracks users to passwords, like { anna: "\${OWNTRACKS_ANNA}" }`);
+    else
+      for (const [u, pw] of Object.entries(o.http)) {
+        if (typeof pw !== "string" || pw.length < 12) err(`${w}.http.${u}: the password must be text of at least 12 characters; use "\${VAR}"`);
+        if (u.includes(":") || u.includes("/")) err(`${w}.http: "${u}" must be a plain user name (no ":" or "/")`);
+      }
+  }
+  if (o.http === undefined && !cfg.mqtt) err(`${w} needs the top-level "mqtt" (the app publishes to owntracks/<user>/<device>) or http (POST /owntracks)`);
+  if (o.maxAccuracy !== undefined && !(typeof o.maxAccuracy === "number" && o.maxAccuracy > 0)) err(`${w}.maxAccuracy must be a number of meters, like 200`);
+  if (o.keepFor !== undefined && !((parseDuration(o.keepFor) ?? 0) >= 60_000)) err(`${w}.keepFor must be a duration of at least 1m, like "1d"`);
+  if (o.coordinates !== undefined && typeof o.coordinates !== "boolean") err(`${w}.coordinates must be true or false`);
+  if (o.zones !== undefined && (!o.zones || typeof o.zones !== "object" || Array.isArray(o.zones))) return err(`${w}.zones must map names to { latitude, longitude, radius }`);
+  for (const [name, z] of Object.entries<OwnTracksZone>({ home: {}, ...o.zones })) {
+    const where = `${w}.zones.${name}`;
+    if (!z || typeof z !== "object" || Array.isArray(z)) {
+      err(`${where} must be a mapping like { latitude: 52.52, longitude: 13.405, radius: 150 }`);
+      continue;
+    }
+    const home = name === "home" && z.latitude === undefined && z.longitude === undefined;
+    if (home && !cfg.location) err(`${w}: the home zone needs location: { latitude, longitude } (or zones.home with latitude and longitude)`);
+    if (!home) {
+      if (typeof z.latitude !== "number" || z.latitude < -90 || z.latitude > 90) err(`${where}.latitude must be a number between -90 and 90`);
+      if (typeof z.longitude !== "number" || z.longitude < -180 || z.longitude > 180) err(`${where}.longitude must be a number between -180 and 180`);
+    }
+    if (z.radius !== undefined && !(typeof z.radius === "number" && z.radius >= 10 && z.radius <= 100_000)) err(`${where}.radius must be meters between 10 and 100000`);
+  }
+}
+
 /** A phone number filter of a call trigger: text (quoted: leading zeros), "anonymous" or a prefix with "*". */
 function checkNumbers(v: unknown): boolean {
   const list = Array.isArray(v) ? v : [v];
@@ -1262,7 +1344,8 @@ export function validate(cfg: Config): Config {
     else
       for (const [name, macs] of Object.entries(p.people)) {
         people.add(name);
-        if (!Array.isArray(macs) || !macs.length) errs.push(`presence.people.${name} must be a list of MAC addresses, like ["aa:bb:cc:dd:ee:01"]`);
+        if (!Array.isArray(macs) || (!macs.length && !p.owntracks))
+          errs.push(`presence.people.${name} must be a list of MAC addresses, like ["aa:bb:cc:dd:ee:01"]${p.owntracks ? " ([] for OwnTracks only)" : ""}`);
         else for (const m of macs) if (!isMac(m)) errs.push(`presence.people.${name}: "${m}" is not a MAC address like aa:bb:cc:dd:ee:ff`);
       }
     if (p?.arp !== undefined && typeof p.arp !== "boolean") errs.push("presence.arp must be true or false");
@@ -1270,7 +1353,8 @@ export function validate(cfg: Config): Config {
       if (!p.routers || typeof p.routers !== "object" || Array.isArray(p.routers) || !Object.keys(p.routers).length)
         errs.push('presence.routers needs at least one router, like { fritz: { type: fritzbox, host: 192.168.178.1, user: knx, password: "${FRITZ_PASSWORD}" } }');
       else for (const [name, r] of Object.entries(p.routers)) checkRouter(`presence.routers.${name}`, r, awayAfter, (m) => errs.push(m));
-    } else if (p?.arp === false) errs.push("presence.arp: false needs presence.routers (otherwise nothing sees the devices)");
+    } else if (p?.arp === false && !p.owntracks) errs.push("presence.arp: false needs presence.routers or presence.owntracks (otherwise nothing sees the devices)");
+    if (p?.owntracks !== undefined) checkOwnTracks(cfg, people, (m) => errs.push(m));
   }
 
   if (cfg.grid !== undefined) {
@@ -1860,6 +1944,24 @@ export function validate(cfg: Config): Config {
       else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of people, like [anna, ben]`);
       else for (const n of list) if (!people.has(n)) errs.push(`${where}: if.${k}: unknown person "${n}" (not in presence.people)`);
     }
+    for (const k of ["zone", "distance"] as const) {
+      const m = cond[k];
+      if (m === undefined) continue;
+      if (!cfg.presence?.owntracks) errs.push(`${where}: if.${k} needs presence.owntracks`);
+      if (!m || typeof m !== "object" || Array.isArray(m) || !Object.keys(m).length) {
+        errs.push(`${where}: if.${k} must map people to ${k === "zone" ? "a zone, like { anna: home }" : "a range in meters, like { anna: { below: 2000 } }"}`);
+        continue;
+      }
+      for (const [n, v] of Object.entries(m)) {
+        if (cfg.presence?.owntracks && !people.has(n)) errs.push(`${where}: if.${k}: unknown person "${n}" (not in presence.people)`);
+        if (k === "zone") {
+          const list = Array.isArray(v) ? v : [v];
+          if (!list.length || !list.every((z) => typeof z === "string" && z.trim())) errs.push(`${where}: if.zone.${n} must be a zone name or a list of them`);
+        } else if (!v || typeof v !== "object" || Array.isArray(v) || ((v as { above?: number }).above === undefined && (v as { below?: number }).below === undefined))
+          errs.push(`${where}: if.distance.${n} needs above or below (meters)`);
+        else checkMatch(v as { above?: number; below?: number }, `if.distance.${n}`, (msg) => errs.push(`${where}: ${msg}`));
+      }
+    }
     if (cond.between && !(Array.isArray(cond.between) && cond.between.length === 2))
       errs.push(`${where}: between needs exactly two times`);
     for (const t of cond.between ?? []) {
@@ -2030,6 +2132,20 @@ export function validate(cfg: Config): Config {
       if (w.query !== undefined && !(typeof w.query === "string" && w.query.trim() && w.query !== "token")) errs.push(`${where}: webhook query must be a URL parameter name like "event"`);
       if (w.path !== undefined && w.query !== undefined) errs.push(`${where}: webhook trigger takes path (body field) or query (URL parameter), not both`);
       checkMatch(w, "webhook", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "zone") {
+      const w = r.when;
+      if (!cfg.presence?.owntracks) errs.push(`${where}: zone trigger needs presence.owntracks`);
+      else if (w.person !== undefined && !people.has(w.person)) errs.push(`${where}: unknown person "${w.person}" (not in presence.people)`);
+      if ((w.zone === undefined) === (w.distance === undefined)) errs.push(`${where}: zone trigger needs zone (+ event) or distance, not both`);
+      if (w.zone !== undefined && !(typeof w.zone === "string" && w.zone.trim())) errs.push(`${where}: zone must be a zone name, like home`);
+      if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: zone event must be enter or leave`);
+      if (w.distance !== undefined) {
+        if (w.event !== undefined) errs.push(`${where}: event only works with zone (distance fires on entering its range)`);
+        if (!w.distance || typeof w.distance !== "object" || (w.distance.above === undefined && w.distance.below === undefined))
+          errs.push(`${where}: distance needs above or below (meters from home), like { below: 10000 }`);
+        else checkMatch(w.distance, "distance", (m) => errs.push(`${where}: ${m}`));
+      }
     }
     if (r.when?.type === "call") {
       const w = r.when;

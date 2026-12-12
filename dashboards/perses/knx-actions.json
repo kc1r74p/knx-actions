@@ -953,6 +953,48 @@
         "kind": "Panel",
         "spec": {
           "display": {
+            "name": "OwnTracks messages"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (result) (increase(knx_actions_owntracks_messages_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{result}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r5p3": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
             "name": "Grid events"
           },
           "plugin": {
@@ -1003,7 +1045,7 @@
           ]
         }
       },
-      "r5p3": {
+      "r5p4": {
         "kind": "Panel",
         "spec": {
           "display": {
@@ -1046,7 +1088,7 @@
           ]
         }
       },
-      "r5p4": {
+      "r5p5": {
         "kind": "Panel",
         "spec": {
           "display": {
@@ -1618,10 +1660,19 @@
             {
               "x": 16,
               "y": 0,
-              "width": 8,
+              "width": 4,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p4"
+              }
+            },
+            {
+              "x": 20,
+              "y": 0,
+              "width": 4,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r5p5"
               }
             }
           ]

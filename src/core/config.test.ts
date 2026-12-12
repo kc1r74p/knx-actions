@@ -69,7 +69,7 @@ describe("shipped examples", () => {
     const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k", PHONE_TOKEN: "0123456789abcdef", INTERCOM_TOKEN: "0123456789abcdef", FRONTDOOR_PASSWORD: "x" });
     expect(() => validate(cfg)).not.toThrow();
     const types = new Set(cfg.rules.map((r) => r.when.type));
-    expect([...types].sort()).toEqual(["aggregate", "aircraft", "busload", "calendar", "call", "departure", "earthquake", "grid", "http", "modbus", "moon", "mqtt", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook"]);
+    expect([...types].sort()).toEqual(["aggregate", "aircraft", "busload", "calendar", "call", "departure", "earthquake", "grid", "http", "modbus", "moon", "mqtt", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook", "zone"]);
   });
 });
 

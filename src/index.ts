@@ -4,7 +4,7 @@ import { loadConfig, type Config } from "./core/config";
 import { KnxHub } from "./integrations/knx";
 import { startScheduler } from "./core/engine";
 import { MqttBridge } from "./integrations/mqtt";
-import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./core/runtime";
+import { buildRuntime, mqttTopics, ownTracksTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./core/runtime";
 import { nextRun, sunPosition, sunToday } from "./operators/sun";
 import { gauge, metrics, renderMetrics } from "./core/metrics";
 import { log } from "./core/log";
@@ -13,6 +13,7 @@ import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
 import { handleWebhook } from "./core/hooks";
 import { UpdateCheck } from "./core/updates";
+import { handleOwnTracksHttp } from "./integrations/owntracks";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -37,9 +38,10 @@ log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local t
 let rt: Runtime;
 const onMqtt = (m: Parameters<Runtime["engine"]["onMqtt"]>[0]) => {
   rt.powerLimit?.onMqtt(m);
+  rt.owntracks?.onMqtt(m);
   void rt.engine.onMqtt(m);
 };
-const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics(config), onMqtt) : undefined;
+const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics(config), onMqtt, ownTracksTopics(config)) : undefined;
 const hub = new KnxHub(
   config,
   (t) => {
@@ -133,7 +135,7 @@ async function reload(why: string) {
     const next: Config = { ...cfg, interfaces: config.interfaces, mqtt: config.mqtt, http: config.http };
     hub.reconfigure(next, readOnConnectFor(next));
     variables.configure(next.variables ?? {});
-    mqtt?.setTopics(mqttTopics(next));
+    mqtt?.setTopics(mqttTopics(next), ownTracksTopics(next));
     const prev = rt;
     rt = buildRuntime(next, shared, prev);
     for (const c of rt.fresh) c.start();
@@ -174,6 +176,7 @@ const statusBody = () => ({
   state: hub.states(),
   ...(rt.presence && { presence: rt.presence.status() }),
   ...(rt.config.presence?.routers && rt.presence && { routers: rt.presence.routerStatus() }),
+  ...(rt.owntracks && { owntracks: rt.owntracks.status() }), // no coordinates unless presence.owntracks.coordinates
   ...(rt.grid && { grid: rt.grid.status() }),
   ...(rt.prices && { prices: rt.prices.status() }),
   ...(rt.weather && { weather: rt.weather.status() }),
@@ -254,6 +257,8 @@ const server = Bun.serve({
     // incoming webhooks (top-level webhooks): fire the hook's rules; POST, GET only on hooks with get: true
     "/hooks/:name": (req) =>
       handleWebhook(req, req.params.name, { config: () => rt.config, fire: (hook, body, query) => void rt.engine.onWebhook(hook, body, query) }),
+    // OwnTracks HTTP mode (presence.owntracks.http): the app posts its locations, Basic auth
+    "/owntracks": (req) => handleOwnTracksHttp(req, rt.owntracks, rt.config.presence?.owntracks),
     "/status": () => Response.json(statusBody()),
   },
   fetch: () => new Response("not found", { status: 404 }),
@@ -266,6 +271,7 @@ const shutdown = async () => {
   watcher?.close();
   rt.pollers.stop();
   rt.presence?.stop();
+  rt.owntracks?.stop();
   rt.grid?.stop();
   rt.prices?.stop();
   rt.weather?.stop();
