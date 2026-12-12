@@ -11,7 +11,7 @@ import { log } from "./core/log";
 import { Variables } from "./core/variables";
 import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
-import { handleWebhook } from "./core/hooks";
+import { handleWebhook, sameToken } from "./core/hooks";
 import { UpdateCheck } from "./core/updates";
 import { History } from "./core/history";
 
@@ -206,7 +206,7 @@ const statusBody = () => ({
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
-  ...(history && { history: history.status() }),
+  ...(history && { history: rt.config.history?.token ? { rows: history.rowCount() } : history.status() }), // with a token: count only
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
   ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
   ...(updateCheck && { release: updateCheck.status }), // not "update": that name is a dict method in Jinja (HA templates)
@@ -243,8 +243,14 @@ const mcpDeps: McpDeps = {
 };
 if (config.mcp) log.info("mcp: tools served at POST /mcp (read-only, bearer token)");
 
-function historyResponse(q: URLSearchParams): Response {
+function historyResponse(req: Request): Response {
   if (!history) return Response.json({ error: "history is not configured" }, { status: 404 });
+  const q = new URL(req.url).searchParams;
+  const want = rt.config.history?.token;
+  if (want) {
+    const got = /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? q.get("token") ?? "";
+    if (!sameToken(got, want)) return Response.json({ error: "unauthorized: send Authorization: Bearer <history.token> or ?token=" }, { status: 401, headers: { "www-authenticate": "Bearer" } });
+  }
   const key = q.get("key");
   if (!key) return Response.json(history.status());
   const window = parseDuration(q.get("window") ?? "24h");
@@ -287,7 +293,7 @@ const server = Bun.serve({
       handleWebhook(req, req.params.name, { config: () => rt.config, fire: (hook, body, query) => void rt.engine.onWebhook(hook, body, query) }),
     "/status": () => Response.json(statusBody()),
     // recorded values: /history lists the keys, /history?key=ga:1/2/3&window=24h[&bucket=1h] gives stats (+ series)
-    "/history": (req) => historyResponse(new URL(req.url).searchParams),
+    "/history": (req) => historyResponse(req),
   },
   fetch: () => new Response("not found", { status: 404 }),
 });

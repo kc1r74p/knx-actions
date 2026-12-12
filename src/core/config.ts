@@ -872,18 +872,7 @@ export interface HistoryConfig {
   retention?: string; // delete older values, default "30d"
   raw?: string; // keep every value this long, then only `bucket` averages (min/max/count kept); default: retention
   bucket?: string; // downsampling bucket, default "5m"
-}
-
-/**
- * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
- * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
- */
-/** History store (SQLite next to STATE_PATH): which values to record and how long to keep them. */
-export interface HistoryConfig {
-  record: HistorySource[]; // e.g. [{ ga: 1/2/3 }, { weather: temperature }, { poll: PV power }]
-  retention?: string; // delete older values, default "30d"
-  raw?: string; // keep every value this long, then only `bucket` averages (min/max/count kept); default: retention
-  bucket?: string; // downsampling bucket, default "5m"
+  token?: string; // protects GET /history (Bearer or ?token=); /status then shows only the row count
 }
 
 /** Daily check for a newer knx-actions release (GitHub tags feed); on unless check: false. */
@@ -892,6 +881,10 @@ export interface UpdatesConfig {
   every?: string; // default "24h", at least "1h"
 }
 
+/**
+ * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
+ * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
+ */
 export interface PowerLimitConfig {
   ga?: string; // binary input of the relay contact (must be in groupAddresses)
   interface?: string;
@@ -1555,6 +1548,7 @@ export function validate(cfg: Config): Config {
         if (ms === null || ms < min) errs.push(`history.${k} must be a duration of at least ${minText}, like "${k === "bucket" ? "5m" : k === "raw" ? "7d" : "30d"}"`);
         return ms ?? undefined;
       };
+      if (h.token !== undefined && !(typeof h.token === "string" && h.token.length >= 16)) errs.push('history.token must be a string of at least 16 characters (e.g. token: "${HISTORY_TOKEN}", generate one with: openssl rand -hex 32)');
       const retention = dur("retention", 3_600_000, "1h") ?? parseDuration("30d")!;
       const raw = dur("raw", 60_000, "1m");
       const bucket = dur("bucket", 10_000, "10s") ?? parseDuration("5m")!;

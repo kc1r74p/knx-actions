@@ -145,6 +145,7 @@ history:
   retention: 30d                        # delete older values
   raw: 7d                               # keep every value 7 days, then 5-minute averages (min/max kept)
   # bucket: 5m
+  # token: "${HISTORY_TOKEN}"            # require it (Bearer or ?token=) for GET /history
 
 # Optional: river/lake gauges for "water" triggers / if.water (level in cm).
 water:

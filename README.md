@@ -385,7 +385,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
 | `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
-| `history` | `record` (list of `{ ga }` (address or name), `{ weather }`, `{ space }`, `{ ups, field }`, `{ water, field? }`, `{ stock, field? }`, `{ poll: <rule> }`), `retention` (`30d`), `raw` (keep every value this long, then averages; default: `retention`), `bucket` (`5m`). Saved next to `STATE_PATH`. See [History](#history-recorded-values). |
+| `history` | `record` (list of `{ ga }` (address or name), `{ weather }`, `{ space }`, `{ ups, field }`, `{ water, field? }`, `{ stock, field? }`, `{ poll: <rule> }`), `retention` (`30d`), `raw` (keep every value this long, then averages; default: `retention`), `bucket` (`5m`), `token` (protects `GET /history`). Saved next to `STATE_PATH`. See [History](#history-recorded-values). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
 | `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
@@ -801,6 +801,9 @@ rules:
 - `GET /history` lists the recorded keys and the row count; `GET /history?key=ga:1/2/3&window=24h&bucket=1h` gives
   the statistics of the window and averages per bucket. Keys: `ga:1/2/3`, `weather:temperature`, `space:kp`,
   `ups:main:battery.charge`, `water:rhine:level`, `stock:dax:price`, `poll:<rule>`.
+- `history.token` (at least 16 characters, e.g. `"${HISTORY_TOKEN}"`) protects `/history`: send
+  `Authorization: Bearer <token>` or `?token=`; without it the answer is 401. `/status.history` then shows only the
+  row count (no keys or path). Off by default, like the rest of the unauthenticated endpoints.
 
 ### Anomalies and leaks
 
