@@ -64,6 +64,8 @@ export const metrics = {
   actions: reg(new Counter(`${P}_actions_total`, "Actions run, by type and result (ok|error).")),
   verify: reg(new Counter(`${P}_verify_total`, "Verified writes by outcome (confirmed|confirmed_by_read|failed).")),
   presenceScans: reg(new Counter(`${P}_presence_scans_total`, "Reads of the ARP table for presence, by result (ok|error).")),
+  routerPolls: reg(new Counter(`${P}_router_polls_total`, "Polls of presence routers by router and result (ok|error).")),
+  calls: reg(new Counter(`${P}_calls_total`, "FRITZ!Box call monitor events by event (ring|call|connect|disconnect).")),
   gridEvents: reg(new Counter(`${P}_grid_events_total`, "Grid state changes by event (down|unstable|up).")),
   gridRecoveryRestarts: reg(new Counter(`${P}_grid_recovery_restarts_total`, "Grid was recovering but a check failed or left its range before upAfter (wait restarted).")),
   modbusVerify: reg(new Counter(`${P}_modbus_verify_total`, "Modbus writes read back (verify) by result (confirmed|failed).")),

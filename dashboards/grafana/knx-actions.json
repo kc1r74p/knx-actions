@@ -1242,7 +1242,7 @@
       "gridPos": {
         "x": 0,
         "y": 42,
-        "w": 4,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1306,6 +1306,24 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
+          "expr": "max by (router) (knx_actions_router_up{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "router {{router}} answers"
+        },
+        {
+          "refId": "H",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(knx_actions_callmonitor_connected{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "call monitor connected"
+        },
+        {
+          "refId": "I",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "expr": "max by (appliance) (knx_actions_appliance_running{job=~\"$job\", instance=~\"$instance\"})",
           "legendFormat": "{{appliance}} running"
         }
@@ -1363,6 +1381,57 @@
     {
       "id": 27,
       "type": "timeseries",
+      "title": "Phone calls",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 3,
+        "y": 42,
+        "w": 3,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (event) (increase(knx_actions_calls_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{event}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
       "title": "Grid events",
       "description": "",
       "datasource": {
@@ -1370,9 +1439,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 4,
+        "x": 6,
         "y": 42,
-        "w": 4,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1421,7 +1490,7 @@
       }
     },
     {
-      "id": 28,
+      "id": 29,
       "type": "timeseries",
       "title": "Electricity price",
       "description": "Per kWh, in the currency of the source",
@@ -1430,9 +1499,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 8,
+        "x": 9,
         "y": 42,
-        "w": 4,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1472,7 +1541,7 @@
       }
     },
     {
-      "id": 29,
+      "id": 30,
       "type": "timeseries",
       "title": "Renewable share",
       "description": "",
@@ -1483,7 +1552,7 @@
       "gridPos": {
         "x": 12,
         "y": 42,
-        "w": 4,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1523,7 +1592,7 @@
       }
     },
     {
-      "id": 30,
+      "id": 31,
       "type": "timeseries",
       "title": "Appliance power",
       "description": "W, last reading per appliance",
@@ -1532,9 +1601,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 16,
+        "x": 15,
         "y": 42,
-        "w": 4,
+        "w": 3,
         "h": 8
       },
       "targets": [
@@ -1574,7 +1643,7 @@
       }
     },
     {
-      "id": 31,
+      "id": 32,
       "type": "timeseries",
       "title": "Appliance runs",
       "description": "Completed runs (done)",
@@ -1583,9 +1652,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 20,
+        "x": 18,
         "y": 42,
-        "w": 4,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -1625,7 +1694,7 @@
       }
     },
     {
-      "id": 32,
+      "id": 33,
       "type": "row",
       "title": "Outside",
       "collapsed": false,
@@ -1638,7 +1707,7 @@
       "panels": []
     },
     {
-      "id": 33,
+      "id": 34,
       "type": "timeseries",
       "title": "Active warnings",
       "description": "",
@@ -1689,7 +1758,7 @@
       }
     },
     {
-      "id": 34,
+      "id": 35,
       "type": "timeseries",
       "title": "Kp index",
       "description": "",
@@ -1740,7 +1809,7 @@
       }
     },
     {
-      "id": 35,
+      "id": 36,
       "type": "timeseries",
       "title": "Aircraft seen",
       "description": "",
@@ -1791,7 +1860,7 @@
       }
     },
     {
-      "id": 36,
+      "id": 37,
       "type": "row",
       "title": "System",
       "collapsed": false,
@@ -1804,7 +1873,7 @@
       "panels": []
     },
     {
-      "id": 37,
+      "id": 38,
       "type": "timeseries",
       "title": "Config reloads",
       "description": "",
@@ -1855,7 +1924,7 @@
       }
     },
     {
-      "id": 38,
+      "id": 39,
       "type": "timeseries",
       "title": "MCP calls",
       "description": "",
@@ -1906,7 +1975,7 @@
       }
     },
     {
-      "id": 39,
+      "id": 40,
       "type": "timeseries",
       "title": "Variable file saves",
       "description": "",
@@ -1957,7 +2026,7 @@
       }
     },
     {
-      "id": 40,
+      "id": 41,
       "type": "timeseries",
       "title": "History store",
       "description": "Values written (by result) and failures (by operation) of the history store",
@@ -2017,7 +2086,7 @@
       }
     },
     {
-      "id": 41,
+      "id": 42,
       "type": "timeseries",
       "title": "History rows",
       "description": "",

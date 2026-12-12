@@ -57,12 +57,14 @@ import {
   type AggregateEvent,
   type RssEvent,
   type OnvifEvent,
+  type CallEvent,
   type SourceKind,
   type WebhookEvent,
   type AnomalyEvent,
 } from "./events";
 import { isAnomalous } from "../operators/anomaly";
 import { onvifMatches } from "../integrations/onvif";
+import { callMismatch } from "../integrations/callmonitor";
 import { itemMatches, type RssItem } from "../feeds/rss";
 import {
   fmtDuration,
@@ -869,6 +871,21 @@ export class RuleEngine {
       if (!onvifMatches(ev, w)) continue; // other topics of the same camera: not worth a trace line each
       if ((w.event ?? "start") !== ev.event) {
         this.note(r, `${ev.topic} ${ev.event}`, ev);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /** A FRITZ!Box call monitor event: fires the call rules whose event and number filters match. */
+  async onCall(ev: CallEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "call") continue;
+      const why = callMismatch(ev, r.when);
+      if (why) {
+        this.note(r, why, ev);
         continue;
       }
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));

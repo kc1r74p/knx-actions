@@ -429,6 +429,18 @@ export interface OnvifTrigger {
   event?: "start" | "end"; // default start
 }
 
+/** A phone call on a FRITZ!Box (top-level callMonitor): ring (incoming), call (outgoing), connect, disconnect. */
+export interface CallTrigger {
+  type: "call";
+  event?: CallEventName; // default ring
+  from?: string | string[]; // caller number(s); "0171*" = prefix, "anonymous" = hidden number
+  to?: string | string[]; // called number(s), same syntax
+  answered?: boolean; // disconnect only: was the call connected (false = missed call)
+}
+
+export const CALL_EVENTS = ["ring", "call", "connect", "disconnect"] as const;
+export type CallEventName = (typeof CALL_EVENTS)[number];
+
 /**
  * A recorded value (top-level history) is far from its usual value at this hour of the day, learned from the
  * history: start once it lasted `for`, end when it is back to normal. Checked every minute.
@@ -444,6 +456,7 @@ export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "f
 export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
 
 export type Trigger =
+  | CallTrigger
   | AnomalyTrigger
   | ApplianceTrigger
   | OnvifTrigger
@@ -717,13 +730,33 @@ export function parseDuration(s: string): number | null {
 }
 
 /**
- * Who is home, from the kernel's ARP table (Linux, host networking): a person is home while any of
- * their devices answered within `awayAfter`.
+ * Who is home: a person is home while any of their devices was seen within `awayAfter`. Seen by the kernel's ARP
+ * table (Linux, host networking) and/or by routers that list their connected devices.
  */
 export interface PresenceConfig {
-  every?: string; // probe interval, default "15s"
+  every?: string; // ARP probe interval, default "15s"
   awayAfter?: string; // default "10m"
-  people: Record<string, string[]>; // name -> MACs of the devices they carry (phones, watches, ...)
+  arp?: boolean; // ARP probing; default true without routers, false with
+  routers?: Record<string, RouterConfig>;
+  people: Record<string, string[]>; // name -> devices they carry (phones, watches, ...): MACs, or hostnames as the router reports them
+}
+
+export const ROUTER_TYPES = ["fritzbox", "glinet", "unifi", "openwrt", "pfsense", "opnsense"] as const;
+export type RouterType = (typeof ROUTER_TYPES)[number];
+
+/** A router, access point or firewall that lists the devices connected to it (presence.routers). */
+export interface RouterConfig {
+  type: RouterType;
+  host: string; // IP or hostname, or a URL with scheme and port ("https://192.168.178.1:49443")
+  user?: string; // fritzbox, glinet (root), unifi without apiKey, openwrt (root)
+  password?: string; // use ${VAR}
+  apiKey?: string; // unifi (Integration API), pfsense (pfREST), opnsense (key)
+  apiSecret?: string; // opnsense (secret)
+  site?: string; // unifi: site name or internal reference, default "default"
+  every?: string; // poll interval, default "30s", at least "10s"
+  keepFor?: string; // while the router fails, its last list still counts this long; default "5m"
+  leases?: boolean; // openwrt: also count devices with a DHCP lease (wired ones), default false
+  onFail?: "away" | "home"; // after keepFor: devices age out (away, default) or everyone counts as home
 }
 
 /** Day-ahead electricity prices, fetched every `every`. */
@@ -843,6 +876,12 @@ export interface OnvifConfig {
   path?: string; // device service, default "/onvif/device_service"
 }
 
+/** The FRITZ!Box call monitor (TCP 1012; turn it on by dialing #96*5* from a phone on the box). */
+export interface CallMonitorConfig {
+  host: string; // IP or hostname of the FRITZ!Box
+  port?: number; // default 1012
+}
+
 /** An RSS 2.0 or Atom feed. */
 export interface RssFeedConfig {
   url: string;
@@ -957,6 +996,7 @@ export interface Config {
   holidays?: HolidaysConfig;
   ups?: Record<string, UpsConfig>;
   onvif?: Record<string, OnvifConfig>;
+  callMonitor?: CallMonitorConfig;
   water?: WaterConfig;
   stocks?: StocksConfig;
   webhooks?: Record<string, WebhookConfig>;
@@ -1190,6 +1230,44 @@ function checkWarningFilter(w: { severity?: unknown; match?: unknown; source?: u
 
 const PRICE_SOURCES = ["energy-charts", "awattar", "tibber"];
 
+const ROUTER_NEEDS: Record<RouterType, string> = {
+  fritzbox: "password, and user (a FRITZ!Box user; every FRITZ!OS since 7.25 has one)",
+  glinet: "password (of the web admin, user root)",
+  unifi: "apiKey (UniFi Network Integrations) or user and password",
+  openwrt: "password (of a LuCI user, root by default)",
+  pfsense: "apiKey (pfREST package)",
+  opnsense: "apiKey and apiSecret",
+};
+
+/** One entry of presence.routers. */
+function checkRouter(where: string, r: RouterConfig | undefined, awayAfter: number | null, err: (m: string) => void) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return err(`${where} must be a mapping like { type: fritzbox, host: 192.168.178.1, password: "\${FRITZ_PASSWORD}" }`);
+  if (!ROUTER_TYPES.includes(r.type)) return err(`${where}.type must be one of ${ROUTER_TYPES.join(", ")}`);
+  if (!(typeof r.host === "string" && (/^https?:\/\/[^\s/]+\/?$/.test(r.host) || /^(\[[0-9a-f:.]+\]|[^\s:/\[\]]+|[0-9a-f:]+)$/i.test(r.host))))
+    err(`${where}.host must be an IP address or hostname, or a URL with port like "https://192.168.1.1:8443" (no path)`);
+  for (const k of ["user", "password", "apiKey", "apiSecret", "site"] as const)
+    if (r[k] !== undefined && !(typeof r[k] === "string" && r[k])) err(`${where}.${k} must be text${k === "user" || k === "site" ? "" : '; use "${VAR}"'}`);
+  const has = (k: "user" | "password" | "apiKey" | "apiSecret") => typeof r[k] === "string" && !!r[k];
+  const ok =
+    r.type === "fritzbox" ? has("password") : r.type === "glinet" || r.type === "openwrt" ? has("password") : r.type === "unifi" ? has("apiKey") || (has("user") && has("password")) : r.type === "pfsense" ? has("apiKey") : has("apiKey") && has("apiSecret");
+  if (!ok) err(`${where}: ${r.type} needs ${ROUTER_NEEDS[r.type]}`);
+  const unused = (["apiKey", "apiSecret", "site"] as const).filter((k) => r[k] !== undefined && !(k === "apiKey" ? ["unifi", "pfsense", "opnsense"] : k === "apiSecret" ? ["opnsense"] : ["unifi"]).includes(r.type));
+  if (unused.length) err(`${where}: ${unused.join(", ")} not used by ${r.type}`);
+  const every = parseDuration(r.every ?? "30s");
+  if (!(every !== null && every >= 10_000)) err(`${where}.every must be a duration of at least 10s, like "30s"`);
+  else if (awayAfter !== null && awayAfter < 2 * every) err(`${where}.every: presence.awayAfter must be at least twice the router's every (one missed poll must not mean away)`);
+  if (parseDuration(r.keepFor ?? "5m") === null) err(`${where}.keepFor must be a duration like "5m" (or "0s")`);
+  if (r.onFail !== undefined && r.onFail !== "away" && r.onFail !== "home") err(`${where}.onFail must be away or home`);
+  if (r.leases !== undefined && typeof r.leases !== "boolean") err(`${where}.leases must be true or false`);
+  else if (r.leases !== undefined && r.type !== "openwrt") err(`${where}: leases not used by ${r.type}`);
+}
+
+/** A phone number filter of a call trigger: text (quoted: leading zeros), "anonymous" or a prefix with "*". */
+function checkNumbers(v: unknown): boolean {
+  const list = Array.isArray(v) ? v : [v];
+  return list.length > 0 && list.every((n) => typeof n === "string" && (n === "anonymous" || /^\+?[0-9#*][0-9 ()/#-]*\*?$/.test(n.trim())));
+}
+
 export function validate(cfg: Config): Config {
   const errs: string[] = unknownFields(cfg);
   if (cfg.dryRun !== undefined && typeof cfg.dryRun !== "boolean") errs.push("dryRun must be true or false");
@@ -1245,9 +1323,19 @@ export function validate(cfg: Config): Config {
     else
       for (const [name, macs] of Object.entries(p.people)) {
         people.add(name);
-        if (!Array.isArray(macs) || !macs.length) errs.push(`presence.people.${name} must be a list of MAC addresses, like ["aa:bb:cc:dd:ee:01"]`);
-        else for (const m of macs) if (!isMac(m)) errs.push(`presence.people.${name}: "${m}" is not a MAC address like aa:bb:cc:dd:ee:ff`);
+        if (!Array.isArray(macs) || !macs.length) errs.push(`presence.people.${name} must be a list of MAC addresses or hostnames, like ["aa:bb:cc:dd:ee:01", "annas-iphone"]`);
+        else
+          for (const m of macs) {
+            if (typeof m !== "string" || !(isMac(m) || /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(m)))
+              errs.push(`presence.people.${name}: "${m}" is neither a MAC address like aa:bb:cc:dd:ee:ff nor a hostname like annas-iphone`);
+          }
       }
+    if (p?.arp !== undefined && typeof p.arp !== "boolean") errs.push("presence.arp must be true or false");
+    if (p?.routers !== undefined) {
+      if (!p.routers || typeof p.routers !== "object" || Array.isArray(p.routers) || !Object.keys(p.routers).length)
+        errs.push('presence.routers needs at least one router, like { fritz: { type: fritzbox, host: 192.168.178.1, user: knx, password: "${FRITZ_PASSWORD}" } }');
+      else for (const [name, r] of Object.entries(p.routers)) checkRouter(`presence.routers.${name}`, r, awayAfter, (m) => errs.push(m));
+    } else if (p?.arp === false) errs.push("presence.arp: false needs presence.routers (otherwise nothing sees the devices)");
   }
 
   if (cfg.grid !== undefined) {
@@ -1441,6 +1529,15 @@ export function validate(cfg: Config): Config {
         if (d?.password !== undefined && d.user === undefined) errs.push(`${where}: password without user`);
         if (d?.path !== undefined && !(typeof d.path === "string" && d.path.startsWith("/"))) errs.push(`${where}.path must start with /, like "/onvif/device_service"`);
       }
+  }
+
+  if (cfg.callMonitor !== undefined) {
+    const c = cfg.callMonitor;
+    if (!isMap(c)) errs.push("callMonitor must be a mapping like { host: 192.168.178.1 }");
+    else {
+      if (!(typeof c.host === "string" && /^(\[[0-9a-f:.]+\]|[^\s:/\[\]]+|[0-9a-f:]+)$/i.test(c.host))) errs.push("callMonitor.host must be an IP address or hostname (port separately: port: 1012)");
+      if (c.port !== undefined && !(Number.isInteger(c.port) && c.port >= 1 && c.port <= 65535)) errs.push("callMonitor.port must be a port number like 1012");
+    }
   }
 
   const hookNames = new Set<string>();
@@ -2195,6 +2292,15 @@ export function validate(cfg: Config): Config {
       if (w.query !== undefined && !(typeof w.query === "string" && w.query.trim() && w.query !== "token")) errs.push(`${where}: webhook query must be a URL parameter name like "event"`);
       if (w.path !== undefined && w.query !== undefined) errs.push(`${where}: webhook trigger takes path (body field) or query (URL parameter), not both`);
       checkMatch(w, "webhook", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "call") {
+      const w = r.when;
+      if (!cfg.callMonitor) errs.push(`${where}: call trigger needs the top-level "callMonitor" config`);
+      if (w.event !== undefined && !CALL_EVENTS.includes(w.event)) errs.push(`${where}: call event must be one of ${CALL_EVENTS.join(", ")}`);
+      for (const k of ["from", "to"] as const)
+        if (w[k] !== undefined && !checkNumbers(w[k])) errs.push(`${where}: call ${k} must be a phone number or a list of them, quoted ("0301234567", "0171*" for a prefix, "anonymous")`);
+      if (w.answered !== undefined && typeof w.answered !== "boolean") errs.push(`${where}: call answered must be true or false`);
+      if (w.answered !== undefined && (w.event ?? "ring") !== "disconnect") errs.push(`${where}: call answered only works with event: disconnect`);
     }
     if (r.when?.type === "anomaly") {
       const w = r.when;

@@ -1,4 +1,4 @@
-// Everything a config reload can swap: rule engine, pollers, presence, grid monitor, price and weather feeds.
+// Everything a config reload can swap: rule engine, pollers, presence (with its routers), grid monitor, feeds.
 // The KNX hub and the MQTT bridge live longer (tunnel slots, broker session); a reload reconfigures them.
 
 import { conditionBlocks, parseDuration, type Conditions, type Config } from "./config";
@@ -24,6 +24,7 @@ import { StockFeed } from "../feeds/stocks";
 import { RssFeed } from "../feeds/rss";
 import { DepartureFeed } from "../feeds/departures";
 import { OnvifFeed } from "../integrations/onvif";
+import { CallMonitor } from "../integrations/callmonitor";
 import type { Variables } from "./variables";
 import type { History } from "./history";
 import { historyKey, historyValue } from "../operators/history";
@@ -55,6 +56,7 @@ export interface Runtime {
   rss?: RssFeed;
   departures?: DepartureFeed;
   onvif?: OnvifFeed;
+  callMonitor?: CallMonitor;
   powerLimit?: PowerLimit;
   /** Learned usual values for anomaly rules (relearned daily from the history): kept across reloads. */
   baselines: Baselines;
@@ -203,6 +205,8 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const onvif = keepOrMake(prev?.onvif, !!cfg.onvif, same("onvif"), () => new OnvifFeed(cfg.onvif!, (ev) => void shared.current().onOnvif(ev)));
 
+  const callMonitor = keepOrMake(prev?.callMonitor, !!cfg.callMonitor, same("callMonitor"), () => new CallMonitor(cfg.callMonitor!, (ev) => void shared.current().onCall(ev)));
+
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
   const baselines = prev?.baselines ?? new Baselines(parseDuration);
@@ -272,5 +276,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, powerLimit, appliances, baselines, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, baselines, fresh };
 }

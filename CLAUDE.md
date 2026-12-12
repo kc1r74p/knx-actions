@@ -20,7 +20,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 
 - `core/` – config, rule engine, events, actions, runtime (reload), variables, template, trace, metrics, log.
 - `operators/` – pure matching and condition logic (`match.ts`, `conditions.ts`), time specs / sun / moon (`sun.ts`). No IO.
-- `integrations/` – devices and protocols: KNX, MQTT, Modbus/SunSpec, http/modbus polling, Hue, WLED, Wake-on-LAN, NUT (UPS).
+- `integrations/` – devices and protocols: KNX, MQTT, Modbus/SunSpec, http/modbus polling, Hue, WLED, Wake-on-LAN, NUT (UPS), ONVIF, routers (presence), FRITZ!Box call monitor.
 - `feeds/` – data from the internet: prices/renewables, weather, warnings, earthquakes, space, aircraft, calendars, holidays, water, stocks, departures, rss.
 - `monitors/` – local state machines with their own timers: grid, presence, reachability, power limit.
 
@@ -44,7 +44,23 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `if.state` / `delay`: `KnxHub` keeps the last value per interface+GA (bus writes/responses + own writes) and reads `if.state` GAs after each connect; `RuleEngine` tracks runs per rule (`mode: restart` aborts the earlier run via `AbortSignal`, observed by `delay` and between actions).
 - `increase`/`since`/`for` on triggers: per-rule `Track` state in `RuleEngine` (`step()`, `count()`, `resetBaselines()`); polls do `for` in `pollStep()` and hand every new value to the engine for `increase`. First value = baseline everywhere (no firing after a restart).
 - `src/integrations/wol.ts` – Wake-on-LAN action: `magicPacket()` + UDP broadcast via `node:dgram` (needs host networking).
-- `src/monitors/presence.ts` – `Presence`: `if.home`/`if.away` from `/proc/net/arp` (probe last known IPs via UDP, sweep the local subnet every 5 min while a device is missing). Home = any device seen within `awayAfter`; everyone home for `awayAfter` after start; unreadable table → away. IO injected (`PresenceIO`) for tests.
+- `src/monitors/presence.ts` – `Presence`: `if.home`/`if.away`. Home = any of the person's devices (or the person, by a direct
+  sighting) seen within `awayAfter`; everyone home for `awayAfter` after start; nothing seen (unreadable table, dead router) → away.
+  **Sources all go through `report(source, Sighting[])`** (`{ mac?, person?, ip?, name? }`; unknown MACs/people ignored; `via` in
+  `/status` = last source). Built in: ARP (`scan()`: `/proc/net/arp`, probe last known IPs via UDP, sweep the subnet every 5 min
+  while a device is missing; on by default only without routers, `presence.arp`) and routers (`poll(name)` per
+  `presence.routers` entry, own `every`; a failure re-reports the last list for `keepFor`, then `onFail: away` (age out) or
+  `home` (report all MACs)). A new source (e.g. OwnTracks/geofence via MQTT or webhook) calls `report()` from its own feed and
+  validates its config in the `presence` block. IO injected (`PresenceIO`, router factory) for tests.
+- `src/integrations/routers.ts` – `RouterSource` (`list()` → connected `RouterClient[]`), `createRouter()` per `type`, injectable
+  `HttpIO` (fetch, self-signed TLS accepted, Set-Cookie list). One file per brand, parsers pure, tests against fake devices
+  (`routers.test.ts`): `router-fritzbox.ts` (TR-064 Hosts, Digest via `digestAuth()` from `onvif.ts`, host list path or
+  entry by entry), `router-glinet.ts` (4.x JSON-RPC challenge login; hand-written md5/sha256/sha512 Unix crypt), `router-unifi.ts`
+  (Integration API with `X-API-KEY`, or web UI login on UniFi OS / self-hosted), `router-openwrt.ts` (ubus `iwinfo assoclist`:
+  Wi-Fi only), `router-pfsense.ts` (pfREST `arp_table`, OPNsense `get_arp`/`getArp`). Re-login once on an expired session.
+- `src/integrations/callmonitor.ts` – FRITZ!Box call monitor (TCP 1012, `#96*5*`): `CallTracker` (pure: lines → `CallEvent`,
+  per connection id), `CallMonitor` (reconnect 5 s → 60 s, `CallIO` injectable, tests against a local TCP server) →
+  `RuleEngine.onCall()`; `callMismatch()`/`numberMatches()` for `type: call` (`from`/`to`, prefix `*`, `anonymous`, `answered`).
 - `src/monitors/grid.ts` – `GridMonitor`: polls `grid.checks` (modbus/SunSpec values or GAs via `hub.stateAt`; `maxAge` on GA checks: stale = failing, read at half), states up/unstable/down: a failing check for `downAfter` → down, a `measure` check outside the region range (`src/monitors/gridlimits.ts`, pure: eu/uk/au/na/nz/cn/in/kr/jp, `limits` overrides) for `unstableAfter` → unstable, all normal for `upAfter` → up (wait restarts on fail/off); assumed up at start. `RuleEngine.onGrid()` fires `type: grid` rules (`for` = staged timer, `from` filter on up) and cancels pending timers + running actions of the other events; `if.grid` via `ActionContext.grid`. IO injected (`GridIO`) for tests.
 - `src/feeds/prices.ts` – day-ahead prices (energy-charts, aWATTar, Tibber parsers; per kWh), pure `bestBlock()` (cheapest/expensive stretch at slot boundaries, full coverage) and `windowAt()` (daily window, wraps midnight); `PriceFeed` fetches hourly. `RuleEngine.priceHits()` (in `onTick`): a block is fixed once it starts (`PriceRun`), below/above fire on a slot's first minute.
 - `src/feeds/weather.ts` – Open-Meteo feed for `location`: `parseOpenMeteo()` flattens to `WEATHER_FIELDS` (`gusts`, `nextHour.rain`, `today.pv`, ...); `WeatherFeed` → `RuleEngine.onWeather()`, edges via `pollStep()` (state in the engine).
@@ -114,7 +130,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   Readings held, energy integrated; first reading above start = resumed run (no start event). index.ts feeds telegrams/MQTT;
   `carryOver()` keeps unchanged appliances on reload; `RuleEngine.onAppliance()` (events cancel each other), `if.appliance`.
 - `src/core/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `operators/conditions.ts` (`conditionsMet` = no failure).
-- `src/core/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence, grid, feeds). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http` changes need a restart (`restartNeeded()`).
+- `src/core/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence + routers, grid, feeds, call monitor). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http` changes need a restart (`restartNeeded()`).
 - `src/operators/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc. `schedule.every` (minutes from midnight, `everyMatches()`) and `nextRun()` (`/status` `next`) live here too.
 - `src/core/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behavior that can fail should get a counter.
 - `src/core/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
