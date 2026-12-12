@@ -148,6 +148,12 @@ stocks:
 # Optional: incoming webhooks for "webhook" triggers: POST /hooks/<name> with the token (Bearer header or ?token=).
 webhooks:
   phone: { token: "${PHONE_TOKEN}" }      # at least 16 characters: openssl rand -hex 32
+  intercom: { token: "${INTERCOM_TOKEN}", get: true }   # get: true also accepts GET (door intercoms' "Action URLs")
+
+# Optional: ONVIF devices (IP cameras, NVRs, door intercoms) for "onvif" triggers: motion, person, doorbell, ...
+# knx-actions subscribes and long-polls (the device never connects back). /status lists the topics each one sent.
+onvif:
+  frontdoor: { host: 192.168.1.50, port: 8000, user: knx, password: "${FRONTDOOR_PASSWORD}" }   # port: default 80 (Reolink: 8000)
 
 # Optional: RSS/Atom feeds for "rss" triggers (new items; the first fetch after a start is the baseline).
 rss:
@@ -629,6 +635,16 @@ rules:
     when: { type: webhook, hook: phone, path: mode, value: away }   # without path/value: every call fires
     then:
       - { action: set, variable: mode, value: away }
+
+  - name: Doorbell (intercom Action URL .../hooks/intercom?token=...&event=call) - hall light
+    when: { type: webhook, hook: intercom, query: event, value: call }   # query: a URL parameter instead of a body field
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Person at the front door - hall light on      # detect: motion, person, vehicle, animal, visitor (doorbell), ...
+    when: { type: onvif, camera: frontdoor, detect: person }   # event: end for "detection over"; topic: "..." for others
+    then:
+      - { action: write, ga: 1/1/2, value: true }
 
   - name: New Bun release - push
     when: { type: rss, feed: bun }                      # match: "text" to filter by title/summary

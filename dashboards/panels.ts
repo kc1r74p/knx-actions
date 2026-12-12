@@ -89,10 +89,10 @@ export const rows: Row[] = [
       {
         title: "Feed errors",
         kind: "timeseries",
-        description: "Failed fetches of every internet feed (prices, weather, warnings, ...) and UPS polls",
+        description: "Failed fetches of every internet feed (prices, weather, warnings, ...), UPS polls and ONVIF pulls",
         queries: [
           {
-            expr: `sum by (__name__) (increase({__name__=~"${P}_.+_(fetches|polls|scans)_total", __name__!="${P}_polls_total", result="error", job=~"$job", instance=~"$instance"}[$__rate_interval]))`,
+            expr: `sum by (__name__) (increase({__name__=~"${P}_.+_(fetches|polls|pulls|scans)_total", __name__!="${P}_polls_total", result="error", job=~"$job", instance=~"$instance"}[$__rate_interval]))`,
             legend: "{{__name__}}",
           },
         ],
@@ -111,6 +111,7 @@ export const rows: Row[] = [
           { expr: `max by (ups) (${m("ups_on_battery")})`, legend: "UPS {{ups}} on battery" },
           { expr: `max by (person) (${m("presence_home")})`, legend: "{{person}} home" },
           { expr: `max by (monitor) (${m("monitor_up")})`, legend: "{{monitor}} reachable" },
+          { expr: `max by (camera) (${m("onvif_connected")})`, legend: "{{camera}} events (ONVIF)" },
         ],
       },
       {

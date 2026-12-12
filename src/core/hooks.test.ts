@@ -5,7 +5,7 @@ import { validate, type Config, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 
 const TOKEN = "0123456789abcdef0123";
-const config = { interfaces: [], webhooks: { doorbell: { token: TOKEN } }, rules: [] } as unknown as Config;
+const config = { interfaces: [], webhooks: { doorbell: { token: TOKEN }, intercom: { token: TOKEN, get: true } }, rules: [] } as unknown as Config;
 
 function call(path: string, init: RequestInit & { token?: string } = {}) {
   const fired: unknown[][] = [];
@@ -34,6 +34,15 @@ describe("webhook endpoint", () => {
     expect((await call("/hooks/doorbell")).status).toBe(401);
     expect((await call("/hooks/garage", { token: TOKEN })).status).toBe(401);
     expect((await call("/hooks/__proto__", { token: TOKEN })).status).toBe(401);
+  });
+
+  test("GET only on hooks with get: true (405 elsewhere, after the token check)", async () => {
+    const r = await call(`/hooks/intercom?token=${TOKEN}&event=call&from=101`, { method: "GET" });
+    expect(r.status).toBe(202);
+    expect(r.fired).toEqual([["intercom", undefined, { event: "call", from: "101" }]]);
+    expect((await call(`/hooks/doorbell?token=${TOKEN}`, { method: "GET" })).status).toBe(405);
+    expect((await call(`/hooks/intercom?token=${TOKEN}`, { method: "PUT" })).status).toBe(405);
+    expect((await call("/hooks/intercom?token=nope-nope-nope-nope", { method: "GET" })).status).toBe(401);
   });
 
   test("bad JSON 400, too large 413; form fields and text", async () => {
@@ -71,10 +80,28 @@ describe("webhook trigger", () => {
     expect(out.sort()).toEqual(["hot 31.5", "on"]);
   });
 
+  test("query: filters on a URL parameter, numbers and booleans compared as such", async () => {
+    const { out, e } = setup([
+      { name: "call", when: { type: "webhook", hook: "door", query: "event", value: "call" }, then: say("call from {{query.from}}") },
+      { name: "relay", when: { type: "webhook", hook: "door", query: "relay", value: 1 }, then: say("relay {{value}}") },
+      { name: "loud", when: { type: "webhook", hook: "door", query: "db", above: 60 }, then: say("loud") },
+      { name: "open", when: { type: "webhook", hook: "door", query: "open", value: true }, then: say("open") },
+    ]);
+    await e.onWebhook("door", undefined, { event: "motion" });
+    await e.onWebhook("door", undefined, { event: "call", from: "101" });
+    await e.onWebhook("door", undefined, { relay: "1", db: "75", open: "true" });
+    await e.onWebhook("door", undefined, { relay: "0", db: "abc", open: "false" });
+    expect(out.sort()).toEqual(["call from 101", "loud", "open", "relay 1"]);
+  });
+
   test("validation", () => {
     const cfg = (rule: object, webhooks: object = { doorbell: { token: "${DOORBELL_TOKEN}-0123456789" } }) => ({ interfaces: [], webhooks, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ when: { type: "webhook", hook: "doorbell", path: "state", value: "ring" } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "webhook", hook: "garage" } }))).toThrow(/unknown hook "garage"/);
+    expect(() => validate(cfg({ when: { type: "webhook", hook: "doorbell", query: "event", value: "call" } }, { doorbell: { token: TOKEN, get: true } }))).not.toThrow();
+    expect(() => validate(cfg({ when: { type: "webhook", hook: "doorbell", query: "event", path: "x" } }))).toThrow(/not both/);
+    expect(() => validate(cfg({ when: { type: "webhook", hook: "doorbell", query: "token" } }))).toThrow(/URL parameter name/);
+    expect(() => validate(cfg({ when: { type: "schedule", at: "07:00" } }, { doorbell: { token: TOKEN, get: "yes" } }))).toThrow(/get must be true or false/);
     expect(() => validate(cfg({ when: { type: "schedule", at: "07:00" } }, { doorbell: { token: "short" } }))).toThrow(/at least 16 characters/);
     expect(() => validate(cfg({ when: { type: "schedule", at: "07:00" } }, { "front door": { token: TOKEN } }))).toThrow(/part of the URL/);
     expect(() => validate({ interfaces: [], rules: [{ name: "r", when: { type: "webhook", hook: "x" }, then: [] }] } as unknown as Config)).toThrow(/needs the top-level "webhooks"/);

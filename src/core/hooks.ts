@@ -1,6 +1,7 @@
 // Incoming webhooks: POST /hooks/<name> with the hook's token fires its `webhook` rules (RuleEngine.onWebhook).
 // Token: "Authorization: Bearer <token>" or "?token=<token>" (for services that can't set headers; URLs end up in
-// logs, so prefer the header). POST only: link previews and prefetching would trigger a GET by accident.
+// logs, so prefer the header). POST by default: link previews and prefetching would trigger a GET by accident;
+// `get: true` on a hook also takes GET (door intercoms like Akuvox or DoorBird call plain URLs, no body).
 
 import { timingSafeEqual } from "node:crypto";
 import type { Config } from "./config";
@@ -46,6 +47,10 @@ export async function handleWebhook(req: Request, name: string, deps: WebhookDep
   const token = /^Bearer\s+(.+)$/i.exec(auth)?.[1]?.trim() ?? url.searchParams.get("token") ?? "";
   if (!hook) return reply(401, "not_found", "unauthorized");
   if (!token || !sameToken(token, hook.token)) return reply(401, "unauthorized", "unauthorized");
+  if (req.method !== "POST" && !(req.method === "GET" && hook.get === true)) {
+    metrics.webhookCalls.inc({ hook: name, result: "bad_request" });
+    return Response.json({ error: "POST only (set get: true on the hook to allow GET)" }, { status: 405, headers: { allow: hook.get ? "GET, POST" : "POST" } });
+  }
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return reply(413, "bad_request", "body too large (64 KB max)");
   let body: unknown;
   try {

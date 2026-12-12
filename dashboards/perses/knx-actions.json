@@ -742,7 +742,7 @@
         "spec": {
           "display": {
             "name": "Feed errors",
-            "description": "Failed fetches of every internet feed (prices, weather, warnings, ...) and UPS polls"
+            "description": "Failed fetches of every internet feed (prices, weather, warnings, ...), UPS polls and ONVIF pulls"
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -771,7 +771,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum by (__name__) (increase({__name__=~\"knx_actions_.+_(fetches|polls|scans)_total\", __name__!=\"knx_actions_polls_total\", result=\"error\", job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "query": "sum by (__name__) (increase({__name__=~\"knx_actions_.+_(fetches|polls|pulls|scans)_total\", __name__!=\"knx_actions_polls_total\", result=\"error\", job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
                     "seriesNameFormat": "{{__name__}}"
                   }
                 }
@@ -864,6 +864,18 @@
                   "spec": {
                     "query": "max by (monitor) (knx_actions_monitor_up{job=~\"$job\", instance=~\"$instance\"})",
                     "seriesNameFormat": "{{monitor}} reachable"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (camera) (knx_actions_onvif_connected{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{camera}} events (ONVIF)"
                   }
                 }
               }

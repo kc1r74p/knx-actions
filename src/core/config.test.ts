@@ -66,10 +66,10 @@ describe("loadConfig", () => {
 describe("shipped examples", () => {
   test("config/config.example.yaml is valid", () => {
     const text = readFileSync(join(import.meta.dir, "../../config/config.example.yaml"), "utf8");
-    const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k", PHONE_TOKEN: "0123456789abcdef" });
+    const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k", PHONE_TOKEN: "0123456789abcdef", INTERCOM_TOKEN: "0123456789abcdef", FRONTDOOR_PASSWORD: "x" });
     expect(() => validate(cfg)).not.toThrow();
     const types = new Set(cfg.rules.map((r) => r.when.type));
-    expect([...types].sort()).toEqual(["aggregate", "aircraft", "busload", "calendar", "departure", "earthquake", "grid", "http", "modbus", "moon", "mqtt", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook"]);
+    expect([...types].sort()).toEqual(["aggregate", "aircraft", "busload", "calendar", "departure", "earthquake", "grid", "http", "modbus", "moon", "mqtt", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook"]);
   });
 });
 

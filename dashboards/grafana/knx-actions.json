@@ -1119,7 +1119,7 @@
       "id": 23,
       "type": "timeseries",
       "title": "Feed errors",
-      "description": "Failed fetches of every internet feed (prices, weather, warnings, ...) and UPS polls",
+      "description": "Failed fetches of every internet feed (prices, weather, warnings, ...), UPS polls and ONVIF pulls",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1137,7 +1137,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (__name__) (increase({__name__=~\"knx_actions_.+_(fetches|polls|scans)_total\", __name__!=\"knx_actions_polls_total\", result=\"error\", job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (__name__) (increase({__name__=~\"knx_actions_.+_(fetches|polls|pulls|scans)_total\", __name__!=\"knx_actions_polls_total\", result=\"error\", job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{__name__}}"
         }
       ],
@@ -1239,6 +1239,15 @@
           },
           "expr": "max by (monitor) (knx_actions_monitor_up{job=~\"$job\", instance=~\"$instance\"})",
           "legendFormat": "{{monitor}} reachable"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (camera) (knx_actions_onvif_connected{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "{{camera}} events (ONVIF)"
         }
       ],
       "fieldConfig": {

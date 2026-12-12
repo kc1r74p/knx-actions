@@ -76,7 +76,15 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   RSS/Atom extractor (no XML lib), first fetch = baseline, seen ids per feed → `RuleEngine.onRss()`.
 - `src/core/hooks.ts` – incoming webhooks `POST /hooks/<name>` (`handleWebhook()`): per-hook token (Bearer or `?token=`,
   timing-safe; unknown hook = 401 too, empty metric label), JSON/form/text body ≤ 64 KB, 202 then `RuleEngine.onWebhook()`.
+  POST only unless the hook has `get: true` (intercom "Action URLs"; method checked after the token); trigger `query`
+  filters on a URL parameter instead of a body field (`queryValue()` compares numbers/booleans).
   Not to be confused with the outgoing `webhook` action (`actions.ts`, tests in `webhook.test.ts`).
+- `src/integrations/onvif.ts` – `OnvifFeed` (top-level `onvif`): per device GetSystemDateAndTime (clock offset for the
+  WS-UsernameToken digest) → GetCapabilities → CreatePullPointSubscription → PullMessages long poll, Renew every 60 s
+  (a refused Renew = rely on pulls), HTTP Digest on 401, backoff 5 s → 60 s. Device-reported URLs keep only path+query
+  (`local()`). Edges per topic+source (`messageState()`); `Initialized` = baseline on the first subscription, compared
+  after a reconnect; stateless events start each time. `DETECTS`/`onvifMatches()` → `RuleEngine.onOnvif()`. Hand-written
+  SOAP; tests run against a fake device (`onvif.test.ts`).
 - `src/core/updates.ts` – `UpdateCheck`: daily GET of the repo's `tags.atom` (parsed with `feeds/rss.ts`), newest semver vs
   `APP_VERSION` → `/status.release` (not `update`: a dict method in Jinja/HA templates), gauge `update_available`. Owned by
   index.ts; `updates` is a restart field. Dev builds don't check.

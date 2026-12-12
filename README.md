@@ -166,6 +166,7 @@ What each piece can be used for:
 | [MQTT](#mqtt) | `mqtt` | `seen` | `mqtt` | Zigbee button → KNX hallway light |
 | [HTTP](#polling-http-apis) ([webhooks](#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
 | [Incoming webhooks](#incoming-webhooks) | `webhook` | | | Phone shortcut "Leaving" → house mode away |
+| [ONVIF events](#onvif-events) (cameras, NVRs, intercoms) | `onvif` | | | Person at the front door → hall light on |
 | [Modbus TCP](#modbus-tcp) | `modbus` (poll) | | `modbus` | PV surplus → heating rod on |
 | [WLED](#wled) | | | `wled` | Doorbell → LED strip blinks red |
 | [Philips Hue](#philips-hue) | | | `hue` | KNX scene → Hue scene Relax |
@@ -227,6 +228,8 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Home Assistant](#home-assistant): working together over MQTT and webhooks
 - [Webhooks](#webhooks) and [polling HTTP APIs](#polling-http-apis): call any endpoint, trigger on any JSON value
 - [Incoming webhooks](#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
+- [ONVIF events](#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
+  [door intercoms and cameras](#recipes-door-intercoms-and-cameras) (Reolink, Akuvox, ...)
 - [Modbus TCP](#modbus-tcp): heat pumps, PV inverters, wallboxes, meters; [SunSpec](#sunspec-pv-inverters-and-meters) points by name
 - [WLED](#wled): LED controllers via their JSON API
 - [Philips Hue](#philips-hue): lights, rooms, zones and scenes via the local bridge
@@ -359,7 +362,8 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` limit | `event`: `start` (default) | `end` | `change`. See [Power limit](#power-limit-14a). |
 | `when` variable | `name`, `value` (optional). See [House mode](#house-mode-variables). |
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
-| `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
+| `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional) or `query` (URL parameter, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
+| `when` onvif | `camera` (a name from `onvif`), `detect` (`motion`, `person`, `vehicle`, `animal`, `face`, `package`, `visitor`, `line`, `intrusion`, `tamper`, `input`, `any`; default any), `topic` (text in the topic, optional), `source` (a source value such as an NVR channel's token, optional), `event` (`start`, default, or `end`). See [ONVIF events](#onvif-events). |
 | `when` rss | `feed` (a name from `rss`), `match` (text in title or summary, optional). See [News feeds](#news-feeds-rss-atom). |
 | `when` departure | `stop` (a name from `departures.stops`), `field` (`delay` minutes, default, `cancelled`, `in`), `value` / `above` / `below` + `for` (optional). See [Departures](#public-transport-departures). |
 | `when` stock | `symbol` (a name from `stocks`), `field` (`price`, default, or `change` in % against the previous close), `value` / `above` / `below` + `for`, or `rise` / `drop` (number or `"3%"`) + `within`. See [Stocks](#stocks-and-indices). |
@@ -380,8 +384,9 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
-| `webhooks` | name → `{ token }` (at least 16 characters): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
+| `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
 | `rss` | name → `{ url, every }` (`15m`, at least `5m`): RSS 2.0 or Atom. See [News feeds](#news-feeds-rss-atom). |
+| `onvif` | name → `{ host, port?, user?, password?, path? }` (port `80`, path `/onvif/device_service`): ONVIF devices whose events `onvif` triggers use. See [ONVIF events](#onvif-events). |
 | `departures` | `provider` (`motis`, default, or `hafas`), `url` (default Transitous; required for hafas), `every` (`2m`, at least `1m`), `stops` (name → `{ stop, line?, direction?, walk? }`). See [Departures](#public-transport-departures). |
 | `stocks` | `symbols` (name → Yahoo Finance symbol: `AAPL`, `SAP.DE`, `"^GDAXI"`, `EURUSD=X`, `BTC-EUR`), `every` (`5m`, at least `1m`). See [Stocks](#stocks-and-indices). |
 | `calendars` | name → `url` (ICS, `https://` / `webcal://`), `headers`, `every` (`15m`). See [Calendars](#calendars-and-holidays). |
@@ -2123,15 +2128,69 @@ curl -X POST -H "Authorization: Bearer $PHONE_TOKEN" -H "content-type: applicati
 
 - `POST /hooks/<name>` with the hook's token, as `Authorization: Bearer <token>` or `?token=<token>` (for services
   that can't set headers; URLs end up in logs and histories, so prefer the header). Answers `202` right away, the
-  rules run in the background; a wrong token or unknown hook gets `401`. Only POST: link previews and prefetching
-  would fire a GET by accident.
+  rules run in the background; a wrong token or unknown hook gets `401`. POST only by default: link previews and
+  prefetching would fire a GET by accident. `get: true` on a hook also accepts GET, for devices that can only call
+  a URL (door intercoms, cameras; see [door intercoms and cameras](#recipes-door-intercoms-and-cameras)); other
+  methods get `405`.
 - Body: JSON, form fields (`application/x-www-form-urlencoded`) or plain text, up to 64 KB. `path` picks a field
   (`state`, `data.temp`), `value` / `above` / `below` filter on it; without `path` they apply to the whole body.
+- `query` instead of `path` filters on a URL parameter (`query: event` for `/hooks/door?event=call`). Parameters are
+  text; with `value: 1`, `value: true` or `above`/`below` they are compared as numbers or booleans.
 - Placeholders: `{{hook}}`, `{{body}}`, `{{body.<field>}}`, `{{query.<param>}}` (URL parameters, the token left out),
-  `{{value}}` (the `path` field).
+  `{{value}}` (the `path` field or `query` parameter).
 - From outside your home network: put it behind a reverse proxy with HTTPS (Caddy, Traefik, a tunnel) and expose
   only `/hooks/`, never `/simulate`, `/status` or `/mcp`. Each hook has its own token, so one leaked token can't
   start the others.
+
+### ONVIF events
+
+Almost every IP camera, NVR and many door intercoms report motion and detections over ONVIF: Reolink (also
+behind an NVR or Home Hub, and battery cameras through the hub), Hikvision, Dahua, Axis, Amcrest, Uniview and
+others. knx-actions subscribes (PullPoint) and asks for news in a long poll: the camera never connects back, so
+no port has to be opened towards knx-actions and it works without host networking.
+
+```yaml
+onvif:
+  frontdoor: { host: 192.168.1.50, port: 8000, user: knx, password: "${FRONTDOOR_PASSWORD}" }
+  nvr: { host: 192.168.1.40, user: knx, password: "${NVR_PASSWORD}" }
+
+rules:
+  - name: Person at the front door after dark -> hall light
+    when: { type: onvif, camera: frontdoor, detect: person }
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: 1/1/1, value: true }
+
+  - name: Doorbell button (Reolink Video Doorbell) -> gong
+    when: { type: onvif, camera: frontdoor, detect: visitor }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Driveway quiet again -> light off              # event: end = the detection is over
+    when: { type: onvif, camera: nvr, detect: motion, source: "001", event: end }   # source: the NVR channel
+    then:
+      - { action: write, ga: 1/2/1, value: false }
+```
+
+- Events come as start and end: a state like `IsMotion` going `true` is `start`, going `false` is `end`. Events
+  without a state (a line crossed) are a `start` each time. What the device reports when the subscription begins is
+  the starting point after a restart (no firing then); after a lost connection, a change in between does fire.
+- `detect` matches common topic names: `motion` (`CellMotionDetector/Motion`, `VideoSource/MotionAlarm`),
+  `person` (Reolink `PeopleDetect`, `Human`, `Person`), `vehicle`, `animal` (Reolink `DogCatDetect`), `face`,
+  `package`, `visitor` (doorbell button: Reolink `Visitor`), `line` (line crossing), `intrusion` (field detection),
+  `tamper`, `input` (`Device/Trigger/DigitalInput`: a bell button wired to an alarm input). For anything else, use
+  `topic` with a piece of the topic name. `/status` lists the topics each device sent recently, with their source
+  and data items: look there for the names your device uses and for the `source` values of NVR channels.
+- Placeholders: `{{camera}}`, `{{topic}}`, `{{event}}`, `{{value}}`, `{{source.<item>}}`, `{{data.<item>}}`.
+- Login: WS-Security (digest, with the device's clock), HTTP Digest when the device asks for it. Use a separate
+  user with ONVIF rights; some devices need it created in an ONVIF section of their own.
+- Turn ONVIF on first: Reolink: Settings → Network → Advanced → Server Settings (ONVIF, port 8000); Hikvision:
+  Network → Advanced → Integration Protocol (ONVIF on, add an ONVIF user); Dahua: on by default. Plain HTTP only.
+- A lost connection is retried (5 s, doubling up to a minute); `knx_actions_onvif_pulls_total` counts errors,
+  `knx_actions_onvif_connected` is 1 per working device. A changed `onvif` section is applied on reload.
+- Battery cameras sleep: they report through their hub (Reolink Home Hub) or a [webhook](#recipes-door-intercoms-and-cameras), not directly.
+
+Simulate: `curl -X POST -d '{"onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start"}' http://knx-actions:8080/simulate`.
 
 ### Polling HTTP APIs
 
@@ -2882,6 +2941,79 @@ Many devices publish JSON objects; match one field with `path`.
   then:
     - { action: write, ga: 7/1/2, value: true }
 ```
+
+### Recipes: door intercoms and cameras
+
+Doorbells, intercoms and security cameras tell others about a button press or motion in one of these ways:
+
+| Device | How | Here |
+|---|---|---|
+| Reolink cameras, Reolink Video Doorbell | Webhook: HTTP POST with JSON on motion / AI detection (newer firmware; not for cameras behind an NVR) | `webhook` trigger, `path: alarm.type` |
+| Akuvox, DoorBird, 2N, Hikvision, Dahua intercoms | "Action URL" / HTTP notification: a plain GET to a URL you enter, per event | `webhook` trigger on a hook with `get: true`, `query` |
+| Most IP cameras and NVRs, Reolink behind an NVR | ONVIF events | `onvif` trigger ([ONVIF events](#onvif-events)) |
+| Frigate, Scrypted, ring-mqtt, eufy-security-ws (cloud doorbells: Ring, Nest, Eufy) | MQTT | `mqtt` trigger |
+
+**Akuvox** (door phones like R20, R25, R26, E12, E21, R29, X912): set the Action URLs in the web UI
+(Phone → Action URL, older firmware; or per feature: Intercom → Motion → Action to Execute → HTTP). Pressing the
+button starts a SIP call, so "Make Call" is the doorbell. Akuvox sends GET, so the hook needs `get: true`:
+
+```yaml
+webhooks:
+  intercom: { token: "${INTERCOM_TOKEN}", get: true }
+
+rules:
+  # Action URL "Make Call": http://knx-actions:8080/hooks/intercom?token=<token>&event=call&to=$remote
+  - name: Doorbell -> gong + hall light
+    when: { type: webhook, hook: intercom, query: event, value: call }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  # Motion: http://knx-actions:8080/hooks/intercom?token=<token>&event=motion
+  - name: Intercom motion after dark -> porch light 5 minutes
+    when: { type: webhook, hook: intercom, query: event, value: motion }
+    if: { between: [sunset, sunrise] }
+    mode: restart
+    then:
+      - { action: write, ga: 1/1/3, value: true }
+      - { action: delay, for: 5m }
+      - { action: write, ga: 1/1/3, value: false }
+
+  # Relay Triggered: http://knx-actions:8080/hooks/intercom?token=<token>&event=relay&state=$relay1status
+  - name: Door opened by the intercom -> KNX status
+    when: { type: webhook, hook: intercom, query: event, value: relay }
+    then:
+      - { action: write, ga: 1/1/4, value: true }
+
+  # The other way round: open the door from KNX (Akuvox HTTP API; user/password set on the device)
+  - name: KNX button -> open the door
+    when: { type: telegram, ga: 1/1/5, value: true }
+    then:
+      - { action: webhook, method: GET, url: "http://192.168.1.70/fcgi/OpenDoor?action=OpenDoor&DoorNum=1", headers: { Authorization: "Basic ${INTERCOM_BASIC}" } }
+```
+
+**Reolink** (cameras on current firmware, Video Doorbell; battery cameras only have this): web UI → Settings →
+Surveillance → Push → Webhook (the Doorbell 2nd Gen also in the app), URL
+`http://knx-actions:8080/hooks/frontcam?token=<token>`. The default body is JSON with `alarm.type`,
+`alarm.channelName` and the time; log one call to see your camera's type names:
+
+```yaml
+webhooks:
+  frontcam: { token: "${FRONTCAM_TOKEN}" }
+
+rules:
+  - name: Front camera -> log the call (to see the fields)
+    when: { type: webhook, hook: frontcam }
+    then:
+      - { action: log, message: "{{body}}" }
+
+  - name: Front camera motion -> driveway light
+    when: { type: webhook, hook: frontcam }
+    cooldown: 2m
+    then:
+      - { action: write, ga: 1/2/1, value: true }
+```
+
+Cameras behind a Reolink NVR or Home Hub don't send webhooks: use [ONVIF events](#onvif-events) on the recorder.
 
 ### Recipes: push and chat messages
 
