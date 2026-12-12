@@ -1,7 +1,7 @@
 // OpenWrt (and access points running it) over ubus JSON-RPC at /ubus (uhttpd-mod-ubus, installed with LuCI):
 // `session login` -> ubus_rpc_session, then `iwinfo devices` and `iwinfo assoclist` per radio: the Wi-Fi clients
 // associated right now. `luci-rpc getHostHints` adds names and IPs (optional: missing rights only lose the names).
-// Wired devices aren't "associated": `luci-rpc getDHCPLeases` adds the clients with a DHCP lease (unless `leases: false`).
+// Wired devices aren't "associated": `luci-rpc getDHCPLeases` adds the clients with a DHCP lease (only with `leases: true`).
 // A lease outlives the device by up to the lease time (often 12 h), so it is a weaker sign than a Wi-Fi association.
 // Sessions expire (300 s idle): access denied logs in again.
 
@@ -74,7 +74,7 @@ export function openwrt(cfg: RouterConfig, io: HttpIO): RouterSource {
     const lists = await Promise.all(devices.map((d) => call(sid!, "iwinfo", "assoclist", { device: d })));
     const hints = await call(sid!, "luci-rpc", "getHostHints").catch(() => ({})); // names only
     const wifi = parseAssoc(lists, hints);
-    if (cfg.leases === false) return wifi;
+    if (cfg.leases !== true) return wifi;
     const leases = parseLeases(await call(sid!, "luci-rpc", "getDHCPLeases").catch(() => ({}))); // optional: no rights = Wi-Fi only
     const known = new Set(wifi.map((c) => c.mac.toLowerCase()));
     return [...wifi, ...leases.filter((c) => !known.has(c.mac.toLowerCase()))];

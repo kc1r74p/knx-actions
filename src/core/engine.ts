@@ -35,6 +35,7 @@ import { bestBlock, slotAt, windowAt, type PriceBlock, type PriceSlot } from "..
 import { Trace } from "./trace";
 import { matching } from "../feeds/calendar";
 import type { LimitEvent } from "../monitors/powerlimit";
+import type { ApplianceEvent } from "../monitors/appliance";
 import { log } from "./log";
 import {
   type KnxTelegram,
@@ -60,7 +61,9 @@ import {
   type ZoneEvent,
   type SourceKind,
   type WebhookEvent,
+  type AnomalyEvent,
 } from "./events";
+import { isAnomalous } from "../operators/anomaly";
 import { onvifMatches } from "../integrations/onvif";
 import { callMismatch } from "../integrations/callmonitor";
 import { itemMatches, type RssItem } from "../feeds/rss";
@@ -141,6 +144,8 @@ export class RuleEngine {
   private scheduledOn = new Map<string, string>();
   private lastTick?: { day: string; minute: number }; // local day and minute of the previous tick
   private silentNow = new Set<string>();
+  /** anomaly rules: unusual now, since when, whether start fired (or it was unusual at the first check) */
+  private anomalyRuns = new Map<string, { inside: boolean; since?: number; done?: boolean; started?: boolean; armed?: boolean }>();
   /** a dry-run copy (simulate): leaves the metrics alone */
   private shadow = false;
   /** Recent decisions per rule (/trace). */
@@ -187,11 +192,14 @@ export class RuleEngine {
         limited: () => this.ctx.limited?.(),
         zones: (p) => this.ctx.zones?.(p),
         distance: (p) => this.ctx.distance?.(p),
+        appliance: (n) => this.ctx.appliance?.(n),
         firedAt: (rule) => this.firedAt.get(rule),
         seenAt: (key) => this.seenAt.get(key),
         source: (k, n, f) => this.ctx.source?.(k, n, f),
         publicHoliday: (d) => this.ctx.publicHoliday?.(d),
         schoolHoliday: (d) => this.ctx.schoolHoliday?.(d),
+        history: (h) => this.ctx.history?.(h, now),
+        anomaly: (a) => this.ctx.anomaly?.(a, now),
       },
     );
   }
@@ -235,6 +243,8 @@ export class RuleEngine {
       const h = old.heardAt.get(r.name);
       if (h !== undefined) this.heardAt.set(r.name, h);
       if (old.silentNow.has(r.name)) this.silentNow.add(r.name);
+      const an = old.anomalyRuns.get(r.name);
+      if (an) this.anomalyRuns.set(r.name, { ...an });
       const wr = old.warningRuns.get(r.name);
       if (wr) this.warningRuns.set(r.name, { ids: new Set(wr.ids), last: wr.last });
     }
@@ -514,7 +524,60 @@ export class RuleEngine {
     for (const { r, ev } of this.busHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.moonHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     for (const { r, ev } of this.calendarHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    for (const { r, ev } of this.anomalyHits(now)) if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     await Promise.all(runs);
+  }
+
+  /**
+   * Anomaly rules, every minute: unusual = far from the learned usual value of this hour (operators/anomaly.ts).
+   * start once it lasted `for`, end when it is back to normal after a start. The first check is the baseline
+   * (unusual already: fires after it was normal again); while an hour is still learning nothing is unusual.
+   */
+  private anomalyHits(now: Date): { r: Rule; ev: AnomalyEvent }[] {
+    const out: { r: Rule; ev: AnomalyEvent }[] = [];
+    const t = now.getTime();
+    for (const r of this.active()) {
+      if (r.when.type !== "anomaly") continue;
+      const w = r.when;
+      const rd = this.ctx.anomaly?.(w, now);
+      if (!rd) continue; // nothing recorded lately: keep the state
+      const inside = isAnomalous(w, rd);
+      let st = this.anomalyRuns.get(r.name);
+      const ev = (event: "start" | "end"): AnomalyEvent => ({
+        kind: "anomaly",
+        event,
+        source: (["ga", "weather", "space", "ups", "water", "stock", "poll"] as const).filter((k) => w[k] !== undefined).map((k) => `${k} ${w[k]}${w.field ? ` ${w.field}` : ""}`)[0]!,
+        value: rd.value,
+        expected: rd.expected,
+        deviation: rd.deviation,
+        ...(rd.sigmas !== undefined && { sigmas: rd.sigmas }),
+        days: rd.days,
+      });
+      if (!st) {
+        const now1 = inside && w.immediate; // unusual at the first check and asked to fire anyway
+        this.anomalyRuns.set(r.name, { inside, ...(inside && { since: t, done: !now1, started: false }), armed: rd.armed });
+        if (!rd.armed) this.note(r, `learning: ${rd.days} day(s) of data for this hour`, ev("start"));
+        else if (inside && !now1) this.note(r, "baseline: unusual already (fires after it was normal again)", ev("start"));
+        if (!now1) continue;
+        st = this.anomalyRuns.get(r.name)!;
+      }
+      if (rd.armed !== st.armed) this.note(r, rd.armed ? `armed: learned ${rd.days} days for this hour` : `learning: ${rd.days} day(s) of data for this hour`, ev("start"));
+      st.armed = rd.armed;
+      if (inside) {
+        if (!st.inside) Object.assign(st, { inside: true, since: t, done: false, started: false });
+        if (st.done || t - st.since! < (w.for ? parseDuration(w.for)! : 0)) continue;
+        st.done = st.started = true;
+        log.info(`rule "${r.name}": anomaly, ${rd.value} against usual ${rd.expected}`);
+        if (!this.shadow) metrics.anomalies.inc({ rule: r.name });
+        if ((w.event ?? "start") === "start") out.push({ r, ev: ev("start") });
+        else this.note(r, `anomaly started (${rd.value}, usual ${rd.expected}): fires when it ends`, ev("start"));
+      } else if (st.inside) {
+        const started = st.started;
+        Object.assign(st, { inside: false, since: undefined, done: false, started: false });
+        if (started && w.event === "end") out.push({ r, ev: ev("end") });
+      }
+    }
+    return out;
   }
 
   /** Calendar rules: occurrences whose start (or end) + offset falls in this minute. */
@@ -911,6 +974,23 @@ export class RuleEngine {
       const want = r.when.event ?? "start";
       if (want !== ev.event) {
         if (ev.event !== "change" && want !== "change") this.cancel(r, `power limit ${ev.event}`);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /**
+   * An appliance started, is done or was reset: its rules for that event fire; running actions of the same
+   * appliance's other events are canceled (a "not emptied yet" reminder stops once the door opens or a new run starts).
+   */
+  async onAppliance(ev: ApplianceEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "appliance" || r.when.appliance !== ev.appliance) continue;
+      if ((r.when.event ?? "done") !== ev.event) {
+        this.cancel(r, `${ev.appliance} ${ev.event}`);
         continue;
       }
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));

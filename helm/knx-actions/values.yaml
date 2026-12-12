@@ -48,8 +48,8 @@ securityContext:
   allowPrivilegeEscalation: false
   capabilities: { drop: [ALL] }
 
-# Variables (house mode, ...) are saved to /data/state.json. Default: an emptyDir (kept while the pod lives).
-# Give an existing PVC to keep them across pod restarts and upgrades.
+# Variables (house mode, ...) are saved to /data/state.json, the history store to /data/history.db.
+# Default: an emptyDir (kept while the pod lives). Give an existing PVC to keep them across pod restarts and upgrades.
 state:
   existingClaim: ""
 

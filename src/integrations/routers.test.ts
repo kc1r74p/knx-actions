@@ -286,25 +286,25 @@ describe("OpenWrt (ubus)", () => {
   test("login, associated clients of all radios (deduplicated), names from host hints", async () => {
     const d = owrt();
     const r = router({ type: "openwrt", password: "pw" }, d.io);
-    expect((await router({ type: "openwrt", password: "pw", leases: false }, d.io).list())).toEqual([
+    expect((await router({ type: "openwrt", password: "pw" }, d.io).list())).toEqual([
       { mac: "AA:BB:CC:DD:EE:01", ip: "192.168.1.20", name: "phone" },
       { mac: "AA:BB:CC:DD:EE:02", ip: undefined, name: undefined },
     ]);
   });
 
-  test("DHCP leases add wired devices (expired ones left out); leases: false or no rights = Wi-Fi only", async () => {
-    const r = router({ type: "openwrt", password: "pw" }, owrt().io);
+  test("DHCP leases add wired devices (expired ones left out); off by default (Wi-Fi only); no rights = Wi-Fi only", async () => {
+    const r = router({ type: "openwrt", password: "pw", leases: true }, owrt().io);
     expect(macs(await r.list())).toEqual(["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:10", "aa:bb:cc:dd:ee:11"]);
     expect((await r.list()).find((c) => c.mac === "aa:bb:cc:dd:ee:10")).toEqual({ mac: "aa:bb:cc:dd:ee:10", ip: "192.168.1.30", name: "nas" });
     expect((await r.list()).find((c) => c.mac === "aa:bb:cc:dd:ee:11")!.name).toBeUndefined();
-    expect((await router({ type: "openwrt", password: "pw", leases: false }, owrt().io).list()).length).toBe(2);
-    expect((await router({ type: "openwrt", password: "pw" }, owrt("denied", true).io).list()).length).toBe(2);
+    expect((await router({ type: "openwrt", password: "pw" }, owrt().io).list()).length).toBe(2);
+    expect((await router({ type: "openwrt", password: "pw", leases: true }, owrt("denied", true).io).list()).length).toBe(2);
   });
 
   test("an expired session logs in again (both error shapes)", async () => {
     for (const how of ["denied", "status6"] as const) {
       const d = owrt(how);
-      const r = router({ type: "openwrt", password: "pw" }, d.io);
+      const r = router({ type: "openwrt", password: "pw", leases: true }, d.io);
       await r.list();
       d.expire();
       expect((await r.list()).length).toBe(4);

@@ -148,6 +148,7 @@ What each piece can be used for:
 | [Grid monitor](#grid-monitor-power-outages) | `grid` | `grid` | | Outage: emergency light on, NAS shut down |
 | [UPS](#ups-nut) | `ups` | `ups` | | On battery for a minute → heating rod off |
 | [Power limit (§14a)](#power-limit-14a) | `limit` | `limited` | | Grid operator limit → wallbox to minimum first |
+| [Appliances](#appliances-washer-dryer-dishwasher) (from power draw) | `appliance` | `appliance` | | Washer done → push, again in 30 minutes if not emptied |
 | [Electricity prices](#electricity-prices) | `price` | `price` | | Dishwasher in tonight's cheapest 3 hours |
 | [Renewable share](#renewable-share-green-hours) | `renewable` | `renewable` | | Charge the car in the greenest hours |
 | [Weather and forecast](#weather-and-forecast) | `weather` | `weather` | | Storm ahead → awnings up |
@@ -199,6 +200,8 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Combining conditions](#combining-conditions-any-not): `if.any` (or) and `if.not`
 - [Recent events](#recent-events-fired-seen): `if.seen` (motion within 10 minutes), `if.fired` (a rule ran recently)
 - [House mode (variables)](#house-mode-variables): `variables`, `set` action, `if.variable`, `variable` trigger (home, away, vacation, party, sleep)
+- [History](#history-recorded-values): `history` records values over time (SQLite), `if.history` (average of the last 24 h, warmer than yesterday)
+- [Anomalies and leaks](#anomalies-and-leaks): `anomaly` trigger and `if.anomaly` (learned usual value per hour: power draw much higher than usual), water running at night
 - [Energy counters and durations](#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
 - [Watchdogs and sequences](#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
 - [Delays and run mode](#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
@@ -364,6 +367,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` space | `field` (`kp`, `iss.visible`, ...), `value` / `above` / `below`, `for`. See [Aurora and the ISS](#aurora-and-the-iss). |
 | `when` reachable | `monitor` (a name from `monitors`), `event`: `down` \| `up`. See [Reachability](#reachability-internet-servers). |
 | `when` limit | `event`: `start` (default) | `end` | `change`. See [Power limit](#power-limit-14a). |
+| `when` appliance | `appliance` (a name from `appliances`), `event`: `done` (default) \| `start` \| `reset`. See [Appliances](#appliances-washer-dryer-dishwasher). |
 | `when` variable | `name`, `value` (optional). See [House mode](#house-mode-variables). |
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
 | `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional) or `query` (URL parameter, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
@@ -380,14 +384,17 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](#watchdogs-and-sequences). |
 | `when` aggregate | `gas` (2+), `interface`, `fn`: `min` | `max` | `avg` | `sum` | `count` (+ `match`), `value` / `above` / `below`, `for`. See [Aggregates](#aggregates-several-gas). |
 | `when` silent | `ga` (+ `interface`) or `topic`, `after` (at least `1m`), `event`: `silent` (default) | `back`. See [Watchdogs](#watchdogs-and-sequences). |
+| `when` anomaly | A recorded source (`ga`, `weather`, `space`, `ups` + `field`, `water`, `stock`, `poll`), `direction` (`above`, default, \| `below` \| `both`), `sigma` (default 3) and/or `factor`, `min` (smallest deviation), `window` (`15m`), `learn` (`14d`), `samples` (days before it arms, 7), `weekend` (learn weekends apart), `for`, `event`: `start` (default) \| `end`, `immediate` (fire at once if already unusual at start/reload). Needs `history`. See [Anomalies and leaks](#anomalies-and-leaks). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
-| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `zone: {person: zone \| [zone, ...]}`, `distance: {person: {above?, below?}}` (m from home) ([OwnTracks](#owntracks-geofencing)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
+| `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `zone: {person: zone \| [zone, ...]}`, `distance: {person: {above?, below?}}` (m from home) ([OwnTracks](#owntracks-geofencing)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `history: [{ga | weather | space | ups | water | stock | poll, field?, window?, stat?, ago?, change?, above? | below?}]` ([history](#history-recorded-values)), `anomaly: [{source, direction?, sigma?, factor?, min?, window?, learn?, samples?, weekend?}]` ([anomalies](#anomalies-and-leaks)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
 | `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
 | `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
+| `appliances` | name → one source: `ga` (+ `interface`), `mqtt` (`topic`, `path`), `modbus {…}` or `http` (`url`, `path`, `headers`, `timeout`) + `every` (`10s`); `start` (W), `startAfter` (`1m`), `finish` (W, default `start`), `finishAfter` (`5m`), `standby` (W), `reset` (`ga` + `interface`/`value`, `after`). See [Appliances](#appliances-washer-dryer-dishwasher). |
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
+| `history` | `record` (list of `{ ga }` (address or name), `{ weather }`, `{ space }`, `{ ups, field }`, `{ water, field? }`, `{ stock, field? }`, `{ poll: <rule> }`), `retention` (`30d`), `raw` (keep every value this long, then averages; default: `retention`), `bucket` (`5m`), `token` (protects `GET /history`). Saved next to `STATE_PATH`. See [History](#history-recorded-values). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
 | `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
@@ -417,7 +424,7 @@ Actions default to the interface the telegram came from (MQTT and schedules: the
 Action fields (`value`, `message`, `topic`, `payload`, webhook `url`/`headers`/`body`) can use values from the triggering event:
 telegrams have `{{ga}} {{value}} {{src}} {{interface}} {{event}}`, MQTT messages `{{topic}} {{value}} {{payload}}`,
 http polls `{{url}} {{status}} {{value}} {{body}}`, modbus polls `{{host}} {{unit}} {{register}} {{value}}` (`{{sunspec}}` instead of `{{register}}` with SunSpec), grid triggers `{{event}} {{from}} {{reason}} {{downFor}} {{since}}`,
-and `increase` triggers add `{{increase}} {{baseline}}`.
+`increase` triggers add `{{increase}} {{baseline}}`, and anomaly triggers have `{{value}} {{expected}} {{deviation}} {{sigmas}} {{days}} {{source}} {{event}}` ([anomalies](#anomalies-and-leaks)).
 A field that is exactly `"{{value}}"` keeps the raw type (boolean, number, object), so it can be written to KNX
 as is. Dotted paths work: `{{value.brightness}}`. In YAML, always quote them: `value: "{{value}}"`.
 
@@ -738,6 +745,153 @@ rules:
 - In a [dry run](#dry-run-and-trace), `set` is only logged (the variable keeps its value).
 - Publish the mode for other systems with an `mqtt` action in a `variable` rule (retained).
 
+### History (recorded values)
+
+knx-actions can record values over time in a small SQLite database (built into Bun, no extra service) and
+check them in rules: "the average of the last 24 hours", "warmer than this time yesterday", "the heating ran
+more than 6 hours today".
+
+```yaml
+history:
+  retention: 90d        # delete older values (default 30d)
+  raw: 7d               # keep every value 7 days, then only 5-minute averages (min/max/count kept)
+  bucket: 5m
+  record:
+    - { ga: 1/2/3 }                         # a GA (in groupAddresses: its DPT decodes the value)
+    - { ga: Living room temperature }       # or the name of a groupAddresses entry
+    - { ga: 3/1/1 }                         # a switch: on/off is stored as 1/0
+    - { weather: temperature }              # a weather / space field
+    - { ups: main, field: battery.charge }  # a UPS, water gauge or stock value
+    - { poll: PV power }                    # every value of an http/modbus trigger rule
+
+rules:
+  - name: Cold week -> start the heating season early
+    when: { type: schedule, at: "07:00" }
+    if:
+      history:
+        - { weather: temperature, window: 72h, stat: avg, below: 12 }
+    then:
+      - { action: write, ga: 3/0/1, value: true }
+
+  - name: Living room much warmer than yesterday at this time -> notify
+    when: { type: schedule, every: 30m }
+    if:
+      history:
+        - { ga: 1/2/3, ago: 24h, change: true, above: 3 }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Living room 3 °C warmer than yesterday" }
+
+  - name: Heating ran more than 6 h today -> log
+    when: { type: schedule, at: "22:00" }
+    if:
+      history:
+        - { ga: 3/1/1, window: 22h, stat: avg, above: 0.27 }   # on 27 % of the time
+    then:
+      - { action: log, message: "heating on for more than 6 hours" }
+```
+
+| `if.history` field | Meaning |
+| --- | --- |
+| source | One of `ga`, `weather`, `space`, `ups` + `field`, `water` (+ `field`), `stock` (+ `field`), `poll` (a rule name), as in `record`. It must be recorded. |
+| `window` | The statistic over that span, like `24h`. Without: the value at that time. |
+| `stat` | `avg` (default; time-weighted: each value holds until the next), `mean` (plain average of the values), `min`, `max`, `sum`, `count`, `first`, `last`, `delta` (last - first, e.g. a meter's consumption). |
+| `ago` | Shift back: the window ends (or the value is taken) that long ago, e.g. `ago: 24h` = same time yesterday. |
+| `change` | With `ago`: compare now with `ago` earlier (now minus then); with a `window`, the statistic of both windows. |
+| `above` / `below` | The comparison. Nothing recorded (yet) = unknown: doesn't hold. |
+
+- Saved to `history.db` next to `STATE_PATH` (in the image `/data/history.db`), or `HISTORY_PATH`. Mount `/data`
+  as a volume, like for the [variables](#house-mode-variables). With `STATE_PATH=""` the history stays in memory.
+- Values are written once a second in one transaction, so a busy bus doesn't wear out an SD card; old ones are
+  downsampled and deleted hourly. Only numbers and true/false (1/0) are recorded.
+- A damaged database file is moved aside (`history.db.corrupt-<time>`) and a new one started; a file that can't
+  be opened at all leaves the history in memory. Errors are logged and counted (`knx_actions_history_errors_total`),
+  rules keep running.
+- GAs are recorded from the bus (writes and responses) and from knx-actions' own writes. Renaming a GA in
+  `groupAddresses` keeps its history (stored by address).
+- `GET /history` lists the recorded keys and the row count; `GET /history?key=ga:1/2/3&window=24h&bucket=1h` gives
+  the statistics of the window and averages per bucket. Keys: `ga:1/2/3`, `weather:temperature`, `space:kp`,
+  `ups:main:battery.charge`, `water:rhine:level`, `stock:dax:price`, `poll:<rule>`.
+- `history.token` (at least 16 characters, e.g. `"${HISTORY_TOKEN}"`) protects `/history`: send
+  `Authorization: Bearer <token>` or `?token=`; without it the answer is 401. `/status.history` then shows only the
+  row count (no keys or path). Off by default, like the rest of the unauthenticated endpoints.
+
+### Anomalies and leaks
+
+With [history](#history-recorded-values) on, knx-actions learns what is **usual** for a value at each hour of the
+day, and an `anomaly` trigger fires when the value is far from it: the house draws 3 kW at 3 am where it usually
+draws 200 W, the heat pump runs at noon on a warm day, the water meter turns at night.
+
+```yaml
+history:
+  record:
+    - { ga: House power }        # W
+    - { ga: Water flow }         # l/min
+    - { ga: Heating pump }       # on/off, recorded as 1/0
+
+rules:
+  - name: Power draw much higher than usual -> notify
+    when: { type: anomaly, ga: House power, sigma: 4, min: 500, for: 15m, immediate: true }   # immediate: also if already unusual after a restart
+    cooldown: 2h
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Power {{value}} W, usual {{expected}} W at this hour" }
+
+  - name: Heating running unusually long -> notify
+    # share of the last 3 hours the pump was on, against the usual share at this hour (weekends apart)
+    when: { type: anomaly, ga: Heating pump, window: 3h, factor: 1.5, min: 0.25, weekend: true, learn: 28d }
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Heating on {{value}} of the time, usual {{expected}}" }
+```
+
+How it learns: for each of the last `learn` days (default `14d`, not today) and each hour of the day, the
+time-weighted average over `window`-long pieces of that hour (a `15m` window gives four pieces per hour and
+day). Per hour the usual value is the median of those pieces and the spread is a robust standard deviation
+(1.4826 × the median absolute deviation), so one earlier leak or party in the learning days barely moves it.
+The current value is the average over the last `window`, compared with the hour it is in. Booleans count as
+1/0, so the average is the share of the time on. Learning happens once a day from the history store (kept in
+memory, nothing extra on disk); a restart or reload relearns.
+
+| `anomaly` field | Meaning |
+| --- | --- |
+| source | One of `ga`, `weather`, `space`, `ups` + `field`, `water` (+ `field`), `stock` (+ `field`), `poll` (a rule name), as in `history.record`. It must be recorded. |
+| `direction` | `above` (default): higher than usual; `below`: lower; `both`. |
+| `sigma` | At least this many spreads away from the usual value. Default 3 when `factor` isn't set. |
+| `factor` | Above: value ≥ usual × factor; below: value ≤ usual / factor (for positive values). With `sigma` too, both must hold. |
+| `min` | The deviation must be at least this much, in the value's unit: no alarm for 5 W over a usual 1 W, or for a flow when the usual value is exactly 0 and a sensor reports noise. |
+| `window` | The current value = average over this long, `1m`-`24h`, default `15m`. Longer = calmer. |
+| `learn` | Learn from this many past days, default `14d`; at most `history.retention`. |
+| `samples` | Days with data an hour needs before it arms, default 7 (4 with `weekend: true`). While an hour is learning, nothing there is unusual (the trace says `learning: n day(s)`). |
+| `weekend` | `true`: learn Saturdays/Sundays and weekdays apart (needs about 4 weeks of `learn` for 7 weekend days). |
+| `for` (trigger) | The anomaly must last this long (checked every minute). |
+| `event` (trigger) | `start` (default): fires once per anomaly; `end`: when it is back to normal after a start. |
+| `immediate` (trigger) | `true`: an anomaly already going on at the first check (start or reload) fires right away (after `for`) instead of being the baseline. Default `false`. Use it for leak alerts, where a restart must not hide a running leak. |
+
+- Checked every minute. Like other triggers, the first check after a start or reload is the baseline: an
+  anomaly already going on then fires only after the value was normal again (with `immediate: true` it fires
+  right away, after `for`).
+- `if.anomaly: [{ ga: House power, sigma: 3 }]` holds while the value is unusual now (same fields, without
+  `for` and `event`), e.g. on a schedule or a telegram trigger.
+- Every anomaly a trigger detects (after its `for`) counts in `knx_actions_anomalies_total{rule}`, also when
+  conditions or a cooldown stop the rule.
+- A usual value that never varies (always 0 at night) has no spread: then any deviation counts, so set `min`.
+
+**Water running at night (no learning needed).** "Flow above 0 for 30 minutes between 01:00 and 05:00" is
+better written with `if.history` than with `for`: a telegram trigger with `for: 30m` fires once, 30 minutes
+after the flow started, so a leak that started at 22:00 fires at 22:30, outside `between`, and never again. A
+schedule that looks back at the recorded minimum catches it at 01:00 too:
+
+```yaml
+  - name: Water running at night -> close the main valve
+    when: { type: schedule, every: 5m }
+    if:
+      between: ["01:00", "05:00"]
+      history:
+        - { ga: Water flow, window: 30m, stat: min, above: 0 }   # never 0 in the last 30 minutes
+    cooldown: 4h
+    then:
+      - { action: write, ga: 5/0/1, value: false }
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Water ran for 30 minutes at night: main valve closed" }
+```
+
 ### Energy counters and durations
 
 Switch actuators with energy metering (MDT, Gira, ABB, Theben and others) send per channel the **power**
@@ -772,7 +926,7 @@ current. `above`/`below` work on power right away. For the counter, for "how lon
         ga: 7/4/13
         onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Bathroom heater did NOT switch off: {{error}}" }]
 
-- name: Washing machine finished
+- name: Washing machine finished                         # simple version; pauses, energy, reminders: see Appliances
   when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # channel power, W (DPT 14.056)
   then:
     - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washing machine is done" }
@@ -1095,7 +1249,7 @@ presence:
 | `unifi` | Integration API (`/proxy/network/integration/v1/sites/{site}/clients`), header `X-API-KEY` | `apiKey` (UniFi Network → Settings → Control Plane → Integrations), `site` (`default`, or its name) | connected clients |
 | `unifi` (older) | web UI API (`/api/auth/login`, `stat/sta`; self-hosted controllers: `/api/login`, host `https://host:8443`) | `user` + `password` of a local admin (read-only is enough) | connected stations |
 | `glinet` | firmware 4.x JSON-RPC (`/rpc`: `challenge`, `login`, `clients.get_list`) | `password` of the web admin (`user` `root`) | clients marked online |
-| `openwrt` | ubus over HTTP (`/ubus`: `session.login`, `iwinfo.assoclist`, `luci-rpc.getDHCPLeases`, names from `luci-rpc.getHostHints`), needs LuCI | `password` (`user` `root`, or a user with rights for `iwinfo` and `luci-rpc`) | Wi-Fi clients associated now, plus devices with a DHCP lease (wired ones; `leases: false` = Wi-Fi only) |
+| `openwrt` | ubus over HTTP (`/ubus`: `session.login`, `iwinfo.assoclist`, `luci-rpc.getDHCPLeases`, names from `luci-rpc.getHostHints`), needs LuCI | `password` (`user` `root`, or a user with rights for `iwinfo` and `luci-rpc`) | Wi-Fi clients associated now, plus, with `leases: true`, devices with a DHCP lease (wired ones) |
 | `pfsense` | [pfREST](https://pfrest.org) package (`GET /api/v2/diagnostics/arp_table`), header `X-API-Key` | `apiKey` (enable "API Key" authentication in the package settings) | ARP entries |
 | `opnsense` | built-in API (`GET /api/diagnostics/interface/get_arp`), Basic auth | `apiKey` + `apiSecret` (System → Access → Users → API keys; privilege "Diagnostics: ARP Table") | ARP entries not expired |
 
@@ -1113,8 +1267,8 @@ presence:
   (pfSense: up to 20 minutes): leaving shows up later than with an access point. Several access points: list
   each one; a device seen by any of them counts.
 - OpenWrt DHCP leases outlive a device by up to the lease time (often 12 h), so a wired device looks home that
-  long after it left. Use `leases: false` if you only want Wi-Fi presence, and shorten the lease time for
-  devices you track. Without rights for `luci-rpc getDHCPLeases` only Wi-Fi clients are seen.
+  long after it left. That is why `leases` is off by default: set `leases: true` to see wired devices, and shorten the lease
+  time for devices you track. Without rights for `luci-rpc getDHCPLeases` only Wi-Fi clients are seen.
 - Use a separate user or key with as few rights as possible. Credentials go in `${VAR}`.
 - Tested against fake devices built from the vendors' documentation, not yet on every brand's hardware: please
   report what your router answers when something doesn't match.
@@ -1562,6 +1716,85 @@ rules:
 - Wire and register the control box as your installer and grid operator require. knx-actions decides what turns down
   first; it doesn't replace the wiring the grid operator expects, and the safety notes for
   [heavy loads](#safety-with-heavy-loads) apply.
+
+### Appliances (washer, dryer, dishwasher)
+
+A washing machine, dryer or dishwasher without a smart connection still tells when it's done: by its power draw.
+Measure it with an actuator that has current detection (KNX), a smart plug (Shelly, Tasmota, Zigbee via MQTT or
+HTTP) or a meter (Modbus), and knx-actions follows each appliance through **idle → running → done → idle**.
+
+```yaml
+groupAddresses:
+  4/1/10: { name: Washer power, dpt: "14.056" }            # W; a kW value (DPT 9.024) is converted
+  4/1/11: { name: Washer door, dpt: "1.019" }              # door contact, true = open
+
+appliances:
+  washer:
+    ga: 4/1/10
+    start: 10                                              # W: running once above 10 W ...
+    startAfter: 1m                                         # ... for a minute (default 1m)
+    finish: 5                                              # W: done once below 5 W ...
+    finishAfter: 5m                                        # ... for 5 minutes (default 5m): longer than any pause
+    reset: { ga: 4/1/11, after: 4h }                       # emptied: door opened (value true), or after 4 h
+  dryer:
+    mqtt: { topic: tele/dryer/SENSOR, path: ENERGY.Power } # Tasmota plug
+    start: 50
+    finish: 5
+    finishAfter: 3m
+    standby: 0.5                                           # switched off (0 W) after it was done = emptied
+  dishwasher:
+    http: { url: "http://192.168.1.60/rpc/Switch.GetStatus?id=0", path: apower }   # Shelly Plus plug
+    every: 15s                                             # modbus/http are polled (default 10s)
+    start: 15
+    finishAfter: 45m                                       # the drying phase draws nothing for half an hour
+
+rules:
+  - name: Washer done -> push, and again after 30 min until emptied
+    when: { type: appliance, appliance: washer }           # event: done (default)
+    then:
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Washer done after {{duration}} ({{energy}} Wh)" }
+      - { action: delay, for: 30m }                        # opening the door (reset) cancels the rest
+      - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "The washer is still full" }
+
+  - name: Dryer done -> hallway LED green while it waits
+    when: { type: appliance, appliance: dryer }
+    then:
+      - { action: write, ga: 1/5/20, value: true }
+
+  - name: Dryer emptied -> LED off
+    when: { type: appliance, appliance: dryer, event: reset }
+    then:
+      - { action: write, ga: 1/5/20, value: false }
+
+  - name: Leaving -> remind me the washer is running
+    when: { type: telegram, ga: 1/0/9, value: true }       # "leaving" button
+    if: { appliance: { washer: running } }
+    then:
+      - { action: write, ga: 1/0/10, value: "Washer still running", dpt: "16.001" }
+```
+
+| Part | Meaning |
+| --- | --- |
+| source | exactly one: `ga` (+ `interface`; in groupAddresses, read after each connect), `mqtt` (`topic`, `path` to the number in a JSON payload), `modbus` (like a [modbus trigger](#modbus-tcp): `register` … or `sunspec`) or `http` (GET `url`, `path`, `headers`, `timeout`); modbus/http are polled every `every` (`10s`) |
+| `start`, `startAfter` | running once the power stays above `start` W for `startAfter` (`1m`); short spikes (a display, the pump) don't count |
+| `finish`, `finishAfter` | done once it stays below `finish` W (default: `start`) for `finishAfter` (`5m`). Pick `finishAfter` longer than the longest pause: soaking, the dryer's anti-crease turns, a dishwasher's drying phase |
+| `reset` | done → idle when `ga` sends `value` (default `true`: a door contact or button) and/or `after` that long |
+| `standby` | done → idle once the power drops to `standby` W or below **after** the run was done (switched off). Below `finish`; an appliance that switches itself off during `finishAfter` stays done until reset |
+| `when` appliance | `event`: `done` (default), `start` or `reset`. The events of one appliance cancel each other's running actions: a reminder waiting in a `delay` after `done` stops at `reset` or the next `start` |
+| `if.appliance` | `{ washer: running }` or a list of states, `{ dryer: [running, done] }` |
+
+- Placeholders: `{{appliance}}`, `{{event}}`, `{{power}}` (W now), `{{since}}`; `done` and `reset` also carry the
+  (last) run: `{{duration}}` (`"1h 32m"`), `{{minutes}}`, `{{energy}}` (Wh, the power readings integrated),
+  `{{peak}}` (W); `reset` adds `{{reason}}` (`ga`, `after`, `standby`) and `{{waited}}` (how long it was done).
+- A new run from `done` starts without a `reset` event. No reset configured: it stays `done` until the next run.
+- Readings are held until the next one, so an actuator that only sends on change works; energy is computed from them,
+  so a plug that reports every 10 s gives a better figure than one that reports on 10 % changes.
+- After a restart every appliance starts `idle`; one that is already drawing power resumes its run without a `start`
+  event, its `done` still comes (with the duration since the restart). A config reload keeps the state of appliances
+  whose config didn't change.
+- `/status` shows `appliances` (state, since when, the last reading, the current or last run). Metrics
+  `knx_actions_appliance_runs_total`, `knx_actions_appliance_power_watts`, `knx_actions_appliance_running`.
+  Simulate: `curl -s localhost:8080/simulate -d '{"appliance": "washer", "event": "done"}'`.
 
 ### Electricity prices
 
@@ -3506,6 +3739,7 @@ curl -s localhost:8080/simulate -d '{"ga": "1/1/1", "value": true}'          # +
 curl -s localhost:8080/simulate -d '{"topic": "zigbee/button", "payload": {"action": "single"}}'
 curl -s localhost:8080/simulate -d '{"weather": {"gusts": 70}}'
 curl -s localhost:8080/simulate -d '{"monitor": "internet", "event": "down"}'
+curl -s localhost:8080/simulate -d '{"appliance": "washer", "event": "done"}'       # start | done | reset
 curl -s localhost:8080/simulate -d '{"aircraft": [{"hex": "a1b2c3", "lat": 52.5205, "lon": 13.4049}]}'
 curl -s localhost:8080/simulate -d '{"space": {"kp": 7}}'
 curl -s localhost:8080/simulate -d '{"warnings": [{"event": "Thunderstorm", "severity": "severe", "headline": "Severe thunderstorm"}]}'
@@ -3615,6 +3849,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 - `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), presence routers (`routers`), OwnTracks zone names per person (`owntracks`; distance, age, battery and accuracy only with `presence.owntracks.distance: true`, coordinates only with `coordinates: true`), FRITZ!Box calls (`calls`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
+- `GET /history` – recorded keys and row count; `?key=ga:1/2/3&window=24h&bucket=1h`: statistics and averages per bucket ([history](#history-recorded-values))
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](#incoming-webhooks))
 - `POST /owntracks` – OwnTracks HTTP mode, Basic auth; 404 without `presence.owntracks.http` ([OwnTracks](#owntracks-geofencing))
@@ -3655,6 +3890,10 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_monitor_up` | `monitor` | gauge, 1 while a target answers, 0 when down (only with `monitors`) |
 | `knx_actions_monitor_checks_total` | `monitor`, `result` | monitor rounds, `result="ok"\|"fail"` |
 | `knx_actions_monitor_events_total` | `monitor`, `event` | monitor state changes, `down` / `up` |
+| `knx_actions_appliance_runs_total` | `appliance` | completed runs (`done`) |
+| `knx_actions_appliance_polls_total` | `appliance`, `result` | power reads of modbus/http appliances, `result="ok"\|"error"` |
+| `knx_actions_appliance_power_watts` | `appliance` | gauge, last power reading (only with `appliances`) |
+| `knx_actions_appliance_running` | `appliance` | gauge, 1 while running |
 | `knx_actions_aircraft_seen` | | gauge, aircraft with a current position (only with `aircraft`) |
 | `knx_actions_aircraft_fetches_total` | `result` | aircraft list fetches, `result="ok"\|"error"` |
 | `knx_actions_renewable_share` | `country` | gauge, current renewable share in % (only with `renewables`) |
@@ -3666,6 +3905,10 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_warning_fetches_total` | `source`, `result` | warning fetches per source |
 | `knx_actions_mcp_calls_total` | `tool`, `result` | [MCP](#ai-assistants-mcp) tool calls, `result="ok"\|"error"\|"unauthorized"` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
+| `knx_actions_history_writes_total` | `result` | values written to the [history](#history-recorded-values), `result="ok"\|"error"` |
+| `knx_actions_history_errors_total` | `op` | history store failures, `op="open"\|"write"\|"read"\|"prune"` |
+| `knx_actions_history_rows` | | gauge, rows in the history store (only with `history`) |
+| `knx_actions_anomalies_total` | `rule` | anomalies detected by [anomaly](#anomalies-and-leaks) triggers (after their `for`) |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
 | `knx_actions_update_available` | `current`, `latest` | gauge, 1 when a newer release exists ([update check](#security-and-updates)) |
 | `knx_actions_start_time_seconds` | | gauge |
@@ -3683,7 +3926,7 @@ built on the metrics above. Rows: overview (uptime, rules fired, action/poll/ver
 rules (fired, skipped/canceled, cooldown left), actions (by type and result, verified writes), connections (KNX/MQTT
 connected, telegrams, MQTT messages), polls and feeds (http/modbus polls per rule, failed feed fetches), house and
 grid (grid, power limit, UPS, presence, monitors, price, renewable share), outside (warnings, Kp, aircraft), system
-(config reloads, MCP calls, variable saves). Panels of features you don't use stay empty.
+(config reloads, MCP calls, variable saves, history writes and rows). Panels of features you don't use stay empty.
 
 Prometheus has to scrape knx-actions first (`/metrics`, e.g. `scrape_interval: 30s`). Both dashboards have
 `job` and `instance` variables (default: all).
@@ -3728,6 +3971,7 @@ a package (REST integration, polled every 30 s) and a dashboard made of core car
 | `KNX_LOGLEVEL` | `error` | knxultimate internal logs |
 | `DRY_RUN` | | `true`: [dry run](#dry-run-and-trace) regardless of the config |
 | `STATE_PATH` | `./data/state.json` (image: `/data/state.json`) | where [variables](#house-mode-variables) are saved; empty: memory only |
+| `HISTORY_PATH` | `history.db` next to `STATE_PATH` | the [history](#history-recorded-values) database; memory only when `STATE_PATH` is empty |
 | `CONFIG_WATCH` | `true` | `false`: don't watch the config file ([reload](#config-reload) with `SIGHUP` only) |
 
 ## Deploy

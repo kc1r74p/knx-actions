@@ -115,8 +115,29 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   index.ts; `updates` is a restart field. Dev builds don't check.
 - `src/core/variables.ts` – `Variables` (house mode etc.): owned by index.ts (outlives reloads, `Shared.variables`), saved
   atomically to `STATE_PATH`; `set` action, `if.variable`, `RuleEngine.onVariable()`.
+- `src/core/history.ts` – `History` (top-level `history`): values over time in `bun:sqlite`, owned by index.ts (outlives
+  reloads, `Shared.history`), file `HISTORY_PATH` or `history.db` next to `STATE_PATH` (`:memory:` in tests / when
+  unusable; a damaged file is moved aside). Fed by `KnxHub.onValue` (bus + own writes), feed callbacks in runtime.ts
+  (`onValues`) and `Pollers` (`onPoll`, every polled value). Writes queued, flushed per second in one transaction
+  (queries flush first); hourly `prune()` folds rows older than `raw` into `bucket` averages, deletes past `retention`.
+  Read API (epoch ms): `stats(key, from, to)` (count/sum/mean, time-weighted `avg`, min/max/first/last/delta),
+  `valueAt(key, at)`, `points(key, from, to)`, `series(key, from, to, bucketMs)`; `record(key, value, at?)` for any
+  key; `getModel(name)`/`setModel(name, json)` for learned parameters. Keys via `historyKey()` (`ga:1/2/3`,
+  `weather:<f>`, `poll:<rule>`, ...). Pure parts in `src/operators/history.ts` (`summarize()`, `historyValue()` for
+  `if.history`, reached through `ActionContext.history`). Errors never throw: logged once, `history_errors_total`.
+  Statements are prepared and finalized by hand (`Database.transaction()`/`query()` keep the file locked on Windows).
+  `GET /history` in index.ts.
+- `src/operators/anomaly.ts` – `anomaly` trigger / `if.anomaly`: `learnModel()` (per local hour, optionally weekday/weekend:
+  median + 1.4826 x MAD of time-weighted `window` pieces of the last `learn` days, today left out), `isAnomalous()`
+  (direction, sigma/factor, `min` floor, armed after `samples` days). `Baselines` caches models per key+settings and
+  relearns once a day (in memory, `Runtime.baselines`, kept across reloads) → `ActionContext.anomaly`.
+  `RuleEngine.anomalyHits()` in `onTick` (first check = baseline, `for`, start/end, `anomalies_total`).
 - `src/monitors/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT
   before the engine; `RuleEngine.onLimit()` (start/end cancel each other), `if.limited`. No EEBus (SHIP needs client certs).
+- `src/monitors/appliance.ts` – `Appliances` (top-level `appliances`): washer/dryer/dishwasher from power draw (ga, mqtt, modbus/http
+  polled), idle → running (`start` for `startAfter`) → done (`finish` for `finishAfter`) → idle (`reset.ga`/`after`, `standby` after done).
+  Readings held, energy integrated; first reading above start = resumed run (no start event). index.ts feeds telegrams/MQTT;
+  `carryOver()` keeps unchanged appliances on reload; `RuleEngine.onAppliance()` (events cancel each other), `if.appliance`.
 - `src/core/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `operators/conditions.ts` (`conditionsMet` = no failure).
 - `src/core/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence + routers, grid, feeds, call monitor). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http` changes need a restart (`restartNeeded()`).
 - `src/operators/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc. `schedule.every` (minutes from midnight, `everyMatches()`) and `nextRun()` (`/status` `next`) live here too.
