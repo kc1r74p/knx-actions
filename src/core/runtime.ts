@@ -23,6 +23,7 @@ import { WaterFeed } from "../feeds/water";
 import { StockFeed } from "../feeds/stocks";
 import { RssFeed } from "../feeds/rss";
 import { DepartureFeed } from "../feeds/departures";
+import { OnvifFeed } from "../integrations/onvif";
 import type { Variables } from "./variables";
 import { PowerLimit } from "../monitors/powerlimit";
 import { log } from "./log";
@@ -49,6 +50,7 @@ export interface Runtime {
   stocks?: StockFeed;
   rss?: RssFeed;
   departures?: DepartureFeed;
+  onvif?: OnvifFeed;
   powerLimit?: PowerLimit;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
@@ -176,6 +178,8 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     new DepartureFeed(cfg.departures!, (watch, values) => void shared.current().onSource("departure", watch, values)),
   );
 
+  const onvif = keepOrMake(prev?.onvif, !!cfg.onvif, same("onvif"), () => new OnvifFeed(cfg.onvif!, (ev) => void shared.current().onOnvif(ev)));
+
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
   const ctx: ActionContext = {
@@ -228,5 +232,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, powerLimit, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, powerLimit, fresh };
 }

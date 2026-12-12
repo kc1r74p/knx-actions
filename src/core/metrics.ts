@@ -85,6 +85,7 @@ export const metrics = {
   stockFetches: reg(new Counter(`${P}_stock_fetches_total`, "Stock quote fetches by symbol and result (ok|error).")),
   rssFetches: reg(new Counter(`${P}_rss_fetches_total`, "RSS/Atom feed fetches by feed and result (ok|error).")),
   departureFetches: reg(new Counter(`${P}_departure_fetches_total`, "Public transport departure fetches by result (ok|error).")),
+  onvifPulls: reg(new Counter(`${P}_onvif_pulls_total`, "ONVIF event pulls by camera and result (ok|error).")),
   webhookCalls: reg(new Counter(`${P}_webhook_calls_total`, "Incoming webhook calls by hook and result (ok|unauthorized|not_found|bad_request).")),
   stateWrites: reg(new Counter(`${P}_state_writes_total`, "Saves of the variables file (STATE_PATH) by result (ok|error).")),
   mcpCalls: reg(new Counter(`${P}_mcp_calls_total`, "MCP tool calls by tool and result (ok|error|unauthorized).")),

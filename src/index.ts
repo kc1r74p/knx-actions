@@ -88,6 +88,9 @@ gauge("kp_index", "Planetary K index (top-level space).", () => (rt.space?.value
 gauge("warnings_active", "Active official warnings by severity (top-level warnings).", () =>
   rt.warnings ? ["minor", "moderate", "severe", "extreme", "unknown"].map((severity) => [{ severity }, rt.warnings!.warnings.filter((w) => w.severity === severity).length]) : [],
 );
+gauge("onvif_connected", "1 while the ONVIF event subscription of a device (top-level onvif) works.", () =>
+  (rt.onvif?.connected() ?? []).map(([camera, up]) => [{ camera }, up ? 1 : 0]),
+);
 gauge("ups_on_battery", "1 while the UPS runs on battery (top-level ups, NUT).", () =>
   [...(rt.ups?.values ?? [])].flatMap(([ups, v]) => (typeof v.onBattery === "boolean" ? [[{ ups }, v.onBattery ? 1 : 0]] : [])),
 );
@@ -180,6 +183,7 @@ const statusBody = () => ({
   ...(rt.stocks && { stocks: rt.stocks.status() }),
   ...(rt.rss && { rss: rt.rss.status() }),
   ...(rt.departures && { departures: rt.departures.status() }),
+  ...(rt.onvif && { onvif: rt.onvif.status() }),
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
@@ -239,10 +243,9 @@ const server = Bun.serve({
       },
     },
     "/mcp": (req) => handleMcp(req, mcpDeps),
-    // incoming webhooks (top-level webhooks): fire the hook's rules; POST only
-    "/hooks/:name": {
-      POST: (req) => handleWebhook(req, req.params.name, { config: () => rt.config, fire: (hook, body, query) => void rt.engine.onWebhook(hook, body, query) }),
-    },
+    // incoming webhooks (top-level webhooks): fire the hook's rules; POST, GET only on hooks with get: true
+    "/hooks/:name": (req) =>
+      handleWebhook(req, req.params.name, { config: () => rt.config, fire: (hook, body, query) => void rt.engine.onWebhook(hook, body, query) }),
     "/status": () => Response.json(statusBody()),
   },
   fetch: () => new Response("not found", { status: 404 }),
@@ -271,6 +274,7 @@ const shutdown = async () => {
   rt.stocks?.stop();
   rt.rss?.stop();
   rt.departures?.stop();
+  rt.onvif?.stop();
   rt.powerLimit?.stop();
   updateCheck?.stop();
   rt.engine.stop();

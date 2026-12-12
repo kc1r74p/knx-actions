@@ -146,13 +146,24 @@ export interface RssEvent {
   published?: string;
 }
 
-/** A webhook trigger fired: POST /hooks/<hook>. */
+/** An onvif trigger fired: an event of a camera, NVR or intercom started or ended. */
+export interface OnvifEvent {
+  kind: "onvif";
+  camera: string;
+  topic: string; // namespace prefixes removed: "RuleEngine/CellMotionDetector/Motion"
+  event: "start" | "end";
+  value: boolean | string; // the state item (IsMotion, State, ...), or the first data item of a stateless event
+  source: Record<string, string>; // VideoSourceConfigurationToken, InputToken, ...
+  data: Record<string, string>;
+}
+
+/** A webhook trigger fired: POST (or GET) /hooks/<hook>. */
 export interface WebhookEvent {
   kind: "webhook";
   hook: string;
   body: unknown; // JSON, form fields as an object, or text
   query: Record<string, string>; // URL parameters (token removed)
-  value?: unknown; // the body field at the trigger's path
+  value?: unknown; // the body field at the trigger's path, or the URL parameter at its query
 }
 
 /** A variable changed. */
@@ -181,6 +192,6 @@ export interface AggregateEvent {
   source: string; // the GA whose telegram caused the check
 }
 
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

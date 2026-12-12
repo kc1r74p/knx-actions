@@ -347,11 +347,12 @@ export interface StockTrigger extends Pick<Tracking, "for" | "rise" | "drop" | "
   below?: number;
 }
 
-/** An incoming HTTP call: POST /hooks/<hook> with the hook's token (top-level `webhooks`). Fires on every call, or when `path` matches. */
+/** An incoming HTTP call: POST /hooks/<hook> with the hook's token (top-level `webhooks`). Fires on every call, or when `path`/`query` matches. */
 export interface WebhookTrigger {
   type: "webhook";
   hook: string; // name in webhooks
   path?: string; // field of the request body ("state", "data.temp"); without it the whole body
+  query?: string; // instead of path: a URL parameter ("event" in /hooks/door?event=call)
   value?: unknown;
   above?: number;
   below?: number;
@@ -409,7 +410,21 @@ export interface AggregateTrigger extends AggregateSpec {
   for?: string;
 }
 
+/** An ONVIF event of a device in the top-level `onvif` (motion, person, doorbell, ...): start/end edges. */
+export interface OnvifTrigger {
+  type: "onvif";
+  camera: string; // name in onvif
+  detect?: OnvifDetect; // friendly topic filter; default any
+  topic?: string; // text in the topic, case-insensitive ("MyRuleDetector/PeopleDetect"); /status lists the seen ones
+  source?: string; // a value of the event's source items, e.g. an NVR channel's video source token
+  event?: "start" | "end"; // default start
+}
+
+export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "face", "package", "visitor", "line", "intrusion", "tamper", "input"] as const;
+export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
+
 export type Trigger =
+  | OnvifTrigger
   | WebhookTrigger
   | RssTrigger
   | DepartureTrigger
@@ -791,6 +806,16 @@ export interface StocksConfig {
 /** An incoming webhook: POST /hooks/<name> with this token (Authorization: Bearer, or ?token=). */
 export interface WebhookConfig {
   token: string; // at least 16 characters; use ${VAR}
+  get?: boolean; // also accept GET (devices that can only call a URL, like door intercoms); default false
+}
+
+/** An ONVIF device: camera, NVR or door intercom. Events through a PullPoint subscription (no callback to us). */
+export interface OnvifConfig {
+  host: string; // IP or hostname
+  port?: number; // ONVIF/HTTP port, default 80 (Reolink: 8000 on some models)
+  user?: string; // a user with ONVIF rights
+  password?: string; // use ${VAR}
+  path?: string; // device service, default "/onvif/device_service"
 }
 
 /** An RSS 2.0 or Atom feed. */
@@ -875,6 +900,7 @@ export interface Config {
   calendars?: Record<string, CalendarConfig>;
   holidays?: HolidaysConfig;
   ups?: Record<string, UpsConfig>;
+  onvif?: Record<string, OnvifConfig>;
   water?: WaterConfig;
   stocks?: StocksConfig;
   webhooks?: Record<string, WebhookConfig>;
@@ -1343,6 +1369,22 @@ export function validate(cfg: Config): Config {
     }
   }
 
+  const onvifNames = new Set<string>();
+  if (cfg.onvif !== undefined) {
+    if (!isMap(cfg.onvif) || !Object.keys(cfg.onvif).length) errs.push('onvif needs at least one device, like { frontdoor: { host: 192.168.1.50, user: admin, password: "${CAM_PASSWORD}" } }');
+    else
+      for (const [name, d] of Object.entries(cfg.onvif)) {
+        onvifNames.add(name);
+        const where = `onvif.${name}`;
+        if (!(typeof d?.host === "string" && /^(\[[0-9a-f:.]+\]|[^\s:/\[\]]+|[0-9a-f:]+)$/i.test(d.host))) errs.push(`${where}.host must be an IP address or hostname (port separately: port: 8000)`);
+        if (d?.port !== undefined && !(Number.isInteger(d.port) && d.port >= 1 && d.port <= 65535)) errs.push(`${where}.port must be a port number like 80 or 8000`);
+        if (d?.user !== undefined && typeof d.user !== "string") errs.push(`${where}.user must be text`);
+        if (d?.password !== undefined && typeof d.password !== "string") errs.push(`${where}.password must be text; use "\${VAR}"`);
+        if (d?.password !== undefined && d.user === undefined) errs.push(`${where}: password without user`);
+        if (d?.path !== undefined && !(typeof d.path === "string" && d.path.startsWith("/"))) errs.push(`${where}.path must start with /, like "/onvif/device_service"`);
+      }
+  }
+
   const hookNames = new Set<string>();
   if (cfg.webhooks !== undefined) {
     if (!isMap(cfg.webhooks)) errs.push('webhooks must be a mapping like { doorbell: { token: "${DOORBELL_TOKEN}" } }');
@@ -1351,6 +1393,7 @@ export function validate(cfg: Config): Config {
         hookNames.add(name);
         if (!/^[A-Za-z0-9_-]+$/.test(name)) errs.push(`webhooks.${name}: the name is part of the URL (/hooks/${name}): letters, digits, - and _ only`);
         if (!(typeof h?.token === "string" && h.token.length >= 16)) errs.push(`webhooks.${name}.token must be at least 16 characters (openssl rand -hex 32); use "\${VAR}"`);
+        if (h?.get !== undefined && typeof h.get !== "boolean") errs.push(`webhooks.${name}.get must be true or false`);
       }
   }
 
@@ -1894,7 +1937,18 @@ export function validate(cfg: Config): Config {
       if (!cfg.webhooks) errs.push(`${where}: webhook trigger needs the top-level "webhooks" config`);
       else if (!hookNames.has(w.hook)) errs.push(`${where}: unknown hook "${w.hook}" (not in webhooks)`);
       if (w.path !== undefined && !(typeof w.path === "string" && w.path.trim())) errs.push(`${where}: webhook path must be a field name like "state" or "data.temp"`);
+      if (w.query !== undefined && !(typeof w.query === "string" && w.query.trim() && w.query !== "token")) errs.push(`${where}: webhook query must be a URL parameter name like "event"`);
+      if (w.path !== undefined && w.query !== undefined) errs.push(`${where}: webhook trigger takes path (body field) or query (URL parameter), not both`);
       checkMatch(w, "webhook", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "onvif") {
+      const w = r.when;
+      if (!cfg.onvif) errs.push(`${where}: onvif trigger needs the top-level "onvif" config`);
+      else if (!onvifNames.has(w.camera)) errs.push(`${where}: unknown onvif device "${w.camera}" (not in onvif)`);
+      if (w.detect !== undefined && !ONVIF_DETECTS.includes(w.detect)) errs.push(`${where}: onvif detect must be one of ${ONVIF_DETECTS.join(", ")}`);
+      if (w.topic !== undefined && !(typeof w.topic === "string" && w.topic.trim())) errs.push(`${where}: onvif topic must be text in the topic, like "PeopleDetect"`);
+      if (w.source !== undefined && !(typeof w.source === "string" || typeof w.source === "number")) errs.push(`${where}: onvif source must be a source value, like "000"; quote it`);
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: onvif event must be start or end`);
     }
     if (r.when?.type === "rss") {
       const w = r.when;

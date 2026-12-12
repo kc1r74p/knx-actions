@@ -55,9 +55,11 @@ import {
   type TriggerEvent,
   type AggregateEvent,
   type RssEvent,
+  type OnvifEvent,
   type SourceKind,
   type WebhookEvent,
 } from "./events";
+import { onvifMatches } from "../integrations/onvif";
 import { itemMatches, type RssItem } from "../feeds/rss";
 import {
   fmtDuration,
@@ -100,6 +102,13 @@ interface PriceRun {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const j = (v: unknown) => JSON.stringify(v);
+
+/** URL parameters are text: a number where one is compared (`value: 1`, above/below), "true"/"false" for `value: true`. */
+function queryValue(raw: string | undefined, want: unknown): unknown {
+  if (raw === undefined) return undefined;
+  if (typeof want === "boolean" && (raw === "true" || raw === "false")) return raw === "true";
+  return typeof want !== "string" && raw.trim() !== "" && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+}
 
 export class RuleEngine {
   /** rule name -> epoch ms until which the rule is locked (in memory: resets on restart) */
@@ -776,10 +785,27 @@ export class RuleEngine {
     for (const r of this.active()) {
       const w = r.when;
       if (w.type !== "webhook" || w.hook !== hook) continue;
-      const v = w.path ? lookup(body, w.path) : body;
-      const ev: WebhookEvent = { kind: "webhook", hook, body, query, ...(w.path && { value: v }) };
+      const field = w.query ?? w.path;
+      const v = w.query ? queryValue(query[w.query], w.value) : w.path ? lookup(body, w.path) : body;
+      const ev: WebhookEvent = { kind: "webhook", hook, body, query, ...(field && { value: v }) };
       if ((w.value !== undefined || w.above !== undefined || w.below !== undefined) && !matchesValue(w, v)) {
-        this.note(r, `${w.path ?? "body"} is ${j(v)}`, ev);
+        this.note(r, `${w.query ? `query ${w.query}` : (w.path ?? "body")} is ${j(v)}`, ev);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /** An ONVIF event edge (OnvifFeed): fires the camera's onvif rules whose detect/topic/source and event match. */
+  async onOnvif(ev: OnvifEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      const w = r.when;
+      if (w.type !== "onvif" || w.camera !== ev.camera) continue;
+      if (!onvifMatches(ev, w)) continue; // other topics of the same camera: not worth a trace line each
+      if ((w.event ?? "start") !== ev.event) {
+        this.note(r, `${ev.topic} ${ev.event}`, ev);
         continue;
       }
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));

@@ -8,7 +8,7 @@ import type { AircraftFeed } from "../feeds/aircraft";
 import type { Rule } from "./config";
 
 export const SIMULATE_HELP =
-  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
+  'body: { "ga": "1/1/1", "value": true }, { "topic": "a/b", "payload": "on" }, { "weather": { "gusts": 70 } }, { "monitor": "internet", "event": "down" }, { "space": { "kp": 7 } }, { "ups": "main", "values": { "onBattery": true } }, { "gauge": "rhine", "level": 800 }, { "stock": "dax", "values": { "price": 25000, "change": -2.5 } }, { "departure": "work", "values": { "delay": 7, "line": "S5" } }, { "webhook": "doorbell", "body": { "state": "on" } }, { "onvif": "frontdoor", "topic": "RuleEngine/MyRuleDetector/PeopleDetect", "event": "start" }, { "rss": "news", "items": [{ "title": "Outage tonight" }] }, { "variable": "mode", "value": "party" }, { "limit": true, "watts": 4200 }, { "warnings": [{ "event": "Thunderstorm", "severity": "severe" }] }, { "earthquakes": [{ "magnitude": 6, "distance": 80 }] } or { "aircraft": [{ "hex": "3c6444", "lat": 52.52, "lon": 13.4 }] } (needs aircraft config)';
 
 export interface SimulateDeps {
   engine: RuleEngine; // the live engine; it is copied, never changed
@@ -40,6 +40,16 @@ export async function simulate(body: any, deps: SimulateDeps, rules?: Rule[]): P
   else if (typeof b?.gauge === "string" && typeof b.level === "number") run = e.onSource("water", b.gauge, { level: b.level });
   else if (typeof b?.stock === "string" && b.values && typeof b.values === "object") run = e.onSource("stock", b.stock, b.values);
   else if (typeof b?.departure === "string" && b.values && typeof b.values === "object") run = e.onSource("departure", b.departure, b.values);
+  else if (typeof b?.onvif === "string")
+    run = e.onOnvif({
+      kind: "onvif",
+      camera: b.onvif,
+      topic: typeof b.topic === "string" ? b.topic : "RuleEngine/CellMotionDetector/Motion",
+      event: b.event === "end" ? "end" : "start",
+      value: b.event !== "end",
+      source: b.source && typeof b.source === "object" ? b.source : {},
+      data: b.data && typeof b.data === "object" ? b.data : {},
+    });
   else if (typeof b?.webhook === "string") run = e.onWebhook(b.webhook, b.body, b.query && typeof b.query === "object" ? b.query : {});
   else if (typeof b?.rss === "string" && Array.isArray(b.items))
     run = e.onRss(b.rss, b.items.map((i: any, n: number) => ({ id: `sim-${n}`, title: "Simulated item", ...i })));
