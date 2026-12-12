@@ -244,7 +244,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Heat pumps and PV](#recipes-heat-pumps-and-pv): safety with heavy loads, SG Ready, heating rod on PV surplus, Fronius Solar API
 - [Wallboxes](#recipes-wallboxes): evcc, go-e, Modbus status registers, car plugged in / charging done
 - [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota)
-- [Push and chat messages](#recipes-push-and-chat-messages): Slack, Teams, Discord, Signal, WhatsApp (ntfy, Pushover, Telegram, Gotify: [notify](#push-messages-and-acknowledgment))
+- [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp (ntfy, Pushover, Telegram, Gotify also via [notify](#push-messages-and-acknowledgment))
 - [Sonos](#recipes-sonos): volume, play and pause over the local network
 
 **KNX**
@@ -3105,11 +3105,33 @@ Cameras behind a Reolink NVR or Home Hub don't send webhooks: use [ONVIF events]
 
 ### Recipes: push and chat messages
 
-ntfy, Pushover, Telegram and Gotify have their own action: [`notify`](#push-messages-and-acknowledgment)
-(named targets, acknowledgment, escalation). Everything else is a `webhook` with the right URL and body. Secrets
-come from the environment; quote them when they sit inside `{ }`.
+All of these are a `webhook` with the right URL and body. Secrets come from the environment; quote them
+when they sit inside `{ }`.
 
-A plain `webhook` still works for the push apps, e.g. ntfy: `{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", headers: { Title: "Doorbell" }, body: "Someone is at the door" }`.
+ntfy, Pushover, Telegram and Gotify also have their own action: [`notify`](#push-messages-and-acknowledgment)
+(named targets, acknowledgment, escalation).
+
+**Push apps:**
+
+```yaml
+# ntfy: the body is the message
+- { action: webhook, url: "https://ntfy.sh/my-knx-alerts", headers: { Title: "Doorbell" }, body: "Someone is at the door" }
+
+# Pushover
+- action: webhook
+  url: https://api.pushover.net/1/messages.json
+  body: { token: "${PUSHOVER_TOKEN}", user: "${PUSHOVER_USER}", message: "Water alarm in the basement!" }
+
+# Telegram bot
+- action: webhook
+  url: "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage"
+  body: { chat_id: "${TELEGRAM_CHAT}", text: "Window open and it's raining ({{value}})" }
+
+# Gotify (self-hosted)
+- action: webhook
+  url: "https://gotify.example.org/message?token=${GOTIFY_TOKEN}"
+  body: { title: "KNX", message: "Water alarm in the basement!", priority: 8 }
+```
 
 **Slack** ([incoming webhook](https://api.slack.com/messaging/webhooks): create a Slack app, enable incoming
 webhooks, pick the channel):
