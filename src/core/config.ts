@@ -861,24 +861,16 @@ export interface HistoryConfig {
   bucket?: string; // downsampling bucket, default "5m"
 }
 
-/**
- * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
- * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
- */
-/** History store (SQLite next to STATE_PATH): which values to record and how long to keep them. */
-export interface HistoryConfig {
-  record: HistorySource[]; // e.g. [{ ga: 1/2/3 }, { weather: temperature }, { poll: PV power }]
-  retention?: string; // delete older values, default "30d"
-  raw?: string; // keep every value this long, then only `bucket` averages (min/max/count kept); default: retention
-  bucket?: string; // downsampling bucket, default "5m"
-}
-
 /** Daily check for a newer knx-actions release (GitHub tags feed); on unless check: false. */
 export interface UpdatesConfig {
   check?: boolean; // default true
   every?: string; // default "24h", at least "1h"
 }
 
+/**
+ * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
+ * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
+ */
 export interface PowerLimitConfig {
   ga?: string; // binary input of the relay contact (must be in groupAddresses)
   interface?: string;
