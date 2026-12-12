@@ -12,6 +12,7 @@ import { Variables } from "./core/variables";
 import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
 import { handleWebhook } from "./core/hooks";
+import { UpdateCheck } from "./core/updates";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -92,6 +93,12 @@ gauge("ups_on_battery", "1 while the UPS runs on battery (top-level ups, NUT).",
 );
 gauge("power_limited", "1 while the grid operator's power limit is active (top-level powerLimit), incl. failsafe.", () =>
   rt.powerLimit ? [[{}, rt.powerLimit.limited ? 1 : 0]] : [],
+);
+// newer release on GitHub (daily, off with updates.check: false); a restart applies changes to "updates"
+const updateCheck = config.updates?.check === false ? undefined : new UpdateCheck(config.updates ?? {}, version);
+updateCheck?.start();
+gauge("update_available", "1 if a newer knx-actions release exists (labels: current, latest).", () =>
+  updateCheck?.status.latest ? [[{ current: version, latest: updateCheck.status.latest }, updateCheck.status.available ? 1 : 0]] : [],
 );
 gauge("dry_run", "1 while dryRun is on (actions are logged, not sent).", () => [[{}, rt.config.dryRun ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
@@ -178,6 +185,7 @@ const statusBody = () => ({
   ...(rt.config.variables && { variables: variables.status() }),
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
   ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
+  ...(updateCheck && { release: updateCheck.status }), // not "update": that name is a dict method in Jinja (HA templates)
   rules: rulesStatus(),
 });
 
@@ -264,6 +272,7 @@ const shutdown = async () => {
   rt.rss?.stop();
   rt.departures?.stop();
   rt.powerLimit?.stop();
+  updateCheck?.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

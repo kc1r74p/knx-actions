@@ -830,6 +830,12 @@ export interface VariableConfig {
  * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
  * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
  */
+/** Daily check for a newer knx-actions release (GitHub tags feed); on unless check: false. */
+export interface UpdatesConfig {
+  check?: boolean; // default true
+  every?: string; // default "24h", at least "1h"
+}
+
 export interface PowerLimitConfig {
   ga?: string; // binary input of the relay contact (must be in groupAddresses)
   interface?: string;
@@ -876,6 +882,7 @@ export interface Config {
   departures?: DeparturesConfig;
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
+  updates?: UpdatesConfig;
   rules: Rule[];
 }
 
@@ -1327,6 +1334,15 @@ export function validate(cfg: Config): Config {
 
   const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   const isUrl = (v: unknown) => typeof v === "string" && /^https?:\/\/[^\s/]+/.test(v);
+  if (cfg.updates !== undefined) {
+    const u = cfg.updates;
+    if (!isMap(cfg.updates)) errs.push("updates must be a mapping like { check: false }");
+    else {
+      if (u.check !== undefined && typeof u.check !== "boolean") errs.push("updates.check must be true or false");
+      if (u.every !== undefined && !((parseDuration(u.every) ?? 0) >= 3_600_000)) errs.push('updates.every must be a duration of at least 1h, like "24h"');
+    }
+  }
+
   const hookNames = new Set<string>();
   if (cfg.webhooks !== undefined) {
     if (!isMap(cfg.webhooks)) errs.push('webhooks must be a mapping like { doorbell: { token: "${DOORBELL_TOKEN}" } }');

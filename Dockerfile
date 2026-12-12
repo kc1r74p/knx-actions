@@ -10,6 +10,9 @@ LABEL org.opencontainers.image.title="knx-actions" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="$VERSION"
 WORKDIR /app
+# Debian security fixes of the base image's packages (openssl, zlib, ...): the bun image is rebuilt rarely,
+# so each release pulls them itself. CI scans the result (Trivy), see .github/workflows/ci.yml.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
     APP_VERSION=$VERSION \
     CONFIG_PATH=/config/config.yaml \

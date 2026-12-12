@@ -35,6 +35,19 @@ knxKeyring:
   secretName: ""
   mountPath: /secrets/knx
 
+# Hardening: non-root (the image's "bun" user, uid 1000), read-only root filesystem (only /data and /tmp are
+# writable), no Linux capabilities, no privilege escalation. knx-actions needs nothing more, also with hostNetwork.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000          # mounted volumes (state PVC, keyring Secret) become readable/writable for that group
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities: { drop: [ALL] }
+
 # Variables (house mode, ...) are saved to /data/state.json. Default: an emptyDir (kept while the pod lives).
 # Give an existing PVC to keep them across pod restarts and upgrades.
 state:

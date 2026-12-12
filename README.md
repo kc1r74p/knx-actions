@@ -253,7 +253,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Config reload](#config-reload): changes apply on save, no restart
 - [HTTP](#http): `/healthz`, `/status`, `/trace`, `/simulate`, `/hooks`, `/mcp`, Prometheus `/metrics`, [dashboards](#dashboards-grafana-perses-home-assistant)
 - [Env](#env): environment variables
-- [Deploy](#deploy): Docker Compose, Helm, released images
+- [Deploy](#deploy): Docker Compose, Helm, released images, [security and updates](#security-and-updates) (hardening, scans, update check)
 - [Lines, couplers and more than one interface](#lines-couplers-and-more-than-one-interface): indoor/outdoor lines, where the interface goes
 - [Proxies, port forwards and tunnels](#proxies-port-forwards-and-tunnels): reaching a gateway that isn't next door
 - [Caveats](#caveats-poc): known limits of this PoC
@@ -379,6 +379,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `powerLimit` | `ga` (+ `interface`) or `mqtt` (`topic`, `path`, `limitPath`), `invert`, `limit` (`4200` W), `timeout`, `failsafe`. See [Power limit](#power-limit-14a). |
 | `variables` | name → `values`, `default`. Saved to `STATE_PATH`. See [House mode](#house-mode-variables). |
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
+| `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
 | `webhooks` | name → `{ token }` (at least 16 characters): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
 | `rss` | name → `{ url, every }` (`15m`, at least `5m`): RSS 2.0 or Atom. See [News feeds](#news-feeds-rss-atom). |
 | `departures` | `provider` (`motis`, default, or `hafas`), `url` (default Transitous; required for hafas), `every` (`2m`, at least `1m`), `stops` (name → `{ stop, line?, direction?, walk? }`). See [Departures](#public-transport-departures). |
@@ -3250,7 +3251,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
@@ -3299,6 +3300,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_mcp_calls_total` | `tool`, `result` | [MCP](#ai-assistants-mcp) tool calls, `result="ok"\|"error"\|"unauthorized"` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
 | `knx_actions_rule_locked_seconds` | `rule` | gauge, remaining cooldown |
+| `knx_actions_update_available` | `current`, `latest` | gauge, 1 when a newer release exists ([update check](#security-and-updates)) |
 | `knx_actions_start_time_seconds` | | gauge |
 
 Alert ideas: `knx_actions_interface_connected == 0` for 5m, `increase(knx_actions_verify_total{result="failed"}[1h]) > 0`,
@@ -3389,6 +3391,34 @@ helm install knx helm/knx-actions -f my-values.yaml
 
 New GHCR packages are private: make the image and chart public once under the repository's *Packages*
 settings, or add an `imagePullSecret` to pull them.
+
+### Security and updates
+
+- **Hardened by default:** the container runs as a non-root user with a read-only root filesystem (only `/data`
+  and `/tmp` are writable), no Linux capabilities and `no-new-privileges` (`compose.yaml`; Helm
+  `podSecurityContext` / `securityContext`). knx-actions needs nothing more, also with host networking. If you
+  write your own compose file or manifest, keep these settings.
+- **Patched base:** each image build installs Debian's security updates for the base image's packages.
+- **Scanned:** pull requests scan their image with [Trivy](https://trivy.dev) (a fixable critical vulnerability fails
+  the PR). After every release and every day, the released `:latest` image is scanned again; fixable findings show up in
+  the repository's *Security → Code scanning* tab, so a CVE published months after a release still gets noticed (the
+  fix is a new release).
+- **Verifiable:** releases carry an SBOM and build provenance, and a signed GitHub attestation that the image was built
+  from this repository by its workflow:
+
+  ```sh
+  gh attestation verify oci://ghcr.io/kc1r74p/knx-actions:0.2.27 --owner kc1r74p
+  docker buildx imagetools inspect ghcr.io/kc1r74p/knx-actions:0.2.27 --format "{{ json .SBOM }}"   # packages in the image
+  ```
+- **Update check:** once a day knx-actions looks at the repository's tags feed (a plain GET to github.com, nothing
+  about you or your config is sent) and shows the result in `/status` (`release: { current, latest, available, major }`),
+  the log and the metric `knx_actions_update_available{current, latest}` (alert on it in Prometheus; the
+  [dashboards](#dashboards-grafana-perses-home-assistant) show it). `major: true` means a new minor or major version:
+  read the release notes first. Off with `updates: { check: false }`; dev builds don't check.
+- **Updating:** pin a series tag (`0.2`) or a version, not `latest`, and read the release notes: a minor version
+  can bring breaking config changes (`bun run check` tells you what to fix). To hear about new images without
+  updating automatically, use a notifier like [Diun](https://crazymax.dev/diun/) (Compose) or Renovate (GitOps), or
+  an [`rss` rule](#news-feeds-rss-atom) on `https://github.com/kc1r74p/knx-actions/releases.atom`.
 
 ### Networking note
 
@@ -3491,6 +3521,7 @@ Meant to run without a maintainer:
   (multi-arch aware, so kept images stay complete); older ones are deleted. Git tags are kept forever. Change `KEEP`
   in [ci.yml](.github/workflows/ci.yml); pin to a recent version or a series tag like `0.1`, not an old one.
 - **License guard:** an update that pulls in a non-permissive license fails `bun run licenses`, so it isn't merged.
+- **Vulnerability scans:** Trivy on every PR image and daily on the released image ([Security and updates](#security-and-updates)).
 - **Claude review and agent** ([claude-code-review.yml](.github/workflows/claude-code-review.yml),
   [claude.yml](.github/workflows/claude.yml)): every PR from this repository gets a review from Claude (inline comments,
   or one summary comment). Dependabot and fork PRs are skipped. Mention `@claude` in an issue or PR comment to ask
