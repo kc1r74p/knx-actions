@@ -16,7 +16,7 @@ describe("the action registry", () => {
   });
 
   test("the types are what the config knows", () => {
-    expect([...ACTION_TYPES].sort()).toEqual(["ack", "delay", "email", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "set", "sound", "webhook", "wled", "wol", "write"]);
+    expect([...ACTION_TYPES].sort()).toEqual(["ack", "delay", "email", "fade", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "set", "sound", "webhook", "wled", "wol", "write"]);
   });
 
   // an action that changes something has a one-line description; log, read, delay and repeat have none and run even in a dry run
@@ -25,6 +25,8 @@ describe("the action registry", () => {
     [{ action: "webhook", url: "https://x.example/{{who}}" }, "webhook POST https://x.example/"],
     [{ action: "mqtt", topic: "a/b", payload: { n: 1 }, retain: true }, 'mqtt a/b {"n":1} (retain)'],
     [{ action: "wol", mac: "aa:bb:cc:dd:ee:ff" }, "wol aa:bb:cc:dd:ee:ff"],
+    [{ action: "fade", ga: "1/4/6", to: 60, over: "15m" }, "fade house 1/4/6 from its current value to 60 over 15m"],
+    [{ action: "fade", ga: "1/4/6", from: 0, to: 60, over: "15m" }, "fade house 1/4/6 from 0 to 60 over 15m"],
     [{ action: "modbus", host: "10.0.0.5", register: 5, value: 1 } as Action, "modbus 10.0.0.5 unit 1 holding 5 = 1"],
     [{ action: "wled", host: "10.0.0.1", on: true }, 'wled 10.0.0.1 {"on":true}'],
     [{ action: "rule", rule: "R", enabled: false }, 'rule "R" pause'],

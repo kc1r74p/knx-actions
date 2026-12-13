@@ -3,6 +3,7 @@
 - [Delays and run mode](#delays-and-run-mode)
 - [Pause and resume rules](#pause-and-resume-rules)
 - [Repeat (blink)](#repeat-blink)
+- [Fade (dimming ramps)](#fade-dimming-ramps)
 - [Verified writes](#verified-writes)
 
 ## Delays and run mode
@@ -74,6 +75,41 @@ e.g. from a KNX button, a house mode or an [incoming webhook](integrations.md#in
 `mode: restart` cancels a running repeat when the rule fires again. Mind the bus load: KNX TP carries about
 50 telegrams per second in total, so a few hundred milliseconds per step is plenty. Not every actuator or lamp
 type (LED drivers, relays) likes fast switching for long.
+
+## Fade (dimming ramps)
+
+`fade` ramps a value from one level to another over minutes: a wake-up light that rises with the sun, a living room that dims out
+when you say goodnight. Most KNX dimmers can't ramp that slowly on their own, so knx-actions writes the steps.
+
+```yaml
+- name: Wake-up light on workdays - bedroom up to 60 % over 15 minutes
+  when: { type: schedule, at: "06:30" }
+  if: { days: [mon, tue, wed, thu, fri], holiday: false }
+  then:
+    - { action: fade, ga: Bedroom dimmer, from: 0, to: 60, over: 15m }
+
+- name: Goodnight - living room dims out over 10 minutes
+  when: { type: telegram, ga: Goodnight button, value: true }
+  then:
+    - { action: fade, ga: Living room dimmer, state: Living room dimmer status, to: 0, over: 10m }
+    - { action: write, ga: Living room light, value: false }          # then switch it off for real
+```
+
+| Field | |
+| --- | --- |
+| `ga` | the dimming value address (a percent, DPT 5.001; a color temperature in kelvin works as well) |
+| `to` | the target (a number or a `{{placeholder}}`, e.g. `{{value}}` from a webhook) |
+| `over` | how long the ramp takes: 1 second to 24 hours |
+| `from` | the start. Left out: the last known value of `ga`, or of `state` (the dimmer's **status** address, which is usually the better source, because the command address only shows what was last sent) |
+| `every` | the shortest time between two writes (default `2s`, at least `1s`). The ramp has one step per unit of change, but never more than one per `every`: 0 to 100 over 10 s with `every: 2s` is 5 steps |
+| `dpt`, `interface` | like `write` |
+
+- The steps are whole numbers, evenly spread, the first one at once and the last exactly `to`. At most 1,000 writes per fade.
+- **A fade takes its time, and the rule run lasts that long.** With the default `mode: restart` a second press starts the fade over, and a rule that
+  fires again (or `rule` pausing) cancels it where it is: the light stays at the level it reached. Use `mode: parallel` only if overlapping fades are what you want.
+- Without `from` or `state` the start value must be known: addresses used this way are read from the bus on connect. If it is still unknown the action fails and says so.
+- A dry run only logs what it would do.
+- Mind the bus load: 50 telegrams per second is the limit of KNX TP in total; 1 step every few seconds is nothing.
 
 ## Verified writes
 

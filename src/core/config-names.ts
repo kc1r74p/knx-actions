@@ -88,7 +88,8 @@ function actions(n: Names, list: unknown, at: string) {
   list.forEach((a, i) => {
     if (!isObj(a)) return;
     const here = `${at}[${i}]`;
-    if (a.action === "write" || a.action === "read") n.field(a, "ga", here);
+    if (a.action === "write" || a.action === "read" || a.action === "fade") n.field(a, "ga", here);
+    if (a.action === "fade") n.field(a, "state", here); // its status address
     if (isObj(a.verify)) {
       n.field(a.verify, "ga", `${here}.verify`); // a write's status object
       actions(n, a.verify.onFail, `${here}.verify.onFail`);

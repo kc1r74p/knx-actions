@@ -1,7 +1,7 @@
 // Everything a config reload can swap: rule engine, pollers, presence (with its routers), grid monitor, feeds.
 // The KNX hub and the MQTT bridge live longer (tunnel slots, broker session); a reload reconfigures them.
 
-import { conditionBlocks, parseDuration, type Conditions, type Config } from "./config";
+import { conditionBlocks, parseDuration, type Action, type Conditions, type Config } from "./config";
 import type { ActionContext } from "./actions";
 import type { KnxHub } from "../integrations/knx";
 import type { MqttBridge } from "../integrations/mqtt";
@@ -143,6 +143,15 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
       walk(c.not);
     };
     walk(r.if);
+    // a fade without a start value begins at the last known value of the address (or its status address)
+    const fades = (list: Action[] | undefined): void => {
+      for (const a of list ?? []) {
+        if (a.action === "fade" && a.from === undefined) add(a.interface, a.state ?? a.ga);
+        if (a.action === "repeat") fades(a.then);
+        if (a.action === "write" && typeof a.verify === "object") fades(a.verify.onFail);
+      }
+    };
+    fades(r.then);
     // aggregate triggers combine the new value with the others' last known values
     if (r.when.type === "aggregate") for (const ga of r.when.gas ?? []) add(r.when.interface, ga);
     // `since` starts counting at the meter's last known value: know it before the first switch-on

@@ -456,6 +456,11 @@ rules:
     then:
       - { action: write, ga: 1/1/2, value: false }
 
+  - name: Living room dimmer fades up over 10 minutes at 06:45 (a ramp, most dimmers cannot do this slowly)
+    when: { type: schedule, at: "06:45" }
+    then:
+      - { action: fade, ga: Living room dimmer, from: 0, to: 50, over: 10m }
+
   - name: Garden and staircase light off at midnight (a group, one write per member)
     when: { type: schedule, at: "00:00" }
     then:
