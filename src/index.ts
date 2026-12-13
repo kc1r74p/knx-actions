@@ -12,6 +12,7 @@ import { log } from "./core/log";
 import { fileIO, Variables } from "./core/variables";
 import { Maintenance } from "./monitors/maintenance";
 import { simulate } from "./core/simulate";
+import { handleTelegrams, TelegramLog } from "./core/listen";
 import { handleMcp, type McpDeps } from "./core/mcp";
 import { handleWebhook, sameToken } from "./core/hooks";
 import { UpdateCheck } from "./core/updates";
@@ -53,9 +54,11 @@ const onMqtt = (m: Parameters<Runtime["engine"]["onMqtt"]>[0]) => {
   void rt.engine.onMqtt(m);
 };
 const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics(config), onMqtt, ownTracksTopics(config)) : undefined;
+const telegrams = new TelegramLog(config.listen?.keep);
 const hub = new KnxHub(
   config,
   (t) => {
+    if (rt.config.listen) telegrams.add(t, rt.config);
     if (!rt.config.dryRun) mqtt?.publishTelegram(t, rt.config.groupAddresses?.[t.ga]?.name);
     rt.powerLimit?.onTelegram(t);
     rt.appliances?.onTelegram(t);
@@ -216,6 +219,7 @@ async function reload(why: string) {
     hub.reconfigure(next, readOnConnectFor(next));
     variables.configure(next.variables ?? {});
     maintenance.configure(next.maintenance ?? {});
+    telegrams.setKeep(next.listen?.keep ?? 200);
     configureHistory(next);
     mqtt?.setTopics(mqttTopics(next), ownTracksTopics(next));
     void discovery?.configure(next);
@@ -372,6 +376,8 @@ const server = Bun.serve({
         return Response.json(res, { status: "error" in res ? 400 : 200 });
       },
     },
+    // listen mode (top-level listen.token): recent telegrams as JSON, or live with ?follow=1
+    "/telegrams": (req, srv) => handleTelegrams(req, telegrams, rt.config, () => srv.timeout(req, 0)),
     "/mcp": (req) => handleMcp(req, mcpDeps),
     // incoming webhooks (top-level webhooks): fire the hook's rules; POST, GET only on hooks with get: true
     "/hooks/:name": (req) =>

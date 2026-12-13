@@ -87,6 +87,7 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 **Running it**
 
 - [Dry run and trace](operations.md#dry-run-and-trace): try a config without switching anything, simulate events, see why a rule did or didn't fire
+- [Listen mode](operations.md#listen-mode): `bun run listen` shows the telegrams live with names and values; press a switch, get its address and a rule to start from
 - [AI assistants (MCP)](operations.md#ai-assistants-mcp): ask Claude & co. why a rule didn't fire, let them draft and test rules
 - [Config reload](operations.md#config-reload): changes apply on save, no restart
 - [HTTP](operations.md#http): `/healthz`, `/status`, `/trace`, `/simulate`, `/hooks`, `/mcp`, Prometheus `/metrics`, [dashboards](operations.md#dashboards-grafana-perses-home-assistant)

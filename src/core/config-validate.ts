@@ -654,6 +654,14 @@ export function validate(cfg: Config): Config {
       if (typeof cfg.mcp.token !== "string" || cfg.mcp.token.length < 16) errs.push('mcp.token must be a string of at least 16 characters (e.g. token: "${MCP_TOKEN}", generate one with: openssl rand -hex 32)');
     }
   }
+  if (cfg.listen !== undefined) {
+    const l = cfg.listen;
+    if (!l || typeof l !== "object" || Array.isArray(l)) errs.push("listen must be a mapping with token");
+    else {
+      if (typeof l.token !== "string" || l.token.length < 16) errs.push('listen.token must be a string of at least 16 characters (e.g. token: "${LISTEN_TOKEN}", generate one with: openssl rand -hex 32)');
+      if (l.keep !== undefined && (!Number.isInteger(l.keep) || l.keep < 10 || l.keep > 1000)) errs.push("listen.keep must be a whole number from 10 to 1000");
+    }
+  }
   if (cfg.knxInterfaces !== undefined && !Array.isArray(cfg.knxInterfaces)) errs.push("knxInterfaces must be a list (leave it out to run without KNX)");
   // without interfaces knx-actions runs as a plain rule engine (MQTT, HTTP, Modbus, schedules, ...)
   const knx = Array.isArray(cfg.knxInterfaces) && cfg.knxInterfaces.length > 0;
