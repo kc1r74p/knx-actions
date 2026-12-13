@@ -14,6 +14,15 @@ Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → 
 - `helm lint helm/knx-actions` – after chart changes
 - `docker build -t knx-actions .`
 
+## Scope
+
+The core is the KNX bus + the rule engine (`when`/`if`/`then`) + generic inputs and outputs (telegram, schedule, mqtt, webhook, http, variables) + the tools to trust it
+(dry run, trace, simulate, check). Everything else is an optional **integration**, off unless configured. [docs/overview.md](docs/overview.md) is the
+reference; the rule for a new feature, in this order: (1) can it be a **recipe** over the existing blocks? then it is docs and an example, not code
+(a JSON value from a URL is the `http` trigger, a device with an HTTP or MQTT API is a recipe over `webhook`/`mqtt`); (2) a generic building block any rule
+could use? core; (3) a client with its own logic for a device, protocol or data source? one optional file under `integrations/`, `feeds/` or `monitors/`;
+(4) a long-running server or client unrelated to rules? ask first, it may be a sidecar (like `tts/`). Say in the PR why a recipe wasn't enough.
+
 ## Layout
 
 One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/index.ts` is the entry point.

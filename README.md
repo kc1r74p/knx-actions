@@ -19,8 +19,26 @@ already have, a small Linux machine (a Raspberry Pi will do) and plain YAML: no 
 proprietary logic box. Hardware keeps doing what hardware should: switching loads and running the safety
 functions in the actuators.
 
-It works like Outlook mail rules for your building: *when* something happens, *if* conditions hold,
-*then* run actions.
+It works like Outlook mail rules for your building: *when* something happens, *if* conditions hold, *then* run actions.
+
+```yaml
+rules:
+  - name: Hallway button switches the garden light at night
+    when: { type: telegram, ga: 1/1/1, value: true }     # WHEN a telegram arrives
+    if: { between: [sunset, sunrise] }                   # IF it is dark
+    then:
+      - { action: write, ga: 1/1/2, value: true }        # THEN write to another group address
+
+  - name: Staircase light for 3 minutes
+    when: { type: telegram, ga: 1/2/1, value: true }
+    then:
+      - { action: write, ga: 1/2/2, value: true }
+      - { action: delay, for: 3m }                       # actions run in order and can wait
+      - { action: write, ga: 1/2/2, value: false }
+```
+
+That is the whole model. The rest of this project is more things that can be a *when*, an *if* or a *then*, and the tools to try them
+safely (`dryRun`, a decision trace, `simulate`). The core and what is an extra: [Overview](docs/overview.md).
 
 <sub>Please do NOT connect your house to anything that can end the
 world (or your job). The authors accept no responsibility for lights turned on at 3 a.m. by over-eager rules.</sub>
@@ -29,11 +47,16 @@ world (or your job). The authors accept no responsibility for lights turned on a
 
 ```sh
 bun install
-cp config/config.example.yaml config/config.yaml   # edit: your gateway IP, group addresses, rules
-bun run dev                                          # or: docker compose up --build
-# or start from a ready-made example: cp examples/01-lights.yaml config/config.yaml (see examples/)
-curl localhost:8080/status
+cp examples/00-start-here.yaml config/config.yaml   # three rules: change the gateway IP and the group addresses to yours
+bun run check                                         # is it valid? (no KNX needed)
+bun run dev                                           # or: docker compose up --build   (add dryRun: true to try it without switching)
+curl localhost:8080/status                            # and /trace: what every rule decided, and why
 ```
+
+Next: [one example file per feature](examples/README.md), the full commented [`config/config.example.yaml`](config/config.example.yaml), and
+the [importer](#start-from-your-ets-project) for your group addresses.
+
+### A bigger rule
 
 A rule, to get a feel for it: *when* the front door opens, *if* it's night and the alarm is armed, *then* switch
 on the hallway light (and make sure it really is on), blink the LED stripe red, send a push message, and switch the
@@ -89,6 +112,14 @@ bun src/main.ts ~/house.knxproj -o ../config/config.yaml --host 192.168.1.10
 
 Details and options: [cli/README.md](cli/README.md).
 
+## The core, and the extras
+
+The **core** is the KNX bus, the rule engine (`when` / `if` / `then`, cooldowns, delays, verified writes), time, a few generic inputs
+(MQTT, webhooks, HTTP polling, house-mode variables) and the tools to trust it. Everything else is an optional **extra**, off unless its
+section is in the config: energy (prices, grid, wallboxes, Modbus), home context (presence, calendars), the world outside (weather,
+warnings), devices and messages (push, Sonos, Hue, WLED, mail), and other systems (Home Assistant, Alexa, Google, Apple).
+[Overview](docs/overview.md) has the full picture and the rule for where a new feature goes; [Features](docs/features.md) lists everything.
+
 ## Requirements
 
 **Must have** (for KNX; without it, knx-actions still runs for the other integrations: [Without KNX](docs/config.md#without-knx))
@@ -136,6 +167,8 @@ Details and options: [cli/README.md](cli/README.md).
 
 | Page | What is in it |
 | --- | --- |
+| [Overview](docs/overview.md) | the idea, what a rule is, the core and the extras, what it is not |
+| [Features](docs/features.md) | everything it can do, with links |
 | [Config](docs/config.md) | the file, what can be used where, YAML tips, placeholders, secrets, without KNX |
 | [Triggers](docs/triggers.md) | times, sun, circadian light, counters and durations, watchdogs and sequences |
 | [Conditions](docs/conditions.md) | bus state, aggregates, any/not, recent events, house mode, history, anomalies |
@@ -146,100 +179,3 @@ Details and options: [cli/README.md](cli/README.md).
 | [Examples](examples/README.md) | copy-paste configs per feature: lights, blinds, PV, prices, presence, outages, wallbox, notifications, ... |
 | [Recipes](docs/recipes.md) | heat pumps and PV, wallboxes, Shelly/Zigbee2MQTT/Tasmota, intercoms, push messages, Sonos, air conditioning, voice assistants, floor heating |
 | [Operations](docs/operations.md) | dry run and trace, MCP, reload, HTTP, env, deploy, security, networking, caveats, maintenance, dev |
-
-In detail:
-
-**[Config](docs/config.md#config)**: the file, and the full reference table of every option
-
-- [Without KNX](docs/config.md#without-knx): a rule engine for MQTT, HTTP, Modbus, ... with no KNX at all
-- [YAML tips](docs/config.md#yaml-tips): quoting, anchors for reused values
-- [Placeholders](docs/config.md#placeholders): `{{value}}`, `{{ga}}` and friends in action fields
-- [Secrets](docs/config.md#secrets-from-environment-variables): `${VAR}` from the environment
-
-**Rule building blocks**
-
-- [Times](docs/triggers.md#times): fixed times, intervals (`every: 15m`), sunrise/sunset/dawn/dusk with offsets (`schedule`, `if.between`), dates, months and seasons
-- [Conditions on bus state](docs/conditions.md#conditions-on-bus-state): `if.state`, only fire when e.g. a window is open
-- [Aggregates](docs/conditions.md#aggregates-several-gas): `min`/`max`/`avg`/`sum`/`count` over several GAs (coldest room, 2 of 3 rain sensors)
-- [Toggle a KNX light](docs/conditions.md#toggle-a-knx-light): one button, on and off, from the actuator's status object
-- [Combining conditions](docs/conditions.md#combining-conditions-any-not): `if.any` (or) and `if.not`
-- [Recent events](docs/conditions.md#recent-events-fired-seen): `if.seen` (motion within 10 minutes), `if.fired` (a rule ran recently)
-- [House mode (variables)](docs/conditions.md#house-mode-variables): `variables`, `set` action, `if.variable`, `variable` trigger (home, away, vacation, party, sleep)
-- [History](docs/conditions.md#history-recorded-values): `history` records values over time (SQLite), `if.history` (average of the last 24 h, warmer than yesterday)
-- [Anomalies and leaks](docs/conditions.md#anomalies-and-leaks): `anomaly` trigger and `if.anomaly` (learned usual value per hour: power draw much higher than usual), water running at night
-- [Energy counters and durations](docs/triggers.md#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
-- [Watchdogs and sequences](docs/triggers.md#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
-- [Delays and run mode](docs/actions.md#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
-- [Pause and resume rules](docs/actions.md#pause-and-resume-rules): `rule` action, switch rules off and on while running (vacation, a button)
-- [Repeat](docs/actions.md#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
-
-**Triggers and conditions from the outside world**
-
-- *Home:* [Sun position](docs/triggers.md#sun-position-shading) (shade a facade while the sun is on it),
-  [Circadian light](docs/triggers.md#circadian-light) (color temperature and brightness that follow the sun),
-  [Presence](docs/monitors.md#presence-who-is-home) (who is home, from the LAN's ARP table or [the router](docs/monitors.md#presence-from-routers): FRITZ!Box, UniFi, GL.iNet, OpenWrt, pfSense, OPNsense),
-  [OwnTracks](docs/monitors.md#owntracks-geofencing) (geofencing: zones, distance from home, away at once when leaving),
-  [Calendars and holidays](docs/feeds.md#calendars-and-holidays) (ICS calendars, waste pickup, vacation, public and school holidays)
-- *Energy:* [Grid monitor](docs/monitors.md#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
-  [UPS](docs/monitors.md#ups-nut) (on battery, battery low, from a NUT server),
-  [Power limit (§14a)](docs/monitors.md#power-limit-14a) (grid operator's control box, EEBus via a bridge),
-  [Electricity prices](docs/feeds.md#electricity-prices) (cheapest hours: energy-charts, aWATTar, Tibber),
-  [Renewable share](docs/feeds.md#renewable-share-green-hours) (greenest hours of the grid),
-  [grid frequency](docs/monitors.md#grid-frequency-from-the-internet) from public sites
-- *Weather and nature:* [Weather and forecast](docs/feeds.md#weather-and-forecast) (storm, rain, PV forecast, air quality, pollen),
-  [Official warnings](docs/feeds.md#official-warnings) (DWD, NINA, Meteoalarm, NWS), [Lightning](docs/feeds.md#lightning),
-  [Earthquakes](docs/feeds.md#earthquakes) (USGS), [River levels](docs/feeds.md#river-levels) (PEGELONLINE, Environment Agency, USGS), [Aurora and the ISS](docs/feeds.md#aurora-and-the-iss) (Kp index, visible passes, moon phases)
-- *Network and sky:* [Reachability](docs/monitors.md#reachability-internet-servers) (internet or a server down / back),
-  [Aircraft and drones](docs/feeds.md#aircraft-and-drones-ads-b) (ADS-B receiver, adsb.lol, OpenSky)
-- *Everyday:* [Public transport departures](docs/feeds.md#public-transport-departures) (delays, cancellations, time to leave),
-  [News feeds](docs/feeds.md#news-feeds-rss-atom) (RSS, Atom)
-
-**Integrations**
-
-- [MQTT](docs/integrations.md#mqtt): triggers, actions, mirroring the bus to a broker
-- [Home Assistant](docs/integrations.md#home-assistant): working together over MQTT and webhooks
-- [Webhooks](docs/integrations.md#webhooks) and [polling HTTP APIs](docs/integrations.md#polling-http-apis): call any endpoint, trigger on any JSON value
-- [Incoming webhooks](docs/integrations.md#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
-- [Push messages and acknowledgment](docs/integrations.md#push-messages-and-acknowledgment): `notify` to ntfy, Pushover, Telegram, Gotify;
-  escalate when nobody acknowledges
-- [ONVIF events](docs/integrations.md#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
-  [door intercoms and cameras](docs/recipes.md#recipes-door-intercoms-and-cameras) (Reolink, Akuvox, ...)
-- [OCPP wallboxes](docs/integrations.md#ocpp-wallboxes): wallboxes connect to knx-actions (OCPP 1.6J): plug, status, sessions, meter values; start, stop, current limit
-- [Email](docs/integrations.md#email-smtp-imap): send mail (SMTP), start rules on incoming mail (IMAP IDLE): parcel notices, alarm systems, invoices
-- [Phone calls](docs/integrations.md#phone-calls-fritzbox-call-monitor): incoming, outgoing, answered and missed calls from the FRITZ!Box call monitor
-- [Modbus TCP](docs/integrations.md#modbus-tcp): heat pumps, PV inverters, wallboxes, meters; [SunSpec](docs/integrations.md#sunspec-pv-inverters-and-meters) points by name
-- [WLED](docs/integrations.md#wled): LED controllers via their JSON API
-- [Philips Hue](docs/integrations.md#philips-hue): lights, rooms, zones and scenes via the local bridge
-- [Wake-on-LAN](docs/integrations.md#wake-on-lan): wake PCs, NAS and media players
-- [DALI](docs/integrations.md#dali): DALI lighting behind a KNX-DALI gateway
-
-**Recipes** (no extra integration needed)
-
-- [Heat pumps and PV](docs/recipes.md#recipes-heat-pumps-and-pv): safety with heavy loads, SG Ready, heating rod on PV surplus, Fronius Solar API
-- [Wallboxes](docs/recipes.md#recipes-wallboxes): OCPP, evcc, go-e, Modbus status registers, car plugged in / charging done
-- [Shelly, Zigbee2MQTT, Tasmota](docs/recipes.md#recipes-shelly-zigbee2mqtt-tasmota)
-- [Push and chat messages](docs/recipes.md#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp (ntfy, Pushover, Telegram, Gotify also via [notify](docs/integrations.md#push-messages-and-acknowledgment))
-- [Sonos](docs/recipes.md#recipes-sonos): volume, play and pause over the local network (announcements: the [`say` action](docs/integrations.md#speech-text-to-speech))
-- [Air conditioning](docs/recipes.md#recipes-air-conditioning): KNX/Modbus gateways, Tasmota IR dongle, compressor safety
-- [Floor heating](docs/recipes.md#recipes-floor-heating): thermostats and heating actuator: away, window, summer lockout, frost, PV and cheap hours
-- [Voice assistants](docs/recipes.md#recipes-voice-assistants-alexa-google-home-apple): Alexa, Google Home and Apple: lights as devices through Home Assistant (`entities`), Siri Shortcuts, fauxmo
-
-**KNX**
-
-- [Verified writes](docs/actions.md#verified-writes): check the status object, retry, alert when an actuator didn't switch
-- [KNX Secure](docs/integrations.md#knx-secure): secure tunnelling and routing with an ETS keyring
-
-**Running it**
-
-- [Dry run and trace](docs/operations.md#dry-run-and-trace): try a config without switching anything, simulate events, see why a rule did or didn't fire
-- [AI assistants (MCP)](docs/operations.md#ai-assistants-mcp): ask Claude & co. why a rule didn't fire, let them draft and test rules
-- [Config reload](docs/operations.md#config-reload): changes apply on save, no restart
-- [HTTP](docs/operations.md#http): `/healthz`, `/status`, `/trace`, `/simulate`, `/hooks`, `/mcp`, Prometheus `/metrics`, [dashboards](docs/operations.md#dashboards-grafana-perses-home-assistant)
-- [Env](docs/operations.md#env): environment variables
-- [Deploy](docs/operations.md#deploy): Docker Compose, Helm, released images, [security and updates](docs/operations.md#security-and-updates) (hardening, scans, update check)
-- [Lines, couplers and more than one interface](docs/operations.md#lines-couplers-and-more-than-one-interface): indoor/outdoor lines, where the interface goes
-- [Proxies, port forwards and tunnels](docs/operations.md#proxies-port-forwards-and-tunnels): reaching a gateway that isn't next door
-- [Caveats](docs/operations.md#caveats-poc): known limits of this PoC
-- [Maintenance](docs/operations.md#maintenance): dependency updates, releases, cleanup
-- [License](docs/operations.md#license): MIT
-- [Dev](docs/operations.md#dev): tests, typecheck, license check

@@ -1,6 +1,6 @@
 # Examples
 
-Copy-paste starting points, one file per feature area. Every file is a complete, valid config: a KNX interface,
+Copy-paste starting points, one file per feature area. **New here? Start with [00-start-here.yaml](00-start-here.yaml)** (three rules), then the numbered files. Every file is a complete, valid config: a KNX interface,
 the group addresses it uses and a handful of real-life rules. Both ways work:
 
 - **Start from a file:** `cp examples/01-lights.yaml config/config.yaml`, then change the gateway IP, group addresses and names.
@@ -21,6 +21,7 @@ if one stops being valid.
 
 | File | What it shows |
 | --- | --- |
+| [00-start-here.yaml](00-start-here.yaml) | **start here:** three rules, the whole idea (a button at night, a verified schedule, a staircase timer) |
 | [01-lights.yaml](01-lights.yaml) | buttons at night, staircase timer, double tap, doorbell flash, verified switch-off, toggle |
 | [02-blinds-and-climate.yaml](02-blinds-and-climate.yaml) | sun position, heat, wind, rain, open window, room temperature changes |
 | [03-schedules-and-calendars.yaml](03-schedules-and-calendars.yaml) | sunset offsets, workdays, holidays, seasons, Christmas lights, bin calendar |

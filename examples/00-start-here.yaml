@@ -1,0 +1,51 @@
+# Start here: three rules, the whole idea.
+#
+# A rule says: WHEN something happens, IF conditions hold, THEN do these actions. Like mail rules for your building.
+#
+#   cp examples/00-start-here.yaml config/config.yaml    then change the gateway IP and the group addresses to yours
+#   bun run check                                         is the file valid?  (no KNX needed)
+#   dryRun: true  (below)                                 try it on the real bus: changing actions are only logged
+#   bun run dev   then   curl localhost:8080/trace        see what every rule decided, and why
+#
+# Where to go next: examples/README.md (one file per feature), docs/overview.md (the core and the extras).
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }          # only needed for sunrise / sunset
+# dryRun: true                                            # uncomment while you try it: nothing is switched, everything is logged
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10 }                   # your KNX/IP interface or IP router (tunnelling, port 3671)
+
+groupAddresses:                                           # from ETS; the DPT says how a value is read and written
+  1/1/1:  { name: Hallway button,      dpt: "1.001" }
+  1/1/2:  { name: Garden light,        dpt: "1.001" }
+  1/1/12: { name: Garden light status, dpt: "1.001" }     # the actuator's status object
+  1/2/1:  { name: Staircase button,    dpt: "1.001" }
+  1/2/2:  { name: Staircase light,     dpt: "1.001" }
+
+rules:
+
+  # 1. WHEN a telegram arrives, IF it is dark, THEN write to another group address.
+  - name: Hallway button switches the garden light at night
+    when: { type: telegram, ga: 1/1/1, value: true }
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  # 2. WHEN it is a time, IF it is a weekday, THEN switch off, and make sure it really switched (the status object).
+  - name: Garden light off at 23:30 on weekdays
+    when: { type: schedule, at: "23:30" }
+    if: { days: [mon, tue, wed, thu, fri] }
+    then:
+      - action: write
+        ga: 1/1/2
+        value: false
+        verify: { ga: 1/1/12, retries: 2 }                # not confirmed: retried, then the rule reports an error
+
+  # 3. Actions run in order, and can wait: a staircase light for three minutes. Pressing again starts the three minutes over.
+  - name: Staircase light for 3 minutes
+    when: { type: telegram, ga: 1/2/1, value: true }
+    then:
+      - { action: write, ga: 1/2/2, value: true }
+      - { action: delay, for: 3m }
+      - { action: write, ga: 1/2/2, value: false }
