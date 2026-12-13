@@ -16,7 +16,8 @@ notify:
   ackUrl: https://knx.example.org                       # public URL of this server (reverse proxy) for the Acknowledge buttons;
                                                         # expose only /ack/ (and /hooks/) there, never /status or /mcp
   targets:
-    phone:   { ntfy: { topic: "${NTFY_TOPIC}", token: "${NTFY_TOKEN}", tags: [house] } }
+    # quiet hours: no buzzing at night. Messages wait and arrive as one digest at 07:00; priority high and urgent, and alerts with an ack, go through.
+    phone:   { ntfy: { topic: "${NTFY_TOPIC}", token: "${NTFY_TOKEN}", tags: [house] }, quiet: { from: "22:30", to: "07:00" } }
     partner: { pushover: { token: "${PUSHOVER_TOKEN}", user: "${PUSHOVER_USER}" } }   # ack messages go out as emergency priority
     family:  { telegram: { token: "${TELEGRAM_TOKEN}", chat: "${TELEGRAM_CHAT}" } }
     # nas:   { gotify: { url: https://gotify.example.org, token: "${GOTIFY_TOKEN}", priority: 8 } }

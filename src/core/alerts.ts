@@ -9,6 +9,8 @@ import { parseDuration, type Action, type NotifyAck, type NotifyConfig, type Not
 import { runAction, type ActionContext } from "./actions";
 import type { NotifyEvent } from "./events";
 import { providerOf, pushoverCancel, pushoverReceipt, sendNotify, type NotifyMessage } from "../integrations/notify";
+import { digest, inQuiet, msUntilQuietEnds, passesQuiet, type Held } from "../operators/quiet";
+import type { Location } from "../operators/sun";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -19,7 +21,13 @@ export interface AlertDeps {
   event(ev: NotifyEvent): void;
   /** Pushover receipt polling interval, default 15 s (Pushover asks for at least 5 s). */
   pollMs?: number;
+  /** The clock and the home location, for quiet hours (sun times). */
+  now?(): Date;
+  location?(): Location | undefined;
 }
+
+/** At most this many messages wait per target; the oldest go first. */
+const MAX_HELD = 50;
 
 /** A message to send: rendered text, the target names. */
 export type Outgoing = Omit<NotifyMessage, "ack"> & { to: string[] };
@@ -46,13 +54,61 @@ const iso = (ms: number) => new Date(ms).toISOString();
 export class Alerts {
   private open = new Map<string, Alert>();
   private poller?: ReturnType<typeof setInterval>;
+  /** Messages waiting for a target's quiet hours to end. Lost on a restart, like open alerts. */
+  private held = new Map<string, { msgs: Held[]; cfg: NotifyConfig; timer?: ReturnType<typeof setTimeout> }>();
 
   constructor(private deps: AlertDeps) {}
 
-  /** Send without ack: every target; throws when any of them failed (after trying all). */
+  /**
+   * Send without ack: every target; throws when any of them failed (after trying all). A target in its quiet hours holds the message
+   * (or drops it) unless its priority passes; alerts with an ack always go through (see alert()).
+   */
   async send(cfg: NotifyConfig, msg: Outgoing, signal?: AbortSignal): Promise<void> {
-    const failed = await this.deliver(cfg, msg, msg.to, undefined, signal);
+    const now = this.deps.now?.() ?? new Date();
+    const loc = this.deps.location?.();
+    const go: string[] = [];
+    for (const name of msg.to) {
+      const q = cfg.targets[name]?.quiet;
+      if (q && inQuiet(q, now, loc) && !passesQuiet(msg.priority, q.allow)) this.hold(cfg, name, msg, now, loc);
+      else go.push(name);
+    }
+    if (!go.length) return;
+    const failed = await this.deliver(cfg, msg, go, undefined, signal);
     if (failed.length) throw new Error(`notify failed: ${failed.join("; ")}`);
+  }
+
+  /** Quiet hours: keep the message for the end of the window, or drop it. */
+  private hold(cfg: NotifyConfig, target: string, msg: Outgoing, now: Date, loc: Location | undefined) {
+    const q = cfg.targets[target]!.quiet!;
+    const provider = providerOf(cfg.targets[target]!);
+    if (q.drop) {
+      metrics.notifications.inc({ target, provider, result: "dropped" });
+      log.info(`notify: ${target} is in quiet hours, message dropped`);
+      return;
+    }
+    const h = this.held.get(target) ?? { msgs: [], cfg };
+    h.cfg = cfg;
+    h.msgs.push({ at: now.getTime(), ...(msg.title && { title: msg.title }), message: msg.message });
+    if (h.msgs.length > MAX_HELD) h.msgs.shift();
+    if (!h.timer) h.timer = setTimeout(() => void this.release(target), msUntilQuietEnds(q, now, loc));
+    this.held.set(target, h);
+    metrics.notifications.inc({ target, provider, result: "held" });
+    log.info(`notify: ${target} is in quiet hours, message held (${h.msgs.length} waiting)`);
+  }
+
+  /** The window ended: one message for everything that waited. */
+  private async release(target: string) {
+    const h = this.held.get(target);
+    if (!h) return;
+    this.held.delete(target);
+    const failed = await this.deliver(h.cfg, { ...digest(h.msgs), to: [target] }, [target], undefined);
+    if (failed.length) log.error(`notify: delivering the ${h.msgs.length} message(s) held for ${target} failed: ${failed.join("; ")}`);
+    else log.info(`notify: quiet hours of ${target} are over, ${h.msgs.length} held message(s) sent`);
+  }
+
+  /** Messages waiting for quiet hours to end, per target (for /status). */
+  waiting(): Record<string, number> {
+    return Object.fromEntries([...this.held].map(([t, h]) => [t, h.msgs.length]));
   }
 
   /**
@@ -157,6 +213,8 @@ export class Alerts {
       a.ac.abort();
     }
     this.open.clear();
+    for (const h of this.held.values()) clearTimeout(h.timer);
+    this.held.clear();
     clearInterval(this.poller);
     this.poller = undefined;
   }

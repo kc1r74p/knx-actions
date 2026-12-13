@@ -244,6 +244,7 @@ notify:
   # timeout: 10s                          # per send
   targets:
     phone:                                # ntfy app: pick a hard to guess topic on ntfy.sh, or your own server (url)
+      quiet: { from: "22:30", to: "07:00" }   # optional: nothing buzzes at night; messages wait and arrive as one digest (priority high and acks pass)
       ntfy: { topic: "${NTFY_TOPIC}", token: "${NTFY_TOKEN}", tags: [house] }   # also: url, priority (1-5), click, actions (buttons)
     partner:                              # Pushover: ack messages go out as emergency (repeated every retry until acknowledged)
       pushover: { token: "${PUSHOVER_TOKEN}", user: "${PUSHOVER_USER}" }       # also: device, sound, retry (1m), expire (1h)
