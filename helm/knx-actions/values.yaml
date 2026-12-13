@@ -17,6 +17,9 @@ restartOnConfigChange: true
 
 timezone: Europe/Berlin   # TZ env fallback; config.timezone (below) wins if set
 port: 8080
+# OCPP wallboxes (top-level `ocpp` in config): set to ocpp.port (default 9000) to add it to the container and the
+# Service, e.g. for an ingress / TLS proxy in front (wss). With hostNetwork the boxes reach it on the node anyway.
+ocppPort: ""
 knxLogLevel: error
 
 # Secrets referenced as ${VAR} in config, e.g.:

@@ -7,3 +7,6 @@ spec:
   selector: {{- include "knx-actions.labels" . | nindent 4 }}
   ports:
     - { name: http, port: {{ .Values.port }}, targetPort: http }
+    {{- if .Values.ocppPort }}
+    - { name: ocpp, port: {{ .Values.ocppPort }}, targetPort: ocpp }
+    {{- end }}

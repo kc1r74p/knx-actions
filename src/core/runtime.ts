@@ -5,6 +5,7 @@ import { conditionBlocks, parseDuration, type Conditions, type Config } from "./
 import type { ActionContext } from "./actions";
 import type { KnxHub } from "../integrations/knx";
 import type { MqttBridge } from "../integrations/mqtt";
+import type { OcppServer } from "../integrations/ocpp";
 import { RuleEngine } from "./engine";
 import { poll, Pollers } from "../integrations/poll";
 import { circadian } from "../operators/circadian";
@@ -75,6 +76,8 @@ export interface Runtime {
 export interface Shared {
   hub: Pick<KnxHub, "defaultInterface" | "write" | "read" | "waitFor" | "state" | "stateAt">;
   mqtt?: Pick<MqttBridge, "publish">;
+  /** OCPP central system: owned by index.ts (wallboxes stay connected across reloads). */
+  ocpp?: Pick<OcppServer, "command" | "statuses">;
   /** Variables outlive reloads (and restarts, via STATE_PATH). */
   variables?: Pick<Variables, "get" | "set">;
   /** Open notify alerts (ack/escalation): kept across reloads, lost on restart. */
@@ -93,7 +96,11 @@ const j = (v: unknown) => JSON.stringify(v);
 export const RESTART_FIELDS = ["interfaces", "mqtt", "http", "updates"] as const;
 
 export function restartNeeded(before: Config, after: Config): string[] {
-  return RESTART_FIELDS.filter((k) => j(before[k]) !== j(after[k]));
+  const out: string[] = RESTART_FIELDS.filter((k) => j(before[k]) !== j(after[k]));
+  // the OCPP server keeps its port; chargers, idTags and timeouts apply on reload
+  if (!!before.ocpp !== !!after.ocpp) out.push("ocpp");
+  else if (before.ocpp && (before.ocpp.port ?? 9000) !== (after.ocpp!.port ?? 9000)) out.push("ocpp.port");
+  return out;
 }
 
 /** Topics of enabled mqtt triggers. */
@@ -262,6 +269,11 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     variable: (name) => shared.variables?.get(name),
     limited: () => powerLimit?.limited,
     appliance: (name) => appliances?.state(name),
+    ocpp: async (cmd) => {
+      if (!shared.ocpp) throw new Error("ocpp not configured");
+      return shared.ocpp.command(cmd);
+    },
+    ocppStatus: (charger) => shared.ocpp?.statuses(charger),
     paused: shared.paused,
     setRuleEnabled: (name, enabled) => {
       if (enabled ? !shared.paused.delete(name) : shared.paused.has(name)) return;

@@ -489,7 +489,31 @@ export interface AnomalyTrigger extends AnomalySpec {
 export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "face", "package", "visitor", "line", "intrusion", "tamper", "input"] as const;
 export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
 
+/** A wallbox (top-level `ocpp`): connection, connector status, transactions, meter values. */
+export interface OcppTrigger {
+  type: "ocpp";
+  charger: string; // name in ocpp.chargers
+  event: (typeof OCPP_EVENTS)[number];
+  connector?: number; // default any
+  status?: OcppStatus | OcppStatus[]; // event status: the new status
+  from?: OcppStatus | OcppStatus[]; // event status: the status before
+  idTag?: string; // event start/stop: only this card / app id
+  field?: (typeof OCPP_FIELDS)[number]; // event meter: fire on edges of this value (like poll triggers)
+  value?: unknown;
+  above?: number;
+  below?: number;
+  for?: string;
+}
+
+/** Connector states of StatusNotification (OCPP 1.6). */
+export const OCPP_STATUSES = ["Available", "Preparing", "Charging", "SuspendedEVSE", "SuspendedEV", "Finishing", "Reserved", "Unavailable", "Faulted"] as const;
+export type OcppStatus = (typeof OCPP_STATUSES)[number];
+export const OCPP_EVENTS = ["connected", "disconnected", "status", "start", "stop", "meter"] as const;
+export const OCPP_FIELDS = ["power", "energy", "sessionEnergy", "current", "soc"] as const;
+export const OCPP_COMMANDS = ["start", "stop", "limit", "clear", "unlock", "reset", "available", "unavailable"] as const;
+
 export type Trigger =
+  | OcppTrigger
   | NotifyTrigger
   | ZoneTrigger
   | CallTrigger
@@ -570,6 +594,7 @@ export interface Conditions {
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
   limited?: boolean; // the grid operator's power limit is active (top-level `powerLimit`)
+  ocpp?: Record<string, OcppStatus | OcppStatus[]>; // { garage: Charging }: any connector of the charger has that status
   appliance?: Record<string, ApplianceState | ApplianceState[]>; // { washer: running } or { dryer: [running, done] }
   variable?: Record<string, string | number | boolean | { above?: number; below?: number }>; // { mode: away, guests: false }
   aggregate?: AggregateSpec[]; // e.g. { gas: [...], fn: min, below: 18 }; count + match: n of them have that value
@@ -691,7 +716,27 @@ export type Action =
   | NotifyAction
   | EmailAction
   | WledAction
-  | HueAction;
+  | HueAction
+  | ({ action: "ocpp" } & OcppCommand);
+
+/** A command to a wallbox (ocpp action). limit, gridPower and the like may be {{placeholders}}. */
+export interface OcppCommand {
+  charger: string; // name in ocpp.chargers
+  command: (typeof OCPP_COMMANDS)[number];
+  connector?: number; // start: let the box pick; stop / tx limit: the one charging; limit / availability: 0 = whole box; unlock: 1; clear: default all
+  idTag?: string; // start: default the charger's idTag
+  limit?: number | string; // limit: in unit (0 = pause)
+  gridPower?: number | string; // limit: instead of limit, W at the grid connection (+ import, - export)
+  reserve?: number; // gridPower: W kept for the house, default 0
+  min?: number; // gridPower: below this the box pauses (0), default 6 A
+  max?: number; // gridPower: cap
+  unit?: "A" | "W"; // default A
+  phases?: number; // numberPhases in the profile; gridPower: phases for W -> A, default 3
+  profile?: "default" | "tx"; // TxDefaultProfile (default, stays) or TxProfile (this transaction only)
+  stackLevel?: number; // default 0
+  hard?: boolean; // reset: hard instead of soft
+  timeout?: string; // wait for the answer, default ocpp.timeout
+}
 
 export const NOTIFY_PRIORITIES = ["low", "normal", "high", "urgent"] as const;
 export type NotifyPriority = (typeof NOTIFY_PRIORITIES)[number];
@@ -1130,6 +1175,22 @@ export interface UpdatesConfig {
   every?: string; // default "24h", at least "1h"
 }
 
+/** A wallbox that connects to us via OCPP 1.6J. */
+export interface OcppChargerConfig {
+  id?: string; // charge point id (last part of its URL), default the name
+  password?: string; // Basic auth (OCPP security profile 1); use ${VAR}
+  idTag?: string; // idTag of remote starts, default "knx-actions"
+}
+
+/** OCPP 1.6J central system on its own port: wallboxes connect to ws://<host>:<port>/ocpp/<id>. */
+export interface OcppConfig {
+  port?: number; // default 9000; a change needs a restart
+  heartbeat?: string; // interval the boxes are told at boot, default "5m"
+  timeout?: string; // wait for answers to commands, default "15s"
+  idTags?: string[]; // accepted RFID cards / ids; left out: every idTag is accepted
+  chargers: Record<string, OcppChargerConfig>;
+}
+
 /**
  * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
  * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
@@ -1209,6 +1270,7 @@ export interface Config {
   powerLimit?: PowerLimitConfig;
   history?: HistoryConfig;
   appliances?: Record<string, ApplianceConfig>;
+  ocpp?: OcppConfig;
   updates?: UpdatesConfig;
   /** Push messages (ntfy, Pushover, Telegram, Gotify): named targets for the notify action. */
   notify?: NotifyConfig;
@@ -2052,6 +2114,37 @@ export function validate(cfg: Config): Config {
     if (p?.timeout !== undefined && !((parseDuration(p.timeout) ?? 0) >= 10_000)) errs.push('powerLimit.timeout must be a duration of at least 10s, like "2m"');
   }
 
+  const chargerNames = new Set<string>();
+  if (cfg.ocpp !== undefined) {
+    const o = cfg.ocpp;
+    if (!isMap(o)) errs.push('ocpp must be a mapping like { port: 9000, chargers: { garage: { password: "${OCPP_PASSWORD}" } } }');
+    else {
+      if (o.port !== undefined && !(Number.isInteger(o.port) && o.port >= 1 && o.port <= 65535)) errs.push("ocpp.port must be a port number like 9000");
+      if (o.port !== undefined && o.port === (cfg.http?.port ?? 8080)) errs.push("ocpp.port must differ from the http port");
+      if (o.heartbeat !== undefined && !((parseDuration(o.heartbeat) ?? 0) >= 10_000)) errs.push('ocpp.heartbeat must be a duration of at least 10s, like "5m"');
+      if (o.timeout !== undefined && !((parseDuration(o.timeout) ?? 0) >= 1000)) errs.push('ocpp.timeout must be a duration of at least 1s, like "15s"');
+      if (o.idTags !== undefined && !(Array.isArray(o.idTags) && o.idTags.every((t) => typeof t === "string" && t.length >= 1 && t.length <= 20)))
+        errs.push("ocpp.idTags must be a list of idTags (RFID card ids, up to 20 characters; quote them)");
+      if (!isMap(o.chargers) || !Object.keys(o.chargers).length) errs.push('ocpp.chargers needs at least one charger, like { garage: { password: "${OCPP_PASSWORD}" } }');
+      else {
+        const ids = new Set<string>();
+        for (const [name, c] of Object.entries(o.chargers)) {
+          chargerNames.add(name);
+          const where = `ocpp.chargers.${name}`;
+          if (!isMap(c) && c !== null) {
+            errs.push(`${where} must be a mapping like { id: CP001, password: "\${OCPP_PASSWORD}" }`);
+            continue;
+          }
+          const id = c?.id ?? name;
+          if (!(typeof id === "string" && /^[^\s/?#]{1,48}$/.test(id))) errs.push(`${where}.id must be the charge point id (up to 48 characters, no spaces or /)`);
+          else if (ids.has(id)) errs.push(`${where}: charge point id "${id}" is used twice`);
+          else ids.add(id);
+          if (c?.password !== undefined && !(typeof c.password === "string" && c.password.length >= 8)) errs.push(`${where}.password must be at least 8 characters; use "\${VAR}"`);
+          if (c?.idTag !== undefined && !(typeof c.idTag === "string" && c.idTag.length >= 1 && c.idTag.length <= 20)) errs.push(`${where}.idTag must be text of up to 20 characters`);
+        }
+      }
+    }
+  }
   /** A history source (history.record entry, if.history): exactly one of ga ... poll, and it must exist. */
   const SOURCE_KINDS = ["ga", "weather", "space", "ups", "water", "stock", "poll"] as const;
   const checkHistorySource = (s: HistorySource, err: (m: string) => void) => {
@@ -2380,6 +2473,37 @@ export function validate(cfg: Config): Config {
         }
       }
     }
+    if (a.action === "ocpp") {
+      const err = (m: string) => errs.push(`${where}: ocpp action ${m}`);
+      const lit = (v: unknown) => v !== undefined && !isPlaceholder(v);
+      if (!cfg.ocpp) err('needs the top-level "ocpp" config');
+      else if (!chargerNames.has(a.charger)) err(`charger "${a.charger}" is not in ocpp.chargers`);
+      if (!OCPP_COMMANDS.includes(a.command)) err(`command must be one of ${OCPP_COMMANDS.join(", ")}`);
+      if (a.connector !== undefined && !(Number.isInteger(a.connector) && a.connector >= 0)) err("connector must be an integer >= 0");
+      if (a.command === "unlock" && a.connector === 0) err("unlock needs a connector >= 1");
+      const only = (f: keyof OcppCommand, cmds: string[]) => {
+        if (a[f] !== undefined && !cmds.includes(a.command)) err(`${f} only goes with command ${cmds.join(" / ")}`);
+      };
+      for (const f of ["limit", "gridPower", "reserve", "min", "max", "unit", "phases", "profile", "stackLevel"] as const) only(f, ["limit"]);
+      only("idTag", ["start"]);
+      only("hard", ["reset"]);
+      if (a.command === "limit") {
+        if ((a.limit === undefined) === (a.gridPower === undefined)) err("limit needs limit (A or W) or gridPower (W, + import / - export), one of them");
+        if (lit(a.limit) && !(typeof a.limit === "number" && a.limit >= 0)) err("limit must be a number >= 0 (0 = pause) or a {{placeholder}}");
+        if (lit(a.gridPower) && typeof a.gridPower !== "number") err("gridPower must be a number of watts or a {{placeholder}}");
+        for (const f of ["reserve", "min", "max"] as const) {
+          if (a[f] !== undefined && a.gridPower === undefined) err(`${f} only goes with gridPower`);
+          if (a[f] !== undefined && !(typeof a[f] === "number" && a[f]! >= 0)) err(`${f} must be a number >= 0`);
+        }
+        if (a.unit !== undefined && a.unit !== "A" && a.unit !== "W") err("unit must be A or W");
+        if (a.phases !== undefined && a.phases !== 1 && a.phases !== 3) err("phases must be 1 or 3");
+        if (a.profile !== undefined && a.profile !== "default" && a.profile !== "tx") err("profile must be default (TxDefaultProfile) or tx (TxProfile)");
+        if (a.stackLevel !== undefined && !(Number.isInteger(a.stackLevel) && a.stackLevel >= 0)) err("stackLevel must be an integer >= 0");
+      }
+      if (a.idTag !== undefined && !(typeof a.idTag === "string" && a.idTag.length >= 1 && a.idTag.length <= 20)) err("idTag must be text of up to 20 characters");
+      if (a.hard !== undefined && typeof a.hard !== "boolean") err("hard must be true or false");
+      if (a.timeout !== undefined && !((parseDuration(a.timeout) ?? 0) >= 1000)) err('timeout must be a duration of at least 1s, like "15s"');
+    }
     if (a.action === "mqtt") {
       if (!cfg.mqtt) errs.push(`${where}: mqtt action needs the top-level "mqtt" config`);
       if (!a.topic || /[+#]/.test(a.topic)) errs.push(`${where}: mqtt action needs a topic without wildcards`);
@@ -2448,6 +2572,16 @@ export function validate(cfg: Config): Config {
       errs.push(`${where}: if.date must be two month-days, like ["12-01", "01-06"] (quote them)`);
     if (cond.seasons !== undefined && !(Array.isArray(cond.seasons) && cond.seasons.length && cond.seasons.every((s) => SEASONS.includes(s))))
       errs.push(`${where}: if.seasons must be a list of ${SEASONS.join(", ")}`);
+    if (cond.ocpp !== undefined) {
+      if (!cfg.ocpp) errs.push(`${where}: if.ocpp needs the top-level "ocpp" config`);
+      else if (!isMap(cond.ocpp) || !Object.keys(cond.ocpp).length) errs.push(`${where}: if.ocpp must be a mapping like { garage: Charging }`);
+      else
+        for (const [name, st] of Object.entries(cond.ocpp)) {
+          if (!chargerNames.has(name)) errs.push(`${where}: if.ocpp: unknown charger "${name}" (not in ocpp.chargers)`);
+          const list = Array.isArray(st) ? st : [st];
+          if (!list.length || !list.every((x) => (OCPP_STATUSES as readonly unknown[]).includes(x))) errs.push(`${where}: if.ocpp ${name} must be one of ${OCPP_STATUSES.join(", ")} or a list of them`);
+        }
+    }
     if (cond.appliance !== undefined) {
       if (!cfg.appliances) errs.push(`${where}: if.appliance needs the top-level "appliances" config`);
       else if (!isMap(cond.appliance) || !Object.keys(cond.appliance).length) errs.push(`${where}: if.appliance must be a mapping like { washer: running }`);
@@ -2763,6 +2897,30 @@ export function validate(cfg: Config): Config {
       if (r.when.for !== undefined) {
         if (!parseDuration(r.when.for)) errs.push(`${where}: for must be a duration like "10m"`);
         if (r.when.value === undefined && r.when.above === undefined && r.when.below === undefined) errs.push(`${where}: for needs value, above or below`);
+      }
+    }
+    if (r.when?.type === "ocpp") {
+      const w = r.when;
+      const err = (m: string) => errs.push(`${where}: ocpp trigger ${m}`);
+      if (!cfg.ocpp) err('needs the top-level "ocpp" config');
+      else if (!chargerNames.has(w.charger)) err(`charger "${w.charger}" is not in ocpp.chargers`);
+      if (!OCPP_EVENTS.includes(w.event)) err(`needs event: ${OCPP_EVENTS.join(", ")}`);
+      if (w.connector !== undefined && !(Number.isInteger(w.connector) && w.connector >= 0)) err("connector must be an integer >= 0");
+      for (const k of ["status", "from"] as const) {
+        if (w[k] === undefined) continue;
+        if (w.event !== "status") err(`${k} only goes with event: status`);
+        const list = Array.isArray(w[k]) ? w[k] : [w[k]];
+        if (!list.length || !list.every((x) => (OCPP_STATUSES as readonly unknown[]).includes(x))) err(`${k} must be one of ${OCPP_STATUSES.join(", ")} or a list of them`);
+      }
+      if (w.idTag !== undefined && w.event !== "start" && w.event !== "stop") err("idTag only goes with event: start or stop");
+      if (w.field !== undefined) {
+        if (w.event !== "meter") err("field only goes with event: meter");
+        if (!OCPP_FIELDS.includes(w.field)) err(`field must be one of ${OCPP_FIELDS.join(", ")}`);
+      } else if (w.value !== undefined || w.above !== undefined || w.below !== undefined || w.for !== undefined) err("value, above, below and for need a field (event: meter)");
+      checkMatch(w, `${where}: ocpp trigger`, (m) => errs.push(m));
+      if (w.for !== undefined) {
+        if (!parseDuration(w.for)) err('for must be a duration like "10m"');
+        if (w.value === undefined && w.above === undefined && w.below === undefined) err("for needs value, above or below");
       }
     }
     if (r.when?.type === "appliance") {

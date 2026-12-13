@@ -176,6 +176,19 @@ appliances:
     standby: 0.5              # optional: switched off after done = emptied (done -> idle)
     reset: { after: 4h }      # optional: ga: <door contact> (value: true) and/or after
 
+# Optional: OCPP 1.6J central system for wallboxes ("ocpp" triggers / actions, if.ocpp). Own port: point the
+# box's "OCPP backend URL" to ws://<this host>:9000/ocpp/<charge point id>. Plain ws: LAN only (or a TLS proxy for wss).
+ocpp:
+  port: 9000                  # default 9000; a change needs a restart (chargers, idTags, ... reload)
+  # heartbeat: 5m             # interval told to the boxes at boot
+  # timeout: 15s              # wait for answers to commands
+  # idTags: ["04A1B2C3D4"]    # accepted RFID cards; left out: every card is accepted
+  chargers:
+    garage:
+      id: CP001               # charge point id as set in the box (default: the name)
+      password: "${OCPP_PASSWORD}"   # optional Basic auth (security profile 1), at least 8 characters
+      # idTag: knx-actions    # idTag of remote starts
+
 # Optional: variables (house mode, ...) for the "set" action, if.variable and "variable" triggers.
 # Saved to STATE_PATH (image: /data/state.json, mount /data to keep them across updates).
 variables:
@@ -518,6 +531,22 @@ rules:
       - { action: webhook, url: *ntfy, body: "Washing machine is done ({{duration}}, {{energy}} Wh)" }
       - { action: delay, for: 30m }                          # reset (switched off, emptied) cancels the rest
       - { action: webhook, url: *ntfy, body: "The washing machine is still full" }
+
+  - name: Car charged - push with the session energy
+    when: { type: ocpp, charger: garage, event: stop }       # connected | disconnected | status | start | stop | meter
+    then:
+      - { action: webhook, url: *ntfy, body: "Car charged: {{sessionEnergy}} Wh ({{reason}})" }
+
+  - name: Wallbox follows the PV surplus           # every minute: own power + export - reserve, in A; below 6 A it pauses
+    when: { type: modbus, host: 192.168.1.72, unit: 240, sunspec: meter.W, every: 1m }   # W at the grid: + import / - export
+    if: { ocpp: { garage: [Charging, SuspendedEVSE, SuspendedEV] }, variable: { mode: home } }
+    then:
+      - { action: ocpp, charger: garage, command: limit, gridPower: "{{value}}", reserve: 200, max: 16 }   # unchanged limits aren't sent again
+
+  - name: Car unplugged - wallbox back to its own current
+    when: { type: ocpp, charger: garage, event: stop }
+    then:
+      - { action: ocpp, charger: garage, command: clear }   # ClearChargingProfile of the profiles set by limit
 
   - name: Bedroom 2 °C colder within 5 minutes - window open, heating off
     when: { type: telegram, ga: 2/1/5, drop: 2, within: 5m }  # rise: the other way; {{change}} = the difference

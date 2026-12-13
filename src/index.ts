@@ -14,6 +14,7 @@ import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
 import { handleWebhook, sameToken } from "./core/hooks";
 import { UpdateCheck } from "./core/updates";
+import { OcppServer } from "./integrations/ocpp";
 import { Alerts, handleAck } from "./core/alerts";
 import { handleOwnTracksHttp } from "./integrations/owntracks";
 import { History } from "./core/history";
@@ -60,9 +61,11 @@ const hub = new KnxHub(
 const statePath = process.env.STATE_PATH ?? "./data/state.json";
 const variables = new Variables(statePath || undefined, (name, value, previous) => void rt.engine.onVariable(name, value, previous));
 variables.configure(config.variables ?? {});
+// OCPP: wallboxes keep their WebSocket across reloads; a new port (or adding/removing ocpp) needs a restart
+const ocpp = config.ocpp ? new OcppServer(config.ocpp, (ev) => void rt.engine.onOcpp(ev)) : undefined;
 // notify alerts waiting for an ack outlive reloads (escalation actions use the current runtime), not restarts
 const alerts = new Alerts({ ctx: () => rt.ctx, event: (ev) => void rt.engine.onNotify(ev) });
-const shared: Shared = { hub, mqtt, variables, alerts, paused: new Set(), current: () => rt.engine };
+const shared: Shared = { hub, mqtt, variables, alerts, ocpp, paused: new Set(), current: () => rt.engine };
 // history store (top-level history): created when first configured, outlives reloads like the variables;
 // HISTORY_PATH overrides the file, STATE_PATH="" keeps it in memory
 const historyPath = process.env.HISTORY_PATH || (statePath ? join(dirname(statePath), "history.db") : ":memory:");
@@ -131,6 +134,10 @@ gauge("ups_on_battery", "1 while the UPS runs on battery (top-level ups, NUT).",
 gauge("power_limited", "1 while the grid operator's power limit is active (top-level powerLimit), incl. failsafe.", () =>
   rt.powerLimit ? [[{}, rt.powerLimit.limited ? 1 : 0]] : [],
 );
+gauge("ocpp_connected", "1 while the wallbox is connected (top-level ocpp).", () => (ocpp?.connected() ?? []).map(([charger, up]) => [{ charger }, up ? 1 : 0]));
+gauge("ocpp_power_watts", "Charging power per wallbox connector (OCPP MeterValues), W.", () =>
+  (ocpp?.powers() ?? []).map(([charger, connector, w]) => [{ charger, connector: String(connector) }, w]),
+);
 gauge("appliance_power_watts", "Last power reading of an appliance (top-level appliances), W.", () =>
   (rt.appliances?.powers() ?? []).map(([appliance, w]) => [{ appliance }, w]),
 );
@@ -152,6 +159,7 @@ gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
 
 hub.start();
 mqtt?.start();
+ocpp?.start();
 for (const c of rt.fresh) c.start();
 const ticker = startScheduler((now) => void rt.engine.onTick(now));
 
@@ -167,6 +175,10 @@ async function reload(why: string) {
     const kept = restartNeeded(config, cfg);
     if (kept.length) log.warn(`config reload: changes to ${kept.join(", ")} need a restart; the running values stay in use`);
     const next: Config = { ...cfg, interfaces: config.interfaces, mqtt: config.mqtt, http: config.http };
+    // ocpp keeps the port it listens on; without the server (or after removing ocpp) the running state stays
+    if (!!config.ocpp !== !!cfg.ocpp) next.ocpp = rt.config.ocpp;
+    else if (cfg.ocpp) next.ocpp = { ...cfg.ocpp, port: config.ocpp!.port };
+    if (next.ocpp) ocpp?.reconfigure(next.ocpp);
     hub.reconfigure(next, readOnConnectFor(next));
     variables.configure(next.variables ?? {});
     configureHistory(next);
@@ -236,6 +248,7 @@ const statusBody = () => ({
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...((rt.config.notify || alerts.size > 0) && { alerts: alerts.status() }), // notify alerts waiting for an ack
   ...(rt.appliances && { appliances: rt.appliances.status() }),
+  ...(ocpp && { ocpp: ocpp.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
   ...(history && { history: rt.config.history?.token ? { rows: history.rowCount() } : history.status() }), // with a token: count only
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
@@ -364,6 +377,7 @@ const shutdown = async () => {
   rt.powerLimit?.stop();
   rt.appliances?.stop();
   updateCheck?.stop();
+  ocpp?.stop();
   alerts.stop();
   rt.engine.stop();
   server.stop();

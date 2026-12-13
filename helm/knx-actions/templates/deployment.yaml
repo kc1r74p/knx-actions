@@ -53,6 +53,9 @@ spec:
           {{- end }}
           ports:
             - { name: http, containerPort: {{ .Values.port }} }
+            {{- if .Values.ocppPort }}
+            - { name: ocpp, containerPort: {{ .Values.ocppPort }} }
+            {{- end }}
           livenessProbe:
             httpGet: { path: /healthz, port: http }
           readinessProbe:

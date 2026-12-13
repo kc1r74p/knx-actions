@@ -1044,6 +1044,18 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
+                    "query": "max by (charger) (knx_actions_ocpp_connected{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "wallbox {{charger}} connected"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
                     "query": "max by (account, mailbox) (knx_actions_mail_connected{job=~\"$job\", instance=~\"$instance\"})",
                     "seriesNameFormat": "{{account}} {{mailbox}} (IMAP)"
                   }
@@ -1320,6 +1332,135 @@
         }
       },
       "r5p7": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Wallbox power",
+            "description": "W per wallbox connector (OCPP MeterValues)"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (charger, connector) (knx_actions_ocpp_power_watts{job=~\"$job\", instance=~\"$instance\"})",
+                    "seriesNameFormat": "{{charger}} {{connector}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r5p8": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Wallbox energy charged",
+            "description": "Wh per wallbox, counted when a charging session ends"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (charger) (increase(knx_actions_ocpp_energy_wh_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{charger}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r5p9": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "OCPP messages",
+            "description": "in: from the wallboxes, out: commands (rejected/timeout = the command failed)"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom",
+                "mode": "list"
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "decimal"
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "line",
+                "lineWidth": 1.25,
+                "areaOpacity": 0.1
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (direction, action, result) (increase(knx_actions_ocpp_messages_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+                    "seriesNameFormat": "{{direction}} {{action}} {{result}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "r5p10": {
         "kind": "Panel",
         "spec": {
           "display": {
@@ -2092,73 +2233,100 @@
             {
               "x": 0,
               "y": 0,
-              "width": 3,
+              "width": 2,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p0"
               }
             },
             {
-              "x": 3,
+              "x": 2,
               "y": 0,
-              "width": 3,
+              "width": 2,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p1"
               }
             },
             {
-              "x": 6,
+              "x": 4,
               "y": 0,
-              "width": 3,
+              "width": 2,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p2"
               }
             },
             {
-              "x": 9,
+              "x": 6,
               "y": 0,
-              "width": 3,
+              "width": 2,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p3"
               }
             },
             {
-              "x": 12,
+              "x": 8,
               "y": 0,
-              "width": 3,
+              "width": 2,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p4"
               }
             },
             {
-              "x": 15,
+              "x": 10,
               "y": 0,
-              "width": 3,
+              "width": 2,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p5"
               }
             },
             {
-              "x": 18,
+              "x": 12,
               "y": 0,
-              "width": 3,
+              "width": 2,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p6"
               }
             },
             {
-              "x": 21,
+              "x": 14,
               "y": 0,
-              "width": 3,
+              "width": 2,
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/r5p7"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 2,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r5p8"
+              }
+            },
+            {
+              "x": 18,
+              "y": 0,
+              "width": 2,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r5p9"
+              }
+            },
+            {
+              "x": 20,
+              "y": 0,
+              "width": 4,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/r5p10"
               }
             }
           ]

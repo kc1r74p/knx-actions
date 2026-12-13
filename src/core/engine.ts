@@ -36,6 +36,7 @@ import { Trace } from "./trace";
 import { matching } from "../feeds/calendar";
 import type { LimitEvent } from "../monitors/powerlimit";
 import type { ApplianceEvent } from "../monitors/appliance";
+import type { OcppEvent } from "../integrations/ocpp";
 import { log } from "./log";
 import {
   type KnxTelegram,
@@ -129,6 +130,8 @@ export class RuleEngine {
   private tracks = new Map<string, Track>();
   private priceRuns = new Map<string, PriceRun>();
   private weatherStates = new Map<string, PollState>();
+  /** ocpp meter rules with a field: edge state per rule and connector ("rule#1") */
+  private ocppStates = new Map<string, PollState>();
   /** zone distance rules: edge state per rule and person */
   private distanceStates = new Map<string, PollState>();
   /** aircraft rules: whether a matching aircraft is inside, and the last one seen inside (for leave) */
@@ -197,6 +200,7 @@ export class RuleEngine {
         zones: (p) => this.ctx.zones?.(p),
         distance: (p) => this.ctx.distance?.(p),
         appliance: (n) => this.ctx.appliance?.(n),
+        ocpp: (n) => this.ctx.ocppStatus?.(n),
         firedAt: (rule) => this.firedAt.get(rule),
         seenAt: (key) => this.seenAt.get(key),
         source: (k, n, f) => this.ctx.source?.(k, n, f),
@@ -239,6 +243,7 @@ export class RuleEngine {
       if (p) this.priceRuns.set(r.name, { ...p });
       const w = old.weatherStates.get(r.name);
       if (w) this.weatherStates.set(r.name, { ...w });
+      for (const [k, st] of old.ocppStates) if (k.startsWith(`${r.name}#`)) this.ocppStates.set(k, { ...st });
       for (const [k, d] of old.distanceStates) if (k.startsWith(`${r.name}\0`)) this.distanceStates.set(k, { ...d });
       const a = old.aircraftRuns.get(r.name);
       if (a) this.aircraftRuns.set(r.name, { ...a });
@@ -1041,6 +1046,49 @@ export class RuleEngine {
         continue;
       }
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /**
+   * A wallbox event (OcppServer): connected / disconnected, a connector status change, a transaction start / stop,
+   * meter values. Meter rules with a field fire on edges like poll triggers (per connector; the first value is the
+   * baseline), without a field on every MeterValues message.
+   */
+  async onOcpp(ev: OcppEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    const list = (v: string | string[] | undefined) => (v === undefined ? undefined : Array.isArray(v) ? v : [v]);
+    for (const r of this.active()) {
+      const w = r.when;
+      if (w.type !== "ocpp" || w.charger !== ev.charger || w.event !== ev.event) continue;
+      if (w.connector !== undefined && ev.connector !== undefined && w.connector !== ev.connector) continue;
+      let fireEv: OcppEvent = ev;
+      if (ev.event === "status") {
+        const want = list(w.status);
+        const from = list(w.from);
+        if ((want && !want.includes(ev.status!)) || (from && !from.includes(ev.previous ?? ""))) {
+          this.note(r, `connector ${ev.connector}: ${ev.previous ?? "?"} -> ${ev.status}`, ev);
+          continue;
+        }
+      }
+      if ((ev.event === "start" || ev.event === "stop") && w.idTag !== undefined && w.idTag !== ev.idTag) {
+        this.note(r, `idTag ${ev.idTag}`, ev);
+        continue;
+      }
+      if (ev.event === "meter" && w.field) {
+        const v = ev[w.field];
+        if (v === undefined) continue;
+        const key = `${r.name}#${ev.connector ?? 0}`;
+        const prev = this.ocppStates.get(key) ?? { known: false, matched: false };
+        const step = pollStep(w as unknown as WeatherTrigger, prev, v, now.getTime());
+        this.ocppStates.set(key, step.state);
+        fireEv = { ...ev, field: w.field, value: v };
+        if (!step.fire) {
+          if (!prev.known) this.note(r, `baseline ${w.field} ${v}`, fireEv);
+          continue;
+        }
+      }
+      if (this.hit(r, now, fireEv)) runs.push(this.fire(r, fireEv));
     }
     await Promise.all(runs);
   }

@@ -66,10 +66,10 @@ describe("loadConfig", () => {
 describe("shipped examples", () => {
   test("config/config.example.yaml is valid", () => {
     const text = readFileSync(join(import.meta.dir, "../../config/config.example.yaml"), "utf8");
-    const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k", PHONE_TOKEN: "0123456789abcdef", INTERCOM_TOKEN: "0123456789abcdef", FRONTDOOR_PASSWORD: "x", MAIL_PASSWORD: "x", NTFY_TOPIC: "alerts_x1", NTFY_TOKEN: "tk", PUSHOVER_TOKEN: "a", PUSHOVER_USER: "u", TELEGRAM_TOKEN: "1:a", TELEGRAM_CHAT: "1" });
+    const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k", PHONE_TOKEN: "0123456789abcdef", INTERCOM_TOKEN: "0123456789abcdef", FRONTDOOR_PASSWORD: "x", MAIL_PASSWORD: "x", OCPP_PASSWORD: "x".repeat(16), NTFY_TOPIC: "alerts_x1", NTFY_TOKEN: "tk", PUSHOVER_TOKEN: "a", PUSHOVER_USER: "u", TELEGRAM_TOKEN: "1:a", TELEGRAM_CHAT: "1" });
     expect(() => validate(cfg)).not.toThrow();
     const types = new Set(cfg.rules.map((r) => r.when.type));
-    expect([...types].sort()).toEqual(["aggregate", "aircraft", "anomaly", "appliance", "busload", "calendar", "call", "departure", "earthquake", "grid", "http", "mail", "modbus", "moon", "mqtt", "notify", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook", "zone"]);
+    expect([...types].sort()).toEqual(["aggregate", "aircraft", "anomaly", "appliance", "busload", "calendar", "call", "departure", "earthquake", "grid", "http", "mail", "modbus", "moon", "mqtt", "notify", "ocpp", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook", "zone"]);
   });
 });
 

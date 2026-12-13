@@ -120,6 +120,16 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   (`local()`). Edges per topic+source (`messageState()`); `Initialized` = baseline on the first subscription, compared
   after a reconnect; stateless events start each time. `DETECTS`/`onvifMatches()` → `RuleEngine.onOnvif()`. Hand-written
   SOAP; tests run against a fake device (`onvif.test.ts`).
+- `src/integrations/ocpp.ts` – `OcppServer` (top-level `ocpp`): OCPP 1.6J central system, own `Bun.serve` port with
+  WebSocket (`/ocpp/<id>`, last path segment = charge point id, subprotocol `ocpp1.6`, Basic auth per charger = security
+  profile 1). Owned by index.ts like the hub (`Shared.ocpp`): boxes stay connected across reloads, `reconfigure()`
+  applies chargers/idTags; `ocpp.port` (or adding/removing `ocpp`) needs a restart (`restartNeeded()`). Hand-written
+  framing; handles Boot/Heartbeat/Status/Authorize/Start/Stop/MeterValues (`parseMeterValues()`), first status per
+  connector = baseline. `command()` (ocpp action via `ctx.ocpp`) awaits the CALLRESULT with timeout; `limit` skips
+  an unchanged profile (cache reset by `clear` = ClearChargingProfile by our ids 1000+/2000+connector, empty filter
+  on a CALLERROR), `gridPower` = own power + export - reserve. `RuleEngine.onOcpp()` (meter field edges via
+  `pollStep()` per rule+connector), `if.ocpp` via `ctx.ocppStatus`. Tests: fake charge point client (`ocpp.test.ts`;
+  use `.then/catch` rather than `expect().rejects` on commands: it blocks the server's socket reads).
 - Mail (top-level `mail`: accounts with `smtp` and/or `imap`): `src/integrations/mail.ts` (socket `Reader` with
   lines/literals + timeouts, `openSocket`/`startTls`, MIME: encoded words, QP, base64, charsets, `bodyText()`),
   `smtp.ts` (`email` action via `ctx.sendMail`: EHLO with address literal, STARTTLS, AUTH PLAIN/LOGIN, dot-stuffing,
@@ -157,7 +167,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   Readings held, energy integrated; first reading above start = resumed run (no start event). index.ts feeds telegrams/MQTT;
   `carryOver()` keeps unchanged appliances on reload; `RuleEngine.onAppliance()` (events cancel each other), `if.appliance`.
 - `src/core/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `operators/conditions.ts` (`conditionsMet` = no failure).
-- `src/core/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence + routers, grid, feeds, call monitor). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http` changes need a restart (`restartNeeded()`).
+- `src/core/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence + routers, grid, feeds, call monitor). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `interfaces`/`mqtt`/`http`/`ocpp.port` changes need a restart (`restartNeeded()`).
 - `src/operators/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc. `schedule.every` (minutes from midnight, `everyMatches()`) and `nextRun()` (`/status` `next`) live here too.
 - `src/core/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behavior that can fail should get a counter.
 - `src/core/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.

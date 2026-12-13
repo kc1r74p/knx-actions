@@ -1320,7 +1320,7 @@
       "gridPos": {
         "x": 0,
         "y": 42,
-        "w": 3,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1411,6 +1411,15 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
+          "expr": "max by (charger) (knx_actions_ocpp_connected{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "wallbox {{charger}} connected"
+        },
+        {
+          "refId": "K",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "expr": "max by (account, mailbox) (knx_actions_mail_connected{job=~\"$job\", instance=~\"$instance\"})",
           "legendFormat": "{{account}} {{mailbox}} (IMAP)"
         }
@@ -1475,9 +1484,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 3,
+        "x": 2,
         "y": 42,
-        "w": 3,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1526,9 +1535,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 6,
+        "x": 4,
         "y": 42,
-        "w": 3,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1577,9 +1586,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 9,
+        "x": 6,
         "y": 42,
-        "w": 3,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1637,9 +1646,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 12,
+        "x": 8,
         "y": 42,
-        "w": 3,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1688,9 +1697,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 15,
+        "x": 10,
         "y": 42,
-        "w": 3,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1739,9 +1748,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 18,
+        "x": 12,
         "y": 42,
-        "w": 3,
+        "w": 2,
         "h": 8
       },
       "targets": [
@@ -1783,6 +1792,159 @@
     {
       "id": 34,
       "type": "timeseries",
+      "title": "Wallbox power",
+      "description": "W per wallbox connector (OCPP MeterValues)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 42,
+        "w": 2,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (charger, connector) (knx_actions_ocpp_power_watts{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "{{charger}} {{connector}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "Wallbox energy charged",
+      "description": "Wh per wallbox, counted when a charging session ends",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 42,
+        "w": 2,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (charger) (increase(knx_actions_ocpp_energy_wh_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{charger}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 36,
+      "type": "timeseries",
+      "title": "OCPP messages",
+      "description": "in: from the wallboxes, out: commands (rejected/timeout = the command failed)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 42,
+        "w": 2,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (direction, action, result) (increase(knx_actions_ocpp_messages_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{direction}} {{action}} {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 37,
+      "type": "timeseries",
       "title": "Appliance runs",
       "description": "Completed runs (done)",
       "datasource": {
@@ -1790,9 +1952,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 21,
+        "x": 20,
         "y": 42,
-        "w": 3,
+        "w": 4,
         "h": 8
       },
       "targets": [
@@ -1832,7 +1994,7 @@
       }
     },
     {
-      "id": 35,
+      "id": 38,
       "type": "row",
       "title": "Outside",
       "collapsed": false,
@@ -1845,7 +2007,7 @@
       "panels": []
     },
     {
-      "id": 36,
+      "id": 39,
       "type": "timeseries",
       "title": "Active warnings",
       "description": "",
@@ -1896,7 +2058,7 @@
       }
     },
     {
-      "id": 37,
+      "id": 40,
       "type": "timeseries",
       "title": "Kp index",
       "description": "",
@@ -1947,7 +2109,7 @@
       }
     },
     {
-      "id": 38,
+      "id": 41,
       "type": "timeseries",
       "title": "Aircraft seen",
       "description": "",
@@ -1998,7 +2160,7 @@
       }
     },
     {
-      "id": 39,
+      "id": 42,
       "type": "row",
       "title": "Push messages",
       "collapsed": false,
@@ -2011,7 +2173,7 @@
       "panels": []
     },
     {
-      "id": 40,
+      "id": 43,
       "type": "timeseries",
       "title": "Notifications",
       "description": "",
@@ -2062,7 +2224,7 @@
       }
     },
     {
-      "id": 41,
+      "id": 44,
       "type": "timeseries",
       "title": "Alerts",
       "description": "Notify alerts waiting for an ack; acks, escalation steps and timeouts",
@@ -2140,7 +2302,7 @@
       }
     },
     {
-      "id": 42,
+      "id": 45,
       "type": "row",
       "title": "System",
       "collapsed": false,
@@ -2153,7 +2315,7 @@
       "panels": []
     },
     {
-      "id": 43,
+      "id": 46,
       "type": "timeseries",
       "title": "Config reloads",
       "description": "",
@@ -2204,7 +2366,7 @@
       }
     },
     {
-      "id": 44,
+      "id": 47,
       "type": "timeseries",
       "title": "MCP calls",
       "description": "",
@@ -2255,7 +2417,7 @@
       }
     },
     {
-      "id": 45,
+      "id": 48,
       "type": "timeseries",
       "title": "Variable file saves",
       "description": "",
@@ -2306,7 +2468,7 @@
       }
     },
     {
-      "id": 46,
+      "id": 49,
       "type": "timeseries",
       "title": "History store",
       "description": "Values written (by result) and failures (by operation) of the history store",
@@ -2366,7 +2528,7 @@
       }
     },
     {
-      "id": 47,
+      "id": 50,
       "type": "timeseries",
       "title": "History rows",
       "description": "",
