@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { dryRunText, runAction, type ActionContext } from "../core/actions";
 import { validate, type Action, type Config, type SpeechConfig } from "../core/config";
 import { AudioStore, Speech, speechRequest, synthesize } from "./speech";
@@ -202,6 +205,113 @@ describe("Speech", () => {
   });
 });
 
+describe("Speech.sound", () => {
+  const speech = (extra: object = {}) => {
+    const announced: { host: string; url: string; volume?: number }[] = [];
+    const audio = new AudioStore();
+    const s = new Speech(
+      { baseUrl: "http://192.168.1.5:8080/", speakers: { kitchen: { type: "sonos", host: "192.168.1.60", volume: 35 }, living: { type: "sonos", host: "192.168.1.61" }, hall: { type: "mqtt", topic: "a/b" } }, ...extra },
+      { audio, announce: async (host, url, o) => void announced.push({ host, url, ...o }) },
+    );
+    return { s, announced, audio };
+  };
+  const dir = mkdtempSync(join(tmpdir(), "knx-sound-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("a built-in sound is served by this server, once for all speakers, with each speaker's volume", async () => {
+    const { s, announced, audio } = speech();
+    await s.sound(["kitchen", "living"], { sound: "chime" }, {});
+    expect(announced).toHaveLength(2);
+    expect(announced.map((a) => a.volume)).toEqual([35, undefined]);
+    const m = /^http:\/\/192\.168\.1\.5:8080\/tts\/([0-9a-f]{32})\.wav$/.exec(announced[0]!.url);
+    expect(m).not.toBeNull();
+    expect(announced[1]!.url).toBe(announced[0]!.url);
+    const res = audio.handle(new Request("http://x/"), `${m![1]}.wav`);
+    expect(res.headers.get("content-type")).toBe("audio/wav");
+    expect(new TextDecoder().decode((await res.bytes()).slice(0, 4))).toBe("RIFF");
+    await s.sound(["kitchen"], { sound: "chime" }, { volume: 80 });
+    expect(announced[2]).toMatchObject({ url: announced[0]!.url, volume: 80 }); // the clip is reused
+  });
+
+  test("a file is served with its type; a changed file is a new clip", async () => {
+    const f = join(dir, "bell.mp3");
+    writeFileSync(f, new Uint8Array([1, 2, 3, 4]));
+    const { s, announced, audio } = speech();
+    await s.sound(["kitchen"], { file: f }, {});
+    const id = /tts\/([0-9a-f]{32})\.mp3$/.exec(announced[0]!.url)![1]!;
+    expect(audio.handle(new Request("http://x/"), `${id}.mp3`).headers.get("content-type")).toBe("audio/mpeg");
+    writeFileSync(f, new Uint8Array([9, 9, 9, 9, 9]));
+    await s.sound(["kitchen"], { file: f }, {});
+    expect(announced[1]!.url).not.toBe(announced[0]!.url);
+  });
+
+  test("a url is played where it is", async () => {
+    const { s, announced } = speech();
+    await s.sound(["kitchen"], { url: "http://192.168.1.9/chime.mp3" }, {});
+    expect(announced[0]!.url).toBe("http://192.168.1.9/chime.mp3");
+  });
+
+  test("errors: unknown sound, missing or wrong file, text speaker, no baseUrl", async () => {
+    const { s } = speech();
+    await expect(s.sound(["kitchen"], { sound: "laser" }, {})).rejects.toThrow(/unknown sound "laser"/);
+    await expect(s.sound(["kitchen"], { file: join(dir, "nope.mp3") }, {})).rejects.toThrow(/not found/);
+    await expect(s.sound(["kitchen"], { file: join(dir, "x.txt") }, {})).rejects.toThrow(/must be one of/);
+    await expect(s.sound(["hall"], { sound: "beep" }, {})).rejects.toThrow(/only sonos speakers play sounds/);
+    await expect(s.sound(["attic"], { sound: "beep" }, {})).rejects.toThrow(/unknown speaker "attic"/);
+    await expect(speech({ baseUrl: undefined }).s.sound(["kitchen"], { sound: "beep" }, {})).rejects.toThrow(/baseUrl is needed/);
+  });
+});
+
+describe("sound action", () => {
+  const ctx = (sound: ActionContext["sound"]): ActionContext => ({ defaultInterface: "house", write: async () => {}, read: async () => {}, waitFor: async () => null, publish: async () => {}, sound }) as ActionContext;
+  const ev = { kind: "webhook", which: "alarm", vol: "60", where: "living" } as unknown as import("../core/events").TriggerEvent;
+
+  test("fills placeholders and passes names, what to play and volume on", async () => {
+    const got: unknown[] = [];
+    await runAction({ action: "sound", speaker: ["kitchen", "{{where}}"], sound: "{{which}}", volume: "{{vol}}" }, ctx(async (...a) => void got.push(a)), ev);
+    expect(got).toEqual([[["kitchen", "living"], { sound: "alarm" }, { volume: 60 }, undefined]]);
+    await runAction({ action: "sound", speaker: "kitchen", file: "/config/sounds/{{which}}.mp3" }, ctx(async (...a) => void got.push(a)), ev);
+    expect(got[1]).toEqual([["kitchen"], { file: "/config/sounds/{{which}}.mp3" }, {}, undefined]); // a file path is never filled in
+  });
+  test("a dry run describes it and plays nothing; no speech section fails", async () => {
+    let played = false;
+    const c = { ...ctx(async () => void (played = true)), dryRun: true };
+    expect(await runAction({ action: "sound", speaker: "kitchen", sound: "chime", volume: 50 }, c)).toBe("dry run: sound kitchen: chime at 50 %");
+    expect(played).toBe(false);
+    await expect(runAction({ action: "sound", speaker: "kitchen", sound: "chime" }, ctx(undefined))).rejects.toThrow(/speech not configured/);
+  });
+});
+
+describe("sound validation", () => {
+  const base = (rules: unknown[], speakers: object = { kitchen: { type: "sonos", host: "192.168.1.60" }, hall: { type: "mqtt", topic: "a/b" } }) =>
+    ({ knxInterfaces: [], mqtt: { url: "mqtt://b" }, speech: { baseUrl: "http://192.168.1.5:8080", speakers }, rules }) as unknown as Config;
+  const r = (a: object) => ({ name: "r", when: { type: "schedule", at: "10:00" }, then: [{ action: "sound", ...a }] });
+  const errs = (c: Config) => {
+    try {
+      validate(c);
+      return "";
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  test("good ones", () => {
+    expect(errs(base([r({ speaker: "kitchen", sound: "chime", volume: 40 }), r({ speaker: ["kitchen"], file: "/config/sounds/bell.mp3" }), r({ speaker: "kitchen", url: "http://192.168.1.9/a.mp3" }), r({ speaker: "kitchen", sound: "{{which}}" })]))).toBe("");
+  });
+  test("exactly one source, known sound, safe file, sonos speakers only", () => {
+    expect(errs(base([r({ speaker: "kitchen" })]))).toMatch(/exactly one of: sound \(chime, doorbell, beep, alarm, success\), file, url/);
+    expect(errs(base([r({ speaker: "kitchen", sound: "chime", url: "http://a/b.mp3" })]))).toMatch(/exactly one of.*got sound, url/);
+    expect(errs(base([r({ speaker: "kitchen", sound: "laser" })]))).toMatch(/not one of/);
+    expect(errs(base([r({ speaker: "kitchen", file: "sounds/a.mp3" })]))).toMatch(/absolute path/);
+    expect(errs(base([r({ speaker: "kitchen", file: "/config/{{x}}.mp3" })]))).toMatch(/fixed path/);
+    expect(errs(base([r({ speaker: "kitchen", file: "/config/a.txt" })]))).toMatch(/must be one of: mp3, wav/);
+    expect(errs(base([r({ speaker: "kitchen", url: "ftp://a/b" })]))).toMatch(/http\(s\) URL/);
+    expect(errs(base([r({ speaker: "hall", sound: "chime" })]))).toMatch(/only sonos speakers play sounds/);
+    expect(errs(base([r({ speaker: "attic", sound: "chime" })]))).toMatch(/unknown speaker "attic"/);
+    expect(errs(base([r({ speaker: "kitchen", sound: "chime", volume: 101 })]))).toMatch(/volume must be 0-100/);
+    expect(errs({ ...base([r({ speaker: "kitchen", sound: "chime" })]), speech: undefined } as unknown as Config)).toMatch(/needs the top-level "speech"/);
+  });
+});
+
 describe("say action", () => {
   const ctx = (say: ActionContext["say"]): ActionContext => ({ defaultInterface: "house", write: async () => {}, read: async () => {}, waitFor: async () => null, publish: async () => {}, say }) as ActionContext;
   const act: Action = { action: "say", speaker: ["kitchen", "{{where}}"], text: "Washer done after {{minutes}} minutes", volume: "{{vol}}", voice: "amy" };
@@ -241,8 +351,12 @@ describe("config validation", () => {
   test("a good section and rule", () => {
     expect(errs(base(ok, [rule({ speaker: ["kitchen", "hall"], text: "Hi", volume: 40 })]))).toBe("");
   });
-  test("sonos needs engine, baseUrl, a host", () => {
-    expect(errs(base({ speakers: { k: { type: "sonos", host: "1.2.3.4" } } }))).toMatch(/speech\.engine is needed[\s\S]*speech\.baseUrl is needed/);
+  test("sonos needs baseUrl and a host; say on it needs the engine, sound does not", () => {
+    expect(errs(base({ speakers: { k: { type: "sonos", host: "1.2.3.4" } } }))).toMatch(/speech\.baseUrl is needed/);
+    const noEngine = { baseUrl: "http://192.168.1.5:8080", speakers: { k: { type: "sonos", host: "1.2.3.4" }, h: { type: "mqtt", topic: "a" } } };
+    expect(errs(base(noEngine, [rule({ speaker: "k", text: "Hi" })]))).toMatch(/say on a sonos speaker needs speech\.engine/);
+    expect(errs(base(noEngine, [rule({ speaker: "h", text: "Hi" })]))).toBe(""); // text speakers need no engine
+    expect(errs(base(noEngine, [{ name: "r", when: { type: "schedule", at: "10:00" }, then: [{ action: "sound", speaker: "k", sound: "chime" }] }]))).toBe("");
     expect(errs(base({ ...ok, speakers: { k: { type: "sonos" } } }))).toMatch(/sonos needs "host"/);
     expect(errs(base({ ...ok, speakers: { k: { type: "sonos", host: "1.2.3.4", volume: 120 } } }))).toMatch(/volume must be 0-100/);
   });

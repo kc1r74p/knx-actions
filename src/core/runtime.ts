@@ -310,6 +310,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     },
     acknowledge: (rule, by) => shared.alerts?.ackRule(rule, by) ?? 0,
     say: speech && ((speakers, text, opts, signal) => speech.say(speakers, text, opts, signal)),
+    sound: speech && ((speakers, spec, opts, signal) => speech.sound(speakers, spec, opts, signal)),
     circadian: () => (cfg.location ? circadian(new Date(), cfg.location, cfg.circadian) : undefined),
     history: (c, now) => {
       const key = shared.history && historyKey(c, cfg.groupAddresses);

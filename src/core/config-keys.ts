@@ -1749,6 +1749,9 @@ export const DEFS: Record<string, KeyNode> = {
    "say": {
     "ref": "SayAction"
    },
+   "sound": {
+    "ref": "SoundAction"
+   },
    "notify": {
     "ref": "NotifyAction"
    },
@@ -1818,6 +1821,18 @@ export const DEFS: Record<string, KeyNode> = {
    },
    "volume": null,
    "voice": null
+  }
+ },
+ "SoundAction": {
+  "keys": {
+   "action": null,
+   "speaker": {
+    "items": null
+   },
+   "sound": null,
+   "file": null,
+   "url": null,
+   "volume": null
   }
  },
  "NotifyAction": {

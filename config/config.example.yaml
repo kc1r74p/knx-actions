@@ -560,6 +560,11 @@ rules:
     then:
       - { action: say, speaker: kitchen, text: "The washing machine is done" }
 
+  - name: Doorbell - chime in the kitchen (a built-in sound; also your own file or url, docs/integrations.md "Sounds")
+    when: { type: telegram, ga: 1/3/1, value: true }
+    then:
+      - { action: sound, speaker: kitchen, sound: doorbell, volume: 50 }
+
   - name: Car charged - push with the session energy
     when: { type: ocpp, charger: garage, event: stop }       # connected | disconnected | status | start | stop | meter
     then:

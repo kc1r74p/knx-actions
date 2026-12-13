@@ -431,7 +431,7 @@ rules:
 
 | `type` | What happens | Needs |
 | --- | --- | --- |
-| `sonos` | The text becomes audio (the engine), this server serves it at `/tts/<random id>.wav`, and the speaker is told to play that URL over UPnP (port 1400). Afterwards the old volume comes back and a queue or radio station that was playing resumes where it was. | `speech.engine`, `speech.baseUrl`; the speaker's IP |
+| `sonos` | The text becomes audio (the engine), this server serves it at `/tts/<random id>.wav`, and the speaker is told to play that URL over UPnP (port 1400). Afterwards the old volume comes back and a queue or radio station that was playing resumes where it was. Also plays [sounds](#sounds-the-sound-action). | `speech.baseUrl`; the speaker's IP; for `say`: `speech.engine` |
 | `mqtt` | Publishes the text to `topic`. `payload` defaults to the text; set an object to send JSON. Placeholders: `{{text}}`, `{{volume}}`, `{{speaker}}`. `retain` optional. | the top-level `mqtt` |
 | `http` | Sends the text to `url` (`method` POST, `headers`, `body` default `{ "text": "..." }`, `timeout` `10s`); same placeholders. Fits Home Assistant `tts.speak`, node-sonos-http-api (`/sayall/{{text}}`), anything with a REST call. | nothing else |
 
@@ -456,9 +456,44 @@ rules:
   its source would take it out of the group. Use the group's coordinator (the speaker the group was started from).
 - Metrics: `knx_actions_speeches_total{speaker,result}`, `knx_actions_speech_synth_total{result}` (a repeated text is `cached`).
 
+### Sounds: the `sound` action
+
+A chime before an announcement, a doorbell, an alarm: the `sound` action plays a sound on **Sonos** speakers, with the same
+volume handling and "music comes back afterwards" as `say`. It needs no TTS engine, only a sonos speaker and `speech.baseUrl`.
+
+```yaml
+rules:
+  - name: Doorbell - chime in the kitchen and living room
+    when: { type: telegram, ga: 1/3/1, value: true }
+    then:
+      - { action: sound, speaker: [kitchen, living], sound: doorbell, volume: 50 }
+
+  - name: Water leak - alarm in every room, then say it
+    when: { type: telegram, ga: 8/0/3, value: true }
+    then:
+      - { action: sound, speaker: [kitchen, living, bedroom], sound: alarm, volume: 70 }
+      - { action: say, speaker: [kitchen, living, bedroom], text: "Water leak in the basement", volume: 70 }
+```
+
+Exactly one of:
+
+| Field | What is played |
+| --- | --- |
+| `sound` | a built-in sound, generated in code (no files, nothing to license): `chime` (a soft ding-dong), `doorbell` (louder, twice), `beep` (one short beep), `alarm` (two alternating tones, about 3 seconds), `success` (three rising notes). May be a `{{placeholder}}`, e.g. from a webhook |
+| `file` | your own file: an absolute path to an `mp3`, `wav`, `flac`, `ogg`, `m4a` or `aac` file, up to 10 MB. This server serves it to the speaker, like the speech audio. In Docker the folder must be mounted: `./config:/config` is, so `/config/sounds/doorbell.mp3` works. **No placeholders in the path:** an incoming message must never pick which file is read |
+| `url` | an `http(s)` URL the speaker fetches itself (a clip on your NAS). The speaker plays it to its end (at most 2 minutes), so no live radio streams |
+
+Also `speaker` (a sonos speaker or a list) and `volume` (0-100; default the speaker's own). Only `sonos` speakers play sounds: MQTT and
+HTTP speakers get text, so use `say` or an `mqtt` / `webhook` action for them.
+
+- **One after another:** sounds and announcements to one speaker queue in order (a `sound` then a `say` is "chime, then the words").
+  Each of them restores the music afterwards, so between the two it may flicker back for a moment; a sound with the words in one clip isn't possible yet.
+- **Dry run:** only logs `sound kitchen, living: doorbell at 50 %`.
+- Metrics: the same `knx_actions_speeches_total{speaker,result}` as `say`.
+
 ### The engine
 
-`speech.engine` is needed by `sonos` speakers. Two kinds:
+`speech.engine` is needed by `say` on `sonos` speakers (`sound` doesn't need it). Two kinds:
 
 | `type` | `url` | Fields |
 | --- | --- | --- |

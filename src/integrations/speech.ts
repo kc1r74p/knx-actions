@@ -6,9 +6,10 @@
 // Per speaker, announcements run one after another; a speaker with a long backlog drops the newest.
 
 import { randomUUID } from "node:crypto";
-import { parseDuration, type SpeakerConfig, type SpeechConfig, type SpeechEngineConfig } from "../core/config";
+import { parseDuration, SOUND_FILE_TYPES, type SpeakerConfig, type SpeechConfig, type SpeechEngineConfig } from "../core/config";
 import { metrics } from "../core/metrics";
 import { render, renderString } from "../core/template";
+import { isBuiltinSound, renderSound } from "./sounds";
 import { sonosAnnounce, sonosCaller, type AnnounceOptions } from "./sonos";
 import type { PublishOptions } from "./mqtt";
 
@@ -136,6 +137,15 @@ export interface SpeechDeps {
   announce?: (host: string, url: string, o: AnnounceOptions) => Promise<void>;
 }
 
+/** What to play: exactly one of a built-in sound, a file path, a URL. */
+export interface SoundSpec {
+  sound?: string;
+  file?: string;
+  url?: string;
+}
+
+const FILE_MIME: Record<string, string> = { mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac", ogg: "audio/ogg", m4a: "audio/mp4", aac: "audio/aac" };
+
 export interface SayOptions {
   volume?: number;
   voice?: string;
@@ -174,6 +184,26 @@ export class Speech {
     return `${this.cfg.baseUrl.replace(/\/+$/, "")}/tts/${id}.${engineFormat(e)}`;
   }
 
+  /** Run `job` on each named speaker (at the same time; per speaker in order). One error names the speakers that failed. */
+  private async onSpeakers(names: string[], what: string, signal: AbortSignal | undefined, job: (name: string, s: SpeakerConfig) => Promise<void>): Promise<void> {
+    const speakers = names.map((n) => {
+      const s = this.cfg.speakers[n];
+      if (!s) throw new Error(`${what}: unknown speaker "${n}"`);
+      return [n, s] as const;
+    });
+    const results = await Promise.allSettled(
+      speakers.map(([name, s]) =>
+        this.enqueue(name, async () => {
+          if (signal?.aborted) throw new Error("canceled");
+          await job(name, s);
+        }),
+      ),
+    );
+    const failed = results.flatMap((r, i) => (r.status === "rejected" ? [`${speakers[i]![0]}: ${(r.reason as Error).message}`] : []));
+    for (const [i, r] of results.entries()) metrics.speeches.inc({ speaker: speakers[i]![0], result: r.status === "fulfilled" ? "ok" : "error" });
+    if (failed.length) throw new Error(`${what} failed on ${failed.join("; ")}`);
+  }
+
   /**
    * Say `text` on the named speakers (all at the same time). Resolves when every one is done; throws one error
    * naming the speakers that failed (the others still spoke).
@@ -182,23 +212,41 @@ export class Speech {
     text = text.trim();
     if (!text) throw new Error("say: the text is empty");
     if (text.length > MAX_TEXT) throw new Error(`say: the text is ${text.length} characters, the limit is ${MAX_TEXT}`);
-    const speakers = names.map((n) => {
-      const s = this.cfg.speakers[n];
-      if (!s) throw new Error(`say: unknown speaker "${n}"`);
-      return [n, s] as const;
-    });
     let url: Promise<string> | undefined; // made once for all audio speakers
-    const results = await Promise.allSettled(
-      speakers.map(([name, s]) =>
-        this.enqueue(name, async () => {
-          if (signal?.aborted) throw new Error("canceled");
-          await this.speak(name, s, text, o, () => (url ??= this.clipUrl(text, o.voice)));
-        }),
-      ),
-    );
-    const failed = results.flatMap((r, i) => (r.status === "rejected" ? [`${speakers[i]![0]}: ${(r.reason as Error).message}`] : []));
-    for (const [i, r] of results.entries()) metrics.speeches.inc({ speaker: speakers[i]![0], result: r.status === "fulfilled" ? "ok" : "error" });
-    if (failed.length) throw new Error(`say failed on ${failed.join("; ")}`);
+    await this.onSpeakers(names, "say", signal, (name, s) => this.speak(name, s, text, o, () => (url ??= this.clipUrl(text, o.voice))));
+  }
+
+  /** The URL of a sound clip: a built-in sound or a file is served by this server, a url is played from where it is. */
+  private async soundUrl(spec: SoundSpec): Promise<string> {
+    if (spec.url) return spec.url;
+    if (!this.cfg.baseUrl) throw new Error("speech.baseUrl is needed to play sounds");
+    const base = this.cfg.baseUrl.replace(/\/+$/, "");
+    if (spec.sound !== undefined) {
+      if (!isBuiltinSound(spec.sound)) throw new Error(`unknown sound "${spec.sound}"`);
+      const key = `builtin:${spec.sound}`;
+      const id = this.deps.audio.find(key) ?? this.deps.audio.put(renderSound(spec.sound), "audio/wav", key);
+      return `${base}/tts/${id}.wav`;
+    }
+    const path = spec.file!;
+    const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "";
+    if (!(SOUND_FILE_TYPES as readonly string[]).includes(ext)) throw new Error(`sound file must be one of: ${SOUND_FILE_TYPES.join(", ")}`);
+    const f = Bun.file(path);
+    if (!(await f.exists())) throw new Error(`sound file ${path} not found (in the container: mount the folder, e.g. ./config:/config)`);
+    if (f.size > MAX_AUDIO_BYTES) throw new Error(`sound file ${path} is larger than ${MAX_AUDIO_BYTES / 1024 / 1024} MB`);
+    const key = `file:${path}:${f.lastModified}:${f.size}`;
+    const id = this.deps.audio.find(key) ?? this.deps.audio.put(new Uint8Array(await f.arrayBuffer()), FILE_MIME[ext]!, key);
+    return `${base}/tts/${id}.${ext}`;
+  }
+
+  /** Play a sound on Sonos speakers (other speaker types can't). Like say: at the same time, per speaker in order. */
+  async sound(names: string[], spec: SoundSpec, o: { volume?: number } = {}, signal?: AbortSignal): Promise<void> {
+    let url: Promise<string> | undefined; // made once for all speakers
+    await this.onSpeakers(names, "sound", signal, async (name, s) => {
+      if (s.type !== "sonos") throw new Error(`speaker "${name}" is of type ${s.type}: only sonos speakers play sounds`);
+      const volume = o.volume ?? s.volume;
+      const announce = this.deps.announce ?? ((host, u, opts) => sonosAnnounce(sonosCaller(host, 5000, this.deps.fetch), u, opts));
+      await announce(s.host, await (url ??= this.soundUrl(spec)), { ...(volume !== undefined && { volume }), ...(s.resume !== undefined && { resume: s.resume }) });
+    });
   }
 
   private enqueue(name: string, job: () => Promise<void>): Promise<void> {
