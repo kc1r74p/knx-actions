@@ -1,3 +1,4 @@
+import { resolveNames } from "./config-names";
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location } from "../operators/sun";
@@ -593,6 +594,7 @@ function checkNumbers(v: unknown): boolean {
 
 export function validate(cfg: Config): Config {
   const errs: string[] = unknownFields(cfg);
+  errs.push(...resolveNames(cfg)); // group address names -> addresses, everything below sees addresses
   if ((cfg as unknown as Record<string, unknown>).interfaces !== undefined) errs.push('"interfaces" was renamed to "knxInterfaces": rename the top-level key');
   if (cfg.dryRun !== undefined && typeof cfg.dryRun !== "boolean") errs.push("dryRun must be true or false");
   if (cfg.timezone !== undefined) {

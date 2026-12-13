@@ -3,6 +3,7 @@
 - [What can be used where](#what-can-be-used-where)
 - [Without KNX](#without-knx)
 - [YAML tips](#yaml-tips)
+- [Group address names](#group-address-names)
 - [Placeholders](#placeholders)
 - [Secrets from environment variables](#secrets-from-environment-variables)
 
@@ -142,7 +143,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `knx
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `circadian` | Optional: `minKelvin` (`2200`), `maxKelvin` (`5500`), `minBrightness` (`20` %), `maxBrightness` (`100` %), `sleep` (`[from, to]` or `{ from, to, kelvin?, brightness? }`, [times](triggers.md#times)). Needs `location`. See [Circadian light](triggers.md#circadian-light). |
 | `knxInterfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](integrations.md#knx-secure)). See [Proxies](operations.md#proxies-port-forwards-and-tunnels). |
-| `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](../README.md#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
+| `groupAddresses` | GA → `dpt` (+ `name`, which rules can use instead of the address: [Group address names](#group-address-names)). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](../README.md#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](operations.md#dry-run-and-trace). |
 | `mcp` | `{ token }`: serves read-only tools for AI assistants at `POST /mcp`; off without it. See [AI assistants (MCP)](operations.md#ai-assistants-mcp). |
 | `when` telegram | `interface`, `ga`, `event` (`write` default, `response`, `read`, or an array), `value` (exact), `above` / `below` (numeric), `increase` / `since` / `for` / `rise` / `drop` + `within` ([energy counters and durations](triggers.md#energy-counters-and-durations)) |
@@ -221,6 +222,32 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `knx
 | `vars` | Anything; ignored by the server. A home for YAML anchors (see above). |
 
 Actions default to the interface the telegram came from (MQTT and schedules: the first interface).
+
+## Group address names
+
+Anywhere a rule takes a group address you can write the **name** from `groupAddresses` instead of the number. Rules then read like what they do,
+and renumbering a group address in ETS means changing one line:
+
+```yaml
+groupAddresses:
+  1/1/1: { name: Hallway button, dpt: "1.001" }
+  1/1/2: { name: Garden light, dpt: "1.001" }
+  1/1/12: { name: Garden light status, dpt: "1.001" }
+
+rules:
+  - name: Hallway button switches the garden light at night
+    when: { type: telegram, ga: Hallway button, value: true }
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: Garden light, value: true, verify: { ga: Garden light status } }
+```
+
+- It works wherever a group address is expected: `ga` in triggers, conditions and actions (also `verify.ga`, `since.ga`, sequence steps), the `gas` list of
+  `aggregate`, `appliances`, `grid.checks`, `powerLimit`, `history.record`, and the fields of an [entity](integrations.md#entities-home-assistant-discovery) (`command`, `state`, ...).
+  Free-form values are never touched: the body of a `webhook` or the payload of an `mqtt` action stay as written.
+- A name matches the whole `name` of one entry, ignoring case and extra spaces. The addresses and the names can be mixed.
+- An unknown name is an error that suggests the closest one (`did you mean "Garden light"?`). A name that two entries share is an error too: use the address there.
+- Names are looked up once, when the config loads: the engine, the trace and `/status` all show the address. The importer writes the ETS names into `groupAddresses` for you.
 
 ## Placeholders
 
