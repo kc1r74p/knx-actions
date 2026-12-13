@@ -6,6 +6,7 @@ import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
 import { modbusRead, modbusWrite, sunspecRead, sunspecWrite } from "../integrations/modbus";
 import { sendWol } from "../integrations/wol";
+import { fadeSteps } from "../operators/fade";
 import { recipients } from "../integrations/mail";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./events";
 import { render, renderString } from "./template";
@@ -313,6 +314,32 @@ const ACTIONS: Handlers = {
     },
   },
   read: { run: (a, ctx, t) => ctx.read(ifaceOf(a, ctx, t), a.ga) },
+  fade: {
+    dry: (a, ctx, t) => `fade ${ifaceOf(a, ctx, t)} ${a.ga} ${a.from === undefined ? "from its current value" : `from ${j(render(a.from, t))}`} to ${j(render(a.to, t))} over ${a.over}`,
+    // whole steps, evenly spread; a rule run that is canceled (mode restart, or an abort) stops where it is
+    run: async (a, ctx, t, signal) => {
+      const iface = ifaceOf(a, ctx, t);
+      // an unresolved placeholder renders as "": that is not a 0
+      const asNumber = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+      const to = asNumber(render(a.to, t));
+      if (!Number.isFinite(to)) throw new Error(`fade ${a.ga}: to is not a number (${j(render(a.to, t))})`);
+      let from = a.from === undefined ? undefined : asNumber(render(a.from, t));
+      if (from !== undefined && !Number.isFinite(from)) throw new Error(`fade ${a.ga}: from is not a number (${j(render(a.from, t))})`);
+      if (from === undefined) {
+        const known = ctx.state?.(iface, a.state ?? a.ga);
+        if (typeof known !== "number") throw new Error(`fade ${a.ga}: its current value is not known: give from, or state (its status address)`);
+        from = known;
+      }
+      const steps = fadeSteps(from, to, parseDuration(a.over)!, parseDuration(a.every ?? "2s")!);
+      const began = Date.now();
+      for (const s of steps) {
+        const wait = began + s.atMs - Date.now();
+        if (wait > 0) await sleep(wait, signal);
+        else if (signal?.aborted) throw new Error("canceled");
+        await ctx.write(iface, a.ga, s.value, a.dpt);
+      }
+    },
+  },
   log: { run: (a, _ctx, t) => log.info(renderString(a.message, t)) },
   webhook: {
     dry: (a, _ctx, t) => `webhook ${(a.method ?? "POST").toUpperCase()} ${renderString(a.url, t)}`,

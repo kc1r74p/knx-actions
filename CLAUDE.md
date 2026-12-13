@@ -59,7 +59,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   (`KnxTelegram`, `TriggerEvent`, ...). Pure logic in `src/operators/`: `match.ts` (`matchesTelegram`, `matchesValue`, `pollStep()`),
   `conditions.ts` (`conditionFailure()`, `conditionsMet`).
 - `src/core/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`. One `ACTIONS` table, one entry per action type with `dry` (the dry-run line; none = it changes
-  nothing and runs anyway) and `run`: `dryRunText()` and `runAction()` just look the entry up, and the table is typed so an `Action` without an entry doesn't compile.
+  nothing and runs anyway) and `run`: `dryRunText()` and `runAction()` just look the entry up (`fade`: `fadeSteps()` in `operators/fade.ts`, one write per step, whole numbers, `readOnConnectFor()` reads its start address), and the table is typed so an `Action` without an entry doesn't compile.
   `rule` action → `ctx.setRuleEnabled()`: paused names in `Shared.paused` (index.ts; kept across reloads, never saved: by design a restart runs every rule as configured); `RuleEngine.active()` skips them.
   `ctx.dryRun`: `dryRunText()` describes changing actions (secrets left out) and `runAction` returns that text instead of running them; log/delay/read still run.
 - `src/integrations/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, write/read/waitFor (index.ts wraps these into the `ActionContext`). `knxInterfaces` is optional (`loadConfig` defaults it to `[]`): the hub then opens nothing, write/read throw, and `validate()` refuses KNX-only features (telegram trigger, write/read, `if.state`, `since`, ga grid checks).

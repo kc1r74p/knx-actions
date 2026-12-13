@@ -31,8 +31,8 @@ describe("unknownFields", () => {
     const errs = unknownFields(rule({ when: { type: "shedule", at: "07:00" }, then: [{ action: "wirte" }, { action: "zzz" }, { ga: "1/1/1" }] }));
     expect(errs).toEqual([
       'rule "r": then[0]: unknown action "wirte" (did you mean "write"?)',
-      expect.stringMatching(/^rule "r": then\[1\]: unknown action "zzz" \(one of: write, read, log/),
-      expect.stringMatching(/^rule "r": then\[2\]: needs "action" \(write, read/),
+      expect.stringMatching(/^rule "r": then\[1\]: unknown action "zzz" \(one of: write, read, fade, log/),
+      expect.stringMatching(/^rule "r": then\[2\]: needs "action" \(write, read, fade/),
       'rule "r": when: unknown type "shedule" (did you mean "schedule"?)',
     ]);
   });

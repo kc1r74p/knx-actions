@@ -694,6 +694,7 @@ export interface ModbusVerify {
 export type Action =
   | { action: "write"; interface?: string; ga: string; group?: string; value: unknown; dpt?: string; verify?: Verify } // group (a name in groups) instead of ga: one write per member
   | { action: "read"; interface?: string; ga: string; group?: string }
+  | { action: "fade"; interface?: string; ga: string; from?: number | string; state?: string; to: number | string; over: string; every?: string; dpt?: string } // a ramp: whole steps from `from` (default: the last known value of ga, or of state, its status address) to `to` over `over`, at most one write per `every` (default 2s)
   | { action: "log"; message: string }
   | {
       action: "webhook";

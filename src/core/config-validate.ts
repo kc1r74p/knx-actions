@@ -324,6 +324,23 @@ function checkSound(a: SoundAction, cfg: Config, err: (m: string) => void) {
   if (a.volume !== undefined && !isPlaceholder(a.volume) && !(typeof a.volume === "number" && a.volume >= 0 && a.volume <= 100)) err("sound volume must be 0-100 (%)");
 }
 
+/** fade: a ramp of one group address from `from` (or its last value) to `to` over `over`. */
+function checkFade(a: Extract<Action, { action: "fade" }>, cfg: Config, err: (m: string) => void) {
+  if (typeof a.ga !== "string" || !GROUP_ADDR.test(a.ga)) err("fade needs ga, a group address (or its name)");
+  else if (!a.dpt && !cfg.groupAddresses?.[a.ga]) err(`fade of ${a.ga} needs a dpt (inline or in groupAddresses)`);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && isPlaceholder(v));
+  if (!num(a.to)) err('fade needs "to", a number (or a {{placeholder}})');
+  if (a.from !== undefined && !num(a.from)) err("fade from must be a number (or a {{placeholder}})");
+  if (a.state !== undefined && (typeof a.state !== "string" || !GROUP_ADDR.test(a.state))) err("fade state must be a group address (the status object to read the start value from)");
+  if (a.from !== undefined && a.state !== undefined) err("give fade from or state, not both");
+  const over = typeof a.over === "string" ? parseDuration(a.over) : null;
+  if (over === null || over < 1000 || over > 86_400_000) err('fade needs "over", a duration from 1s to 24h, like "15m"');
+  if (a.every !== undefined) {
+    const every = typeof a.every === "string" ? parseDuration(a.every) : null;
+    if (every === null || every < 1000) err('fade every must be a duration of at least 1s, like "2s"');
+  }
+}
+
 function checkWled(a: WledAction, err: (m: string) => void) {
   if (typeof a.host !== "string" || !a.host.trim()) err('wled action needs "host" (e.g. "192.168.1.50")');
   else if (!isPlaceholder(a.host) && /\s/.test(a.host)) err(`wled host "${a.host}" must not contain spaces`);
@@ -1268,9 +1285,10 @@ export function validate(cfg: Config): Config {
   }
 
   const checkAction = (a: Action, where: string) => {
-    if (!knx && (a.action === "write" || a.action === "read")) errs.push(`${where}: ${needsKnx(`${a.action} action`)}`);
-    if ((a.action === "write" || a.action === "read") && a.interface && !names.has(a.interface))
+    if (!knx && (a.action === "write" || a.action === "read" || a.action === "fade")) errs.push(`${where}: ${needsKnx(`${a.action} action`)}`);
+    if ((a.action === "write" || a.action === "read" || a.action === "fade") && a.interface && !names.has(a.interface))
       errs.push(`${where}: unknown interface "${a.interface}"`);
+    if (a.action === "fade") checkFade(a, cfg, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "write" && !a.dpt && !cfg.groupAddresses?.[a.ga])
       errs.push(`${where}: write to ${a.ga} needs a dpt (inline or in groupAddresses)`);
     if (a.action === "write" && a.verify) {

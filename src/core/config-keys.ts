@@ -1680,6 +1680,19 @@ export const DEFS: Record<string, KeyNode> = {
      "group": null
     }
    },
+   "fade": {
+    "keys": {
+     "action": null,
+     "interface": null,
+     "ga": null,
+     "from": null,
+     "state": null,
+     "to": null,
+     "over": null,
+     "every": null,
+     "dpt": null
+    }
+   },
    "log": {
     "keys": {
      "action": null,

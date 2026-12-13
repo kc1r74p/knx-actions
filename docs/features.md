@@ -25,6 +25,7 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [Delays and run mode](actions.md#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Pause and resume rules](actions.md#pause-and-resume-rules): `rule` action, switch rules off and on while running (vacation, a button)
 - [Repeat](actions.md#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
+- [Fade](actions.md#fade-dimming-ramps): `fade` action, a slow ramp: wake-up light, goodnight dim-out
 
 **Triggers and conditions from the outside world**
 
