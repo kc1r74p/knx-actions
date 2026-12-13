@@ -405,6 +405,12 @@ export interface LimitTrigger {
   event?: "start" | "end" | "change"; // default start
 }
 
+/** A maintenance counter (top-level `maintenance`) is due: its run time or its number of starts reached the limit. Fires once, again every `remind`. */
+export interface MaintenanceTrigger {
+  type: "maintenance";
+  item?: string; // name in maintenance; left out: any item
+}
+
 /** An appliance (top-level `appliances`) started, is done, or was reset (emptied, switched off). */
 export interface ApplianceTrigger {
   type: "appliance";
@@ -515,6 +521,7 @@ export type Trigger =
   | CallTrigger
   | AnomalyTrigger
   | ApplianceTrigger
+  | MaintenanceTrigger
   | MailTrigger
   | OnvifTrigger
   | WebhookTrigger
@@ -711,6 +718,7 @@ export type Action =
   | ({ action: "modbus"; value: unknown; verify?: boolean | ModbusVerify } & ModbusSource) // register, or a writable sunspec point
   | { action: "rule"; rule: string; enabled: boolean | string } // pause (false) / resume (true) a rule until restart; may be a {{placeholder}}
   | { action: "set"; variable: string; value: unknown } // set a variable (top-level `variables`); value may be a {{placeholder}}
+  | { action: "serviced"; item: string } // the item of `maintenance` was serviced (filter changed): its counter starts at zero
   | { action: "ack"; rule: string } // acknowledge the pending notify alert(s) of a rule: stops their escalation
   | SayAction
   | SoundAction
@@ -1349,6 +1357,20 @@ export interface ApplianceConfig {
   reset?: { ga?: string; interface?: string; value?: unknown; after?: string }; // door contact / button (value default true), or a time
 }
 
+/**
+ * Something to service after so much use: a filter after 500 hours of running, a descaling after 200 cycles. The address is on (true, or
+ * above `above` for a power value) while it runs; a start is off to on. Counted in the file `maintenance.json` next to the state file.
+ */
+export interface MaintenanceItemConfig {
+  name?: string; // shown in messages, default the id
+  ga: string; // on/off (DPT 1.x) or power in W (14.056, 9.024 converted by `above` being in the same unit)
+  interface?: string;
+  above?: number; // a numeric value counts as running above this, default 0
+  runtime?: string; // due after this much running time, e.g. "500h"
+  cycles?: number; // or after this many starts
+  remind?: string; // while still due: fire again this often, e.g. "7d" (default: once)
+}
+
 export interface Config {
   /** Log actions that would change something (KNX writes, webhooks, MQTT, ...) instead of running them. */
   dryRun?: boolean;
@@ -1394,6 +1416,8 @@ export interface Config {
   powerLimit?: PowerLimitConfig;
   history?: HistoryConfig;
   appliances?: Record<string, ApplianceConfig>;
+  /** Counters of running time and starts that say when something is due for service. */
+  maintenance?: Record<string, MaintenanceItemConfig>;
   ocpp?: OcppConfig;
   updates?: UpdatesConfig;
   /** Push messages (ntfy, Pushover, Telegram, Gotify): named targets for the notify action. */

@@ -92,6 +92,8 @@ export interface ActionContext {
   say?(speakers: string[], text: string, opts: { volume?: number; voice?: string }, signal?: AbortSignal): Promise<void>;
   /** Play a sound on named Sonos speakers (sound action); throws when speech isn't configured or a speaker failed. */
   sound?(speakers: string[], spec: { sound?: string; file?: string; url?: string }, opts: { volume?: number }, signal?: AbortSignal): Promise<void>;
+  /** A maintenance item was serviced (serviced action): its counters start over; throws when maintenance isn't configured. */
+  serviced?(item: string): void;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -441,6 +443,13 @@ const ACTIONS: Handlers = {
     run: async (a, ctx, t, signal) => {
       if (!ctx.notify) throw new Error("notify not configured");
       return ctx.notify(notifyText(a, t), a.ack, ctx.rule ?? "", signal);
+    },
+  },
+  serviced: {
+    dry: (a) => `serviced ${a.item}`,
+    run: (a, ctx) => {
+      if (!ctx.serviced) throw new Error("maintenance not configured");
+      ctx.serviced(a.item);
     },
   },
   ack: {

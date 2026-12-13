@@ -16,7 +16,8 @@ export interface StateIO {
   write(path: string, text: string): void;
 }
 
-const fileIO: StateIO = {
+/** Reads and writes a small JSON state file (the write is atomic). */
+export const fileIO: StateIO = {
   read(path) {
     try {
       return readFileSync(path, "utf8");

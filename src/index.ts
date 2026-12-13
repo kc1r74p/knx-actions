@@ -9,7 +9,8 @@ import { nextRun, sunPosition, sunToday } from "./operators/sun";
 import { circadian } from "./operators/circadian";
 import { gauge, metrics, renderMetrics } from "./core/metrics";
 import { log } from "./core/log";
-import { Variables } from "./core/variables";
+import { fileIO, Variables } from "./core/variables";
+import { Maintenance } from "./monitors/maintenance";
 import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
 import { handleWebhook, sameToken } from "./core/hooks";
@@ -58,6 +59,7 @@ const hub = new KnxHub(
     if (!rt.config.dryRun) mqtt?.publishTelegram(t, rt.config.groupAddresses?.[t.ga]?.name);
     rt.powerLimit?.onTelegram(t);
     rt.appliances?.onTelegram(t);
+    maintenance.onTelegram(t);
     void discovery?.onTelegram(t);
     void rt.engine.onTelegram(t);
   },
@@ -73,7 +75,10 @@ const ocpp = config.ocpp ? new OcppServer(config.ocpp, (ev) => void rt.engine.on
 const alerts = new Alerts({ ctx: () => rt.ctx, event: (ev) => void rt.engine.onNotify(ev), location: () => rt.config.location });
 // clips of the say action (text to speech), fetched by the speakers at /tts/<id>.<ext>; short-lived, in memory
 const audio = new AudioStore();
-const shared: Shared = { hub, mqtt, variables, alerts, ocpp, audio, paused: new Set(), current: () => rt.engine };
+// maintenance counters (run time, starts) outlive reloads; their file sits next to the state file ("" = memory only)
+const maintenance = new Maintenance(statePath ? join(dirname(statePath), "maintenance.json") : undefined, (ev) => void rt.engine.onMaintenance(ev), () => hub.defaultInterface, fileIO);
+maintenance.configure(config.maintenance ?? {});
+const shared: Shared = { hub, mqtt, variables, alerts, ocpp, audio, maintenance, paused: new Set(), current: () => rt.engine };
 // history store (top-level history): created when first configured, outlives reloads like the variables;
 // HISTORY_PATH overrides the file, STATE_PATH="" keeps it in memory
 const historyPath = process.env.HISTORY_PATH || (statePath ? join(dirname(statePath), "history.db") : ":memory:");
@@ -172,6 +177,11 @@ gauge("update_available", "1 if a newer knx-actions release exists (labels: curr
   updateCheck?.status.latest ? [[{ current: version, latest: updateCheck.status.latest }, updateCheck.status.available ? 1 : 0]] : [],
 );
 gauge("alerts_pending", "Notify alerts waiting for an acknowledgment.", () => (rt.config.notify ? [[{}, alerts.size]] : []));
+gauge("maintenance_runtime_hours", "Running time counted for each maintenance item since it was last serviced.", () =>
+  Object.entries(maintenance.status()).map(([item, m]) => [{ item }, m.runtimeHours]),
+);
+gauge("maintenance_cycles", "Starts counted for each maintenance item since it was last serviced.", () => Object.entries(maintenance.status()).map(([item, m]) => [{ item }, m.cycles]));
+gauge("maintenance_due", "1 while a maintenance item is due for service.", () => Object.entries(maintenance.status()).map(([item, m]) => [{ item }, m.due ? 1 : 0]));
 gauge("history_rows", "Rows in the history store (top-level history), counted hourly plus writes since.", () => (history ? [[{}, history.rowCount()]] : []));
 gauge("dry_run", "1 while dryRun is on (actions are logged, not sent).", () => [[{}, rt.config.dryRun ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
@@ -182,7 +192,10 @@ hub.start();
 mqtt?.start();
 ocpp?.start();
 for (const c of rt.fresh) c.start();
-const ticker = startScheduler((now) => void rt.engine.onTick(now));
+const ticker = startScheduler((now) => {
+  void rt.engine.onTick(now);
+  maintenance.tick(now.getTime());
+});
 
 /**
  * Re-read the config and swap the runtime. An invalid file changes nothing (the error is logged); changes to
@@ -202,6 +215,7 @@ async function reload(why: string) {
     if (next.ocpp) ocpp?.reconfigure(next.ocpp);
     hub.reconfigure(next, readOnConnectFor(next));
     variables.configure(next.variables ?? {});
+    maintenance.configure(next.maintenance ?? {});
     configureHistory(next);
     mqtt?.setTopics(mqttTopics(next), ownTracksTopics(next));
     void discovery?.configure(next);
@@ -275,6 +289,7 @@ const statusBody = () => ({
   ...(rt.appliances && { appliances: rt.appliances.status() }),
   ...(ocpp && { ocpp: ocpp.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
+  ...(rt.config.maintenance && { maintenance: maintenance.status() }),
   ...(history && { history: rt.config.history?.token ? { rows: history.rowCount() } : history.status() }), // with a token: count only
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
   ...(rt.config.location && { circadian: circadian(new Date(), rt.config.location, rt.config.circadian) }),
@@ -406,6 +421,7 @@ const shutdown = async () => {
   updateCheck?.stop();
   ocpp?.stop();
   alerts.stop();
+  maintenance.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);

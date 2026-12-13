@@ -43,7 +43,8 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - *Weather and nature:* [Weather and forecast](feeds.md#weather-and-forecast) (storm, rain, PV forecast, air quality, pollen),
   [Official warnings](feeds.md#official-warnings) (DWD, NINA, Meteoalarm, NWS), [Lightning](feeds.md#lightning),
   [Earthquakes](feeds.md#earthquakes) (USGS), [River levels](feeds.md#river-levels) (PEGELONLINE, Environment Agency, USGS), [Aurora and the ISS](feeds.md#aurora-and-the-iss) (Kp index, visible passes, moon phases)
-- *Network and sky:* [Reachability](monitors.md#reachability-internet-servers) (internet or a server down / back),
+- *Network and sky:* [Maintenance counters](monitors.md#maintenance-counters) (change the filter after 500 hours, descale after 200 cycles: run time and starts of an address, a push when due),
+  [Reachability](monitors.md#reachability-internet-servers) (internet or a server down / back),
   [Aircraft and drones](feeds.md#aircraft-and-drones-ads-b) (ADS-B receiver, adsb.lol, OpenSky)
 - *Everyday:* [Public transport departures](feeds.md#public-transport-departures) (delays, cancellations, time to leave),
   [News feeds](feeds.md#news-feeds-rss-atom) (RSS, Atom)

@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"include":{"items":null},"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"speech":{"ref":"SpeechConfig"},"entities":{"values":{"ref":"EntityConfig"}},"groups":{"values":{"items":null}},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"include":{"items":null},"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"maintenance":{"values":{"ref":"MaintenanceItemConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"speech":{"ref":"SpeechConfig"},"entities":{"values":{"ref":"EntityConfig"}},"groups":{"values":{"items":null}},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -518,6 +518,17 @@ export const DEFS: Record<string, KeyNode> = {
    }
   }
  },
+ "MaintenanceItemConfig": {
+  "keys": {
+   "name": null,
+   "ga": null,
+   "interface": null,
+   "above": null,
+   "runtime": null,
+   "cycles": null,
+   "remind": null
+  }
+ },
  "OcppConfig": {
   "keys": {
    "port": null,
@@ -790,6 +801,9 @@ export const DEFS: Record<string, KeyNode> = {
    "appliance": {
     "ref": "ApplianceTrigger"
    },
+   "maintenance": {
+    "ref": "MaintenanceTrigger"
+   },
    "mail": {
     "ref": "MailTrigger"
    },
@@ -968,6 +982,12 @@ export const DEFS: Record<string, KeyNode> = {
    "type": null,
    "appliance": null,
    "event": null
+  }
+ },
+ "MaintenanceTrigger": {
+  "keys": {
+   "type": null,
+   "item": null
   }
  },
  "MailTrigger": {
@@ -1787,6 +1807,12 @@ export const DEFS: Record<string, KeyNode> = {
      "action": null,
      "variable": null,
      "value": null
+    }
+   },
+   "serviced": {
+    "keys": {
+     "action": null,
+     "item": null
     }
    },
    "ack": {

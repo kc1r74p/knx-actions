@@ -81,6 +81,8 @@ export interface Shared {
   mqtt?: Pick<MqttBridge, "publish">;
   /** OCPP central system: owned by index.ts (wallboxes stay connected across reloads). */
   ocpp?: Pick<OcppServer, "command" | "statuses">;
+  /** Maintenance counters: owned by index.ts, outlive reloads (the serviced action resets them). */
+  maintenance?: { serviced(item: string): void };
   /** Variables outlive reloads (and restarts, via STATE_PATH). */
   variables?: Pick<Variables, "get" | "set">;
   /** Open notify alerts (ack/escalation): kept across reloads, lost on restart. */
@@ -161,6 +163,8 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
   if (cfg.powerLimit?.ga) add(cfg.powerLimit.interface, cfg.powerLimit.ga);
   // entities show their state in Home Assistant right after a start
   for (const e of Object.values(cfg.entities ?? {})) for (const ga of [e.state, e.brightness?.state, e.colorTemp?.state, e.position?.state, e.setpoint?.state, e.temperature, e.enable?.state, e.preset?.state, e.active]) if (ga) add(e.interface, ga);
+  // a counter knows whether it runs right after a start
+  for (const m of Object.values(cfg.maintenance ?? {})) add(m.interface, m.ga);
   // an appliance running at start shows up before its actuator sends the next value
   for (const a of Object.values(cfg.appliances ?? {})) if (a.ga) add(a.interface, a.ga);
   return out;
@@ -318,6 +322,10 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
       return shared.alerts.alert(cfg.notify, msg, ack, rule, signal);
     },
     acknowledge: (rule, by) => shared.alerts?.ackRule(rule, by) ?? 0,
+    serviced: (item) => {
+      if (!shared.maintenance) throw new Error("maintenance not configured");
+      shared.maintenance.serviced(item);
+    },
     say: speech && ((speakers, text, opts, signal) => speech.say(speakers, text, opts, signal)),
     sound: speech && ((speakers, spec, opts, signal) => speech.sound(speakers, spec, opts, signal)),
     circadian: () => (cfg.location ? circadian(new Date(), cfg.location, cfg.circadian) : undefined),

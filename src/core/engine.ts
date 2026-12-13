@@ -36,6 +36,7 @@ import { Trace } from "./trace";
 import { matching } from "../feeds/calendar";
 import type { LimitEvent } from "../monitors/powerlimit";
 import type { ApplianceEvent } from "../monitors/appliance";
+import type { MaintenanceEvent } from "../monitors/maintenance";
 import type { OcppEvent } from "../integrations/ocpp";
 import { log } from "./log";
 import {
@@ -1028,6 +1029,16 @@ export class RuleEngine {
       const w = r.when;
       if (w.type !== "notify" || (w.rule !== undefined && w.rule !== ev.rule)) continue;
       if ((w.event ?? "ack") !== ev.event) continue;
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /** A maintenance counter became due (or is reminded): the rules of that item, or of any item, fire. */
+  async onMaintenance(ev: MaintenanceEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "maintenance" || (r.when.item !== undefined && r.when.item !== ev.item)) continue;
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);

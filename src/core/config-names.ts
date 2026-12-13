@@ -127,6 +127,7 @@ export function resolveNames(cfg: Config): string[] {
     n.field(a, "ga", `appliances.${name}`);
     if (isObj(a) && isObj(a.reset)) n.field(a.reset, "ga", `appliances.${name}.reset`);
   }
+  for (const [id, m] of Object.entries(isObj(cfg.maintenance) ? cfg.maintenance : {})) n.field(m, "ga", `maintenance.${id}`);
   if (isObj(cfg.grid) && Array.isArray(cfg.grid.checks)) cfg.grid.checks.forEach((c, i) => n.field(c, "ga", `grid.checks[${i}]`));
   n.field(cfg.powerLimit, "ga", "powerLimit");
   if (isObj(cfg.history) && Array.isArray(cfg.history.record)) cfg.history.record.forEach((s, i) => n.field(s, "ga", `history.record[${i}]`));
