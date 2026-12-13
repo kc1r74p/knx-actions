@@ -47,6 +47,9 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   JSON by extension; `${VAR}` substitution, `loadConfig()`).
   Unknown fields: `unknownFields()` walks the config against `config-keys.ts`, generated from the types by
   `scripts/gen-config-keys.ts` (TypeScript compiler, dev only). Free-form fields are `unknown`/`Record<string, unknown>` in the types.
+- `src/core/config-names.ts` – `resolveNames()`: first step of `validate()`; rewrites group address NAMES (`ga: Garden light`, the `name` of a `groupAddresses` entry, exact then case/space-insensitive, unique) to addresses in the
+  known places only (trigger/condition/action `ga`/`gas`, `verify.ga`, `since.ga`, sequence steps, appliances, grid checks, powerLimit, history.record, entity fields), never free-form payloads. Everything after it sees addresses;
+  new config fields that take a group address must be added there. Unknown name → error with "did you mean".
 - `src/core/engine.ts` – `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler. `src/core/events.ts` – event types
   (`KnxTelegram`, `TriggerEvent`, ...). Pure logic in `src/operators/`: `match.ts` (`matchesTelegram`, `matchesValue`, `pollStep()`),
   `conditions.ts` (`conditionFailure()`, `conditionsMet`).

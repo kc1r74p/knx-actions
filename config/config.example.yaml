@@ -368,10 +368,10 @@ rules:
   # --- Lights & bus --------------------------------------------------------------------------
 
   - name: Hallway button switches garden light (only at night)
-    when: { type: telegram, interface: house, ga: 1/1/1, value: true }
+    when: { type: telegram, interface: house, ga: Hallway button, value: true }    # a group address by its name from groupAddresses, or by number (1/1/1)
     if: { between: [sunset, sunrise] }
     then:
-      - { action: write, ga: 1/1/2, value: true }
+      - { action: write, ga: Garden light, value: true }
       - { action: log, message: "{{src}} pressed {{ga}} -> garden light on" }
 
   - name: Garden light as Christmas lights at 17:00

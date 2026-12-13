@@ -26,11 +26,12 @@ groupAddresses:                                           # from ETS; the DPT sa
 rules:
 
   # 1. WHEN a telegram arrives, IF it is dark, THEN write to another group address.
+  #    A group address can be written by its name from groupAddresses above (or by its number, 1/1/1).
   - name: Hallway button switches the garden light at night
-    when: { type: telegram, ga: 1/1/1, value: true }
+    when: { type: telegram, ga: Hallway button, value: true }
     if: { between: [sunset, sunrise] }
     then:
-      - { action: write, ga: 1/1/2, value: true }
+      - { action: write, ga: Garden light, value: true }
 
   # 2. WHEN it is a time, IF it is a weekday, THEN switch off, and make sure it really switched (the status object).
   - name: Garden light off at 23:30 on weekdays
@@ -38,9 +39,9 @@ rules:
     if: { days: [mon, tue, wed, thu, fri] }
     then:
       - action: write
-        ga: 1/1/2
+        ga: Garden light
         value: false
-        verify: { ga: 1/1/12, retries: 2 }                # not confirmed: retried, then the rule reports an error
+        verify: { ga: Garden light status, retries: 2 }                # not confirmed: retried, then the rule reports an error
 
   # 3. Actions run in order, and can wait: a staircase light for three minutes. Pressing again starts the three minutes over.
   - name: Staircase light for 3 minutes

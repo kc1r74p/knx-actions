@@ -24,17 +24,17 @@ It works like Outlook mail rules for your building: *when* something happens, *i
 ```yaml
 rules:
   - name: Hallway button switches the garden light at night
-    when: { type: telegram, ga: 1/1/1, value: true }     # WHEN a telegram arrives
-    if: { between: [sunset, sunrise] }                   # IF it is dark
+    when: { type: telegram, ga: Hallway button, value: true }   # WHEN a telegram arrives (a name from groupAddresses, or 1/1/1)
+    if: { between: [sunset, sunrise] }                          # IF it is dark
     then:
-      - { action: write, ga: 1/1/2, value: true }        # THEN write to another group address
+      - { action: write, ga: Garden light, value: true }        # THEN write to another group address
 
   - name: Staircase light for 3 minutes
-    when: { type: telegram, ga: 1/2/1, value: true }
+    when: { type: telegram, ga: Staircase button, value: true }
     then:
-      - { action: write, ga: 1/2/2, value: true }
-      - { action: delay, for: 3m }                       # actions run in order and can wait
-      - { action: write, ga: 1/2/2, value: false }
+      - { action: write, ga: Staircase light, value: true }
+      - { action: delay, for: 3m }                              # actions run in order and can wait
+      - { action: write, ga: Staircase light, value: false }
 ```
 
 That is the whole model. The rest of this project is more things that can be a *when*, an *if* or a *then*, and the tools to try them
