@@ -159,6 +159,51 @@ export interface OnvifEvent {
   data: Record<string, string>;
 }
 
+/** A mail trigger fired: a new message in a watched mailbox. */
+export interface MailEvent {
+  kind: "mail";
+  account: string;
+  mailbox: string;
+  uid: number;
+  from: string; // "Name <address>" or the address
+  address: string;
+  subject: string;
+  date: string; // ISO
+  text: string; // snippet of the decoded text, at most 500 characters
+}
+
+/** A call trigger fired: a FRITZ!Box call monitor event. */
+export interface CallEvent {
+  kind: "call";
+  event: "ring" | "call" | "connect" | "disconnect";
+  id: string; // connection id of the box: the same for all events of one call
+  time: string; // as the box sends it: "12.12.26 18:30:05"
+  direction: "in" | "out";
+  caller: string; // "" when hidden
+  callee: string;
+  line?: string; // SIP0, POTS, ISDN, ...
+  extension?: string; // the box's internal port (CALL, CONNECT)
+  duration?: number; // disconnect: seconds connected
+  answered?: boolean; // disconnect: whether the call was connected
+}
+
+/**
+ * OwnTracks (presence.owntracks): a person entered or left a zone, or (event "move") a new location fix for
+ * distance triggers. No coordinates: events end up in /trace and in actions.
+ */
+export interface ZoneEvent {
+  kind: "zone";
+  event: "enter" | "leave" | "move";
+  person: string;
+  zone: string; // enter/leave: that zone; move: the zones the person is in now, comma-separated ("" when none)
+  distance?: number; // m from home, rounded to 10 m
+  speed?: number; // km/h, as the app reports it (vel)
+  battery?: number; // % (batt)
+  accuracy?: number; // m (acc)
+  device: string;
+  via: "location" | "transition"; // computed from a fix, or a region event of the app
+}
+
 /** A webhook trigger fired: POST (or GET) /hooks/<hook>. */
 export interface WebhookEvent {
   kind: "webhook";
@@ -169,6 +214,19 @@ export interface WebhookEvent {
 }
 
 /** A variable changed. */
+/** A notify alert with ack was acknowledged, escalated a step or timed out (src/core/alerts.ts). */
+export interface NotifyEvent {
+  kind: "notify";
+  event: "ack" | "escalate" | "timeout";
+  rule: string; // the rule that sent the alert
+  id: string;
+  title?: string;
+  message: string;
+  by?: string; // ack: the target whose link/receipt acknowledged, or the rule with the ack action
+  step?: number; // escalation steps run so far (escalate: this step, 1-based)
+  to?: string; // escalate: the step's targets
+}
+
 export interface VariableEvent {
   kind: "variable";
   name: string;
@@ -194,6 +252,18 @@ export interface AggregateEvent {
   source: string; // the GA whose telegram caused the check
 }
 
-export type TriggerEvent = (KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | ApplianceEvent | OcppEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+/** An anomaly trigger fired: the current value against the usual value of this hour. */
+export interface AnomalyEvent {
+  kind: "anomaly";
+  event: "start" | "end";
+  source: string; // history key, e.g. "ga:4/1/1"
+  value: number; // average over the window
+  expected: number; // usual value at this hour
+  deviation: number; // value - expected
+  sigmas?: number; // |deviation| / spread (left out when the usual value never varies)
+  days: number; // days learned for this hour
+}
+
+export type TriggerEvent = (AnomalyEvent | ApplianceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | MailEvent | ZoneEvent | CallEvent | NotifyEvent | OcppEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

@@ -1,5 +1,7 @@
 // Why did (or didn't) a rule fire? The engine notes each decision per rule; the last few are served at /trace.
 
+import { maskNumber } from "../integrations/callmonitor";
+
 export interface TraceEntry {
   at: string; // ISO time
   trigger?: string; // what came in, e.g. "telegram 1/1/1 write true from 1.1.5"
@@ -17,6 +19,7 @@ export function describeEvent(ev?: object): string {
   const e = ev as Record<string, any>;
   if ("kind" in e) {
     const { kind, ...rest } = e;
+    if (kind === "call") return `${kind} ${short({ ...rest, caller: maskNumber(rest.caller ?? ""), callee: maskNumber(rest.callee ?? "") })}`; // /trace is open
     return `${kind} ${short(rest)}`;
   }
   if ("ga" in e) return `telegram ${e.ga} ${e.event} ${short(e.value)} from ${e.src}`;

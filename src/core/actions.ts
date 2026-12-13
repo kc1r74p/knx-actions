@@ -1,16 +1,21 @@
 // Action registry. Add a new action type: extend `Action` in config.ts and add a case here.
 
-import { parseDuration, type Action, type ModbusTarget, type OcppCommand, type Verify } from "./config";
+import { parseDuration, type Action, type ModbusTarget, type NotifyAck, type OcppCommand, type Verify } from "./config";
+import type { Outgoing } from "./alerts";
 import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
 import { modbusRead, modbusWrite, sunspecRead, sunspecWrite } from "../integrations/modbus";
 import { sendWol } from "../integrations/wol";
+import { recipients } from "../integrations/mail";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./events";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "../integrations/mqtt";
 import type { PriceSlot } from "../feeds/prices";
 import type { Warning } from "../feeds/warnings";
 import type { Occurrence } from "../feeds/calendar";
+import { usesCircadian, type CircadianValues } from "../operators/circadian";
+import type { HistoryCondition } from "../operators/history";
+import type { AnomalyReading, AnomalySpec } from "../operators/anomaly";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -28,6 +33,9 @@ export interface ActionContext {
   state?(iface: string, ga: string): unknown;
   /** Presence of a person (for if.home / if.away); undefined when unknown. */
   home?(person: string): boolean | undefined;
+  /** OwnTracks: zones the person is in now (if.zone) / m from home (if.distance); undefined when unknown. */
+  zones?(person: string): string[] | undefined;
+  distance?(person: string): number | undefined;
   /** Grid monitor state (for if.grid); undefined without a grid monitor. */
   grid?(): "up" | "unstable" | "down" | undefined;
   /** Known electricity price slots (for price triggers and if.price); undefined without `prices`. */
@@ -51,6 +59,10 @@ export interface ActionContext {
   reachable?(monitor: string): boolean | undefined;
   /** The grid operator's power limit is active (if.limited); undefined while unknown or not configured. */
   limited?(): boolean | undefined;
+  /** The value an if.history condition compares (operators/history.ts historyValue); undefined when unknown. */
+  history?(c: HistoryCondition, now: Date): number | undefined;
+  /** The current value of an anomaly spec against its learned usual value (operators/anomaly.ts); undefined when unknown. */
+  anomaly?(s: AnomalySpec, now: Date): AnomalyReading | undefined;
   /** State of an appliance (if.appliance): idle, running or done; undefined when not configured. */
   appliance?(name: string): string | undefined;
   /** Send a command to a wallbox (ocpp action); resolves with a short result, throws when refused or unanswered. */
@@ -65,6 +77,16 @@ export interface ActionContext {
   paused?: ReadonlySet<string>;
   /** Pause (false) or resume (true) a rule until the next restart (rule action). */
   setRuleEnabled?(name: string, enabled: boolean): void;
+  /** Name of the rule whose actions run (the engine sets it per run). */
+  rule?: string;
+  /** Send a push message (notify action); with ack: open an alert of `rule` that escalates until acknowledged. */
+  notify?(msg: Outgoing, ack: NotifyAck | undefined, rule: string, signal?: AbortSignal): Promise<string | void>;
+  /** Acknowledge the open notify alert(s) of a rule (ack action); returns how many. */
+  acknowledge?(rule: string, by: string): number;
+  /** Current circadian light values ({{circadian.*}}); undefined without location. */
+  circadian?(): CircadianValues | undefined;
+  /** Send an email through a mail account's smtp server (email action); throws when mail isn't configured. */
+  sendMail?(account: string | undefined, m: { to: { name?: string; address: string }[]; subject: string; text: string }): Promise<void>;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -96,8 +118,19 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
       return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
     case "ocpp":
       return `ocpp ${ocppText(ocppCommand(a, trigger))}`;
+    case "email": {
+      const to = render(a.to, trigger);
+      return `email${a.account ? ` via ${a.account}` : ""} to ${(Array.isArray(to) ? to : [to]).join(", ")}: ${renderString(a.subject, trigger)}`;
+    }
     case "set":
       return `set ${a.variable} = ${j(render(a.value, trigger))}`;
+    case "notify": {
+      const m = notifyText(a, trigger);
+      const steps = a.ack?.escalate?.length ?? 0;
+      return `notify ${m.to.join(", ")}: ${j(m.title ? `${m.title}: ${m.message}` : m.message)}${a.ack ? ` (ack within ${a.ack.within}${steps ? `, ${steps} escalation step(s)` : ""})` : ""}`;
+    }
+    case "ack":
+      return `ack alert of rule "${a.rule}"`;
     case "rule":
       return `rule "${a.rule}" ${truthy(render(a.enabled, trigger)) ? "resume" : "pause"}`;
     case "hue": {
@@ -135,6 +168,11 @@ export async function runAction(
   trigger?: TriggerEvent | { error: string },
   signal?: AbortSignal,
 ): Promise<string | void> {
+  // {{circadian.*}}: added only for actions that use it (a default webhook body stays the bare event)
+  if (usesCircadian(a) && !(trigger && "circadian" in trigger)) {
+    const c = ctx.circadian?.();
+    if (c) trigger = { ...(trigger ?? {}), circadian: c } as TriggerEvent;
+  }
   if (ctx.dryRun) {
     const text = dryRunText(a, ctx, trigger);
     if (text !== null) {
@@ -185,9 +223,23 @@ export async function runAction(
       if (!ctx.setRuleEnabled) throw new Error("rule action not available here");
       return ctx.setRuleEnabled(a.rule, truthy(render(a.enabled, trigger)));
     }
+    case "email": {
+      if (!ctx.sendMail) throw new Error("mail not configured");
+      const to = recipients(render(a.to, trigger));
+      return ctx.sendMail(a.account, { to, subject: renderString(a.subject, trigger), text: renderString(a.body ?? "", trigger) });
+    }
     case "set": {
       if (!ctx.setVariable) throw new Error("variables not configured");
       return ctx.setVariable(a.variable, render(a.value, trigger));
+    }
+    case "notify": {
+      if (!ctx.notify) throw new Error("notify not configured");
+      return ctx.notify(notifyText(a, trigger), a.ack, ctx.rule ?? "", signal);
+    }
+    case "ack": {
+      if (!ctx.acknowledge) throw new Error("notify not configured");
+      if (!ctx.acknowledge(a.rule, ctx.rule ?? "rule")) log.info(`ack: no open alert of rule "${a.rule}"`);
+      return;
     }
     case "read":
       return ctx.read(a.interface ?? fromIface ?? ctx.defaultInterface, a.ga);
@@ -231,6 +283,17 @@ function ocppCommand(a: Extract<Action, { action: "ocpp" }>, trigger?: TriggerEv
 
 const ocppText = (c: OcppCommand) =>
   `${c.charger} ${c.command}${c.connector !== undefined ? ` connector ${c.connector}` : ""}${c.limit !== undefined ? ` ${j(c.limit)} ${c.unit ?? "A"}` : ""}${c.gridPower !== undefined ? ` from grid ${j(c.gridPower)} W` : ""}${c.idTag ? ` idTag ${c.idTag}` : ""}${c.hard ? " (hard)" : ""}`;
+/** The notify action's message with its {{placeholders}} filled in. */
+function notifyText(a: Extract<Action, { action: "notify" }>, trigger?: TriggerEvent | { error: string }): Outgoing {
+  return {
+    to: [a.to].flat(),
+    message: renderString(a.message, trigger),
+    ...(a.title !== undefined && { title: renderString(a.title, trigger) }),
+    ...(a.priority && { priority: a.priority }),
+    ...(a.click !== undefined && { click: renderString(a.click, trigger) }),
+    ...(a.tags && { tags: a.tags.map((t) => renderString(t, trigger)) }),
+  };
+}
 /** enabled from a placeholder: true, 1, "true", "on", "1" resume; anything else pauses. */
 const truthy = (v: unknown) => v === true || v === 1 || (typeof v === "string" && /^(true|on|1|yes)$/i.test(v.trim()));
 

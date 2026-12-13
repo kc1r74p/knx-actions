@@ -1,19 +1,23 @@
 import { watch } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
-import { loadConfig, type Config } from "./core/config";
+import { basename, dirname, join, resolve } from "node:path";
+import { loadConfig, parseDuration, type Config } from "./core/config";
 import { KnxHub } from "./integrations/knx";
 import { startScheduler } from "./core/engine";
 import { MqttBridge } from "./integrations/mqtt";
-import { buildRuntime, mqttTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./core/runtime";
+import { buildRuntime, mqttTopics, ownTracksTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./core/runtime";
 import { nextRun, sunPosition, sunToday } from "./operators/sun";
+import { circadian } from "./operators/circadian";
 import { gauge, metrics, renderMetrics } from "./core/metrics";
 import { log } from "./core/log";
 import { Variables } from "./core/variables";
 import { simulate } from "./core/simulate";
 import { handleMcp, type McpDeps } from "./core/mcp";
-import { handleWebhook } from "./core/hooks";
+import { handleWebhook, sameToken } from "./core/hooks";
 import { UpdateCheck } from "./core/updates";
 import { OcppServer } from "./integrations/ocpp";
+import { Alerts, handleAck } from "./core/alerts";
+import { handleOwnTracksHttp } from "./integrations/owntracks";
+import { History } from "./core/history";
 
 const version = process.env.APP_VERSION ?? "dev"; // set by the image build (CI: the release version)
 log.info(`knx-actions ${version}`);
@@ -38,10 +42,11 @@ log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local t
 let rt: Runtime;
 const onMqtt = (m: Parameters<Runtime["engine"]["onMqtt"]>[0]) => {
   rt.powerLimit?.onMqtt(m);
+  rt.owntracks?.onMqtt(m);
   rt.appliances?.onMqtt(m);
   void rt.engine.onMqtt(m);
 };
-const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics(config), onMqtt) : undefined;
+const mqtt = config.mqtt ? new MqttBridge(config.mqtt, mqttTopics(config), onMqtt, ownTracksTopics(config)) : undefined;
 const hub = new KnxHub(
   config,
   (t) => {
@@ -58,10 +63,28 @@ const variables = new Variables(statePath || undefined, (name, value, previous) 
 variables.configure(config.variables ?? {});
 // OCPP: wallboxes keep their WebSocket across reloads; a new port (or adding/removing ocpp) needs a restart
 const ocpp = config.ocpp ? new OcppServer(config.ocpp, (ev) => void rt.engine.onOcpp(ev)) : undefined;
-const shared: Shared = { hub, mqtt, ocpp, variables, paused: new Set(), current: () => rt.engine };
+// notify alerts waiting for an ack outlive reloads (escalation actions use the current runtime), not restarts
+const alerts = new Alerts({ ctx: () => rt.ctx, event: (ev) => void rt.engine.onNotify(ev) });
+const shared: Shared = { hub, mqtt, variables, alerts, ocpp, paused: new Set(), current: () => rt.engine };
+// history store (top-level history): created when first configured, outlives reloads like the variables;
+// HISTORY_PATH overrides the file, STATE_PATH="" keeps it in memory
+const historyPath = process.env.HISTORY_PATH || (statePath ? join(dirname(statePath), "history.db") : ":memory:");
+let history: History | undefined;
+const configureHistory = (cfg: Config) => {
+  history?.configure(cfg.history, cfg.groupAddresses);
+  if (cfg.history && !history) {
+    history = new History(historyPath);
+    history.configure(cfg.history, cfg.groupAddresses); // before start: its first prune uses the retention
+    history.start();
+    log.info(`history: recording ${history.keys().length} value(s) to ${history.path}`);
+    shared.history = history;
+  }
+};
+configureHistory(config);
+hub.onValue = (_iface, ga, value) => history?.onGa(ga, value);
 
 const dryRunNotice = (cfg: Config) => {
-  if (cfg.dryRun) log.warn("DRY RUN: actions that change something are logged, not sent (KNX writes, MQTT, webhooks, Modbus, WLED, Hue, WOL)");
+  if (cfg.dryRun) log.warn("DRY RUN: actions that change something are logged, not sent (KNX writes, MQTT, webhooks, Modbus, WLED, Hue, WOL, notify)");
 };
 rt = buildRuntime(config, shared);
 dryRunNotice(config);
@@ -72,6 +95,12 @@ gauge("interface_connected", "1 if the KNX interface is connected.", () =>
 if (mqtt) gauge("mqtt_connected", "1 if connected to the MQTT broker.", () => [[{}, mqtt.connected ? 1 : 0]]);
 gauge("presence_home", "1 if the person is home (any of their devices seen within awayAfter).", () =>
   Object.entries(rt.presence?.status() ?? {}).map(([person, p]) => [{ person }, p.home ? 1 : 0]),
+);
+gauge("router_up", "1 while a presence router (presence.routers) answers.", () =>
+  Object.entries(rt.presence?.routerStatus() ?? {}).map(([router, r]) => [{ router }, r.ok ? 1 : 0]),
+);
+gauge("callmonitor_connected", "1 while the FRITZ!Box call monitor connection (top-level callMonitor) is open.", () =>
+  rt.callMonitor ? [[{}, rt.callMonitor.connected ? 1 : 0]] : [],
 );
 gauge("grid_up", "1 if the grid is up and in spec (0 when unstable or down).", () => (rt.grid ? [[{}, rt.grid.state === "up" ? 1 : 0]] : []));
 gauge("grid_state", "1 for the grid monitor's current state.", () =>
@@ -96,6 +125,9 @@ gauge("warnings_active", "Active official warnings by severity (top-level warnin
 gauge("onvif_connected", "1 while the ONVIF event subscription of a device (top-level onvif) works.", () =>
   (rt.onvif?.connected() ?? []).map(([camera, up]) => [{ camera }, up ? 1 : 0]),
 );
+gauge("mail_connected", "1 while the IMAP connection of a watched mailbox (top-level mail) works.", () =>
+  (rt.mail?.connected() ?? []).map(([account, mailbox, up]) => [{ account, mailbox }, up ? 1 : 0]),
+);
 gauge("ups_on_battery", "1 while the UPS runs on battery (top-level ups, NUT).", () =>
   [...(rt.ups?.values ?? [])].flatMap(([ups, v]) => (typeof v.onBattery === "boolean" ? [[{ ups }, v.onBattery ? 1 : 0]] : [])),
 );
@@ -118,6 +150,8 @@ updateCheck?.start();
 gauge("update_available", "1 if a newer knx-actions release exists (labels: current, latest).", () =>
   updateCheck?.status.latest ? [[{ current: version, latest: updateCheck.status.latest }, updateCheck.status.available ? 1 : 0]] : [],
 );
+gauge("alerts_pending", "Notify alerts waiting for an acknowledgment.", () => (rt.config.notify ? [[{}, alerts.size]] : []));
+gauge("history_rows", "Rows in the history store (top-level history), counted hourly plus writes since.", () => (history ? [[{}, history.rowCount()]] : []));
 gauge("dry_run", "1 while dryRun is on (actions are logged, not sent).", () => [[{}, rt.config.dryRun ? 1 : 0]]);
 gauge("rule_locked_seconds", "Remaining cooldown per rule, seconds.", () =>
   Object.entries(rt.engine.locks()).map(([rule, ms]) => [{ rule }, Math.ceil(ms / 1000)]),
@@ -147,8 +181,10 @@ async function reload(why: string) {
     if (next.ocpp) ocpp?.reconfigure(next.ocpp);
     hub.reconfigure(next, readOnConnectFor(next));
     variables.configure(next.variables ?? {});
-    mqtt?.setTopics(mqttTopics(next));
+    configureHistory(next);
+    mqtt?.setTopics(mqttTopics(next), ownTracksTopics(next));
     const prev = rt;
+    alerts.reconcile(prev.config.rules, next.rules); // alerts of changed or removed rules end here
     rt = buildRuntime(next, shared, prev);
     for (const c of rt.fresh) c.start();
     metrics.configReloads.inc({ result: "ok" });
@@ -187,6 +223,8 @@ const statusBody = () => ({
   interfaces: hub.status(),
   state: hub.states(),
   ...(rt.presence && { presence: rt.presence.status() }),
+  ...(rt.config.presence?.routers && rt.presence && { routers: rt.presence.routerStatus() }),
+  ...(rt.owntracks && { owntracks: rt.owntracks.status() }), // no coordinates unless presence.owntracks.coordinates
   ...(rt.grid && { grid: rt.grid.status() }),
   ...(rt.prices && { prices: rt.prices.status() }),
   ...(rt.weather && { weather: rt.weather.status() }),
@@ -204,12 +242,17 @@ const statusBody = () => ({
   ...(rt.rss && { rss: rt.rss.status() }),
   ...(rt.departures && { departures: rt.departures.status() }),
   ...(rt.onvif && { onvif: rt.onvif.status() }),
+  ...(rt.mail && { mail: rt.mail.status() }),
+  ...(rt.callMonitor && { calls: rt.callMonitor.status() }),
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
+  ...((rt.config.notify || alerts.size > 0) && { alerts: alerts.status() }), // notify alerts waiting for an ack
   ...(rt.appliances && { appliances: rt.appliances.status() }),
   ...(ocpp && { ocpp: ocpp.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
+  ...(history && { history: rt.config.history?.token ? { rows: history.rowCount() } : history.status() }), // with a token: count only
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
+  ...(rt.config.location && { circadian: circadian(new Date(), rt.config.location, rt.config.circadian) }),
   ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
   ...(updateCheck && { release: updateCheck.status }), // not "update": that name is a dict method in Jinja (HA templates)
   rules: rulesStatus(),
@@ -245,6 +288,31 @@ const mcpDeps: McpDeps = {
 };
 if (config.mcp) log.info("mcp: tools served at POST /mcp (read-only, bearer token)");
 
+function historyResponse(req: Request): Response {
+  if (!history) return Response.json({ error: "history is not configured" }, { status: 404 });
+  const q = new URL(req.url).searchParams;
+  const want = rt.config.history?.token;
+  if (want) {
+    const got = /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? q.get("token") ?? "";
+    if (!sameToken(got, want)) return Response.json({ error: "unauthorized: send Authorization: Bearer <history.token> or ?token=" }, { status: 401, headers: { "www-authenticate": "Bearer" } });
+  }
+  const key = q.get("key");
+  if (!key) return Response.json(history.status());
+  const window = parseDuration(q.get("window") ?? "24h");
+  const bucket = q.get("bucket") === null ? undefined : parseDuration(q.get("bucket")!);
+  if (!window || bucket === null || (bucket !== undefined && bucket < 1000)) return Response.json({ error: 'window and bucket must be durations like "24h" and "1h"' }, { status: 400 });
+  if (bucket !== undefined && window / bucket > 10_000) return Response.json({ error: "too many buckets (at most 10000): use a larger bucket" }, { status: 400 });
+  const to = Date.now();
+  const from = to - window;
+  return Response.json({
+    key,
+    from: new Date(from).toISOString(),
+    to: new Date(to).toISOString(),
+    stats: history.stats(key, from, to) ?? null,
+    ...(bucket !== undefined && { series: history.series(key, from, to, bucket).map((b) => ({ ...b, t: new Date(b.t).toISOString() })) }),
+  });
+}
+
 const server = Bun.serve({
   port: Number(process.env.PORT ?? config.http?.port ?? 8080),
   routes: {
@@ -268,7 +336,13 @@ const server = Bun.serve({
     // incoming webhooks (top-level webhooks): fire the hook's rules; POST, GET only on hooks with get: true
     "/hooks/:name": (req) =>
       handleWebhook(req, req.params.name, { config: () => rt.config, fire: (hook, body, query) => void rt.engine.onWebhook(hook, body, query) }),
+    // acknowledge a notify alert: POST (ntfy button); GET shows a confirm page (Telegram/Gotify links)
+    "/ack/:id": (req) => handleAck(req, req.params.id, alerts),
+    // OwnTracks HTTP mode (presence.owntracks.http): the app posts its locations, Basic auth
+    "/owntracks": (req) => handleOwnTracksHttp(req, rt.owntracks, rt.config.presence?.owntracks),
     "/status": () => Response.json(statusBody()),
+    // recorded values: /history lists the keys, /history?key=ga:1/2/3&window=24h[&bucket=1h] gives stats (+ series)
+    "/history": (req) => historyResponse(req),
   },
   fetch: () => new Response("not found", { status: 404 }),
 });
@@ -280,6 +354,7 @@ const shutdown = async () => {
   watcher?.close();
   rt.pollers.stop();
   rt.presence?.stop();
+  rt.owntracks?.stop();
   rt.grid?.stop();
   rt.prices?.stop();
   rt.weather?.stop();
@@ -297,13 +372,17 @@ const shutdown = async () => {
   rt.rss?.stop();
   rt.departures?.stop();
   rt.onvif?.stop();
+  rt.mail?.stop();
+  rt.callMonitor?.stop();
   rt.powerLimit?.stop();
   rt.appliances?.stop();
   updateCheck?.stop();
   ocpp?.stop();
+  alerts.stop();
   rt.engine.stop();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);
+  history?.stop(); // last: flushes the queued values
   process.exit(0);
 };
 process.on("SIGTERM", shutdown);

@@ -11,13 +11,33 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
   "keys": {
    "latitude": null,
    "longitude": null
+  }
+ },
+ "CircadianSettings": {
+  "keys": {
+   "minKelvin": null,
+   "maxKelvin": null,
+   "minBrightness": null,
+   "maxBrightness": null,
+   "sleep": {
+    "items": null,
+    "ref": "SleepSettings"
+   }
+  }
+ },
+ "SleepSettings": {
+  "keys": {
+   "from": null,
+   "to": null,
+   "kelvin": null,
+   "brightness": null
   }
  },
  "McpConfig": {
@@ -77,11 +97,62 @@ export const DEFS: Record<string, KeyNode> = {
   "keys": {
    "every": null,
    "awayAfter": null,
+   "arp": null,
+   "routers": {
+    "values": {
+     "ref": "RouterConfig"
+    }
+   },
+   "owntracks": {
+    "ref": "OwnTracksConfig"
+   },
    "people": {
     "values": {
      "items": null
     }
    }
+  }
+ },
+ "RouterConfig": {
+  "keys": {
+   "type": null,
+   "host": null,
+   "user": null,
+   "password": null,
+   "apiKey": null,
+   "apiSecret": null,
+   "site": null,
+   "every": null,
+   "keepFor": null,
+   "leases": null,
+   "onFail": null
+  }
+ },
+ "OwnTracksConfig": {
+  "keys": {
+   "users": {
+    "values": null
+   },
+   "topic": null,
+   "http": {
+    "values": null
+   },
+   "maxAccuracy": null,
+   "keepFor": null,
+   "zones": {
+    "values": {
+     "ref": "OwnTracksZone"
+    }
+   },
+   "distance": null,
+   "coordinates": null
+  }
+ },
+ "OwnTracksZone": {
+  "keys": {
+   "latitude": null,
+   "longitude": null,
+   "radius": null
   }
  },
  "GridConfig": {
@@ -247,6 +318,50 @@ export const DEFS: Record<string, KeyNode> = {
    "path": null
   }
  },
+ "MailAccountConfig": {
+  "keys": {
+   "user": null,
+   "password": null,
+   "from": null,
+   "ca": null,
+   "smtp": {
+    "ref": "MailServerConfig"
+   },
+   "imap": {
+    "ref": "ImapServerConfig"
+   }
+  }
+ },
+ "MailServerConfig": {
+  "keys": {
+   "host": null,
+   "port": null,
+   "tls": null,
+   "user": null,
+   "password": null,
+   "timeout": null,
+   "ca": null
+  }
+ },
+ "ImapServerConfig": {
+  "keys": {
+   "idle": null,
+   "every": null,
+   "host": null,
+   "port": null,
+   "tls": null,
+   "user": null,
+   "password": null,
+   "timeout": null,
+   "ca": null
+  }
+ },
+ "CallMonitorConfig": {
+  "keys": {
+   "host": null,
+   "port": null
+  }
+ },
  "WaterConfig": {
   "keys": {
    "gauges": {
@@ -328,6 +443,31 @@ export const DEFS: Record<string, KeyNode> = {
    "failsafe": null
   }
  },
+ "HistoryConfig": {
+  "keys": {
+   "record": {
+    "items": {
+     "ref": "HistorySource"
+    }
+   },
+   "retention": null,
+   "raw": null,
+   "bucket": null,
+   "token": null
+  }
+ },
+ "HistorySource": {
+  "keys": {
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
+  }
+ },
  "ApplianceConfig": {
   "keys": {
    "ga": null,
@@ -395,6 +535,88 @@ export const DEFS: Record<string, KeyNode> = {
    "every": null
   }
  },
+ "NotifyConfig": {
+  "keys": {
+   "ackUrl": null,
+   "timeout": null,
+   "targets": {
+    "values": {
+     "ref": "NotifyTargetConfig"
+    }
+   }
+  }
+ },
+ "NotifyTargetConfig": {
+  "keys": {
+   "ntfy": {
+    "ref": "NtfyTarget"
+   },
+   "pushover": {
+    "ref": "PushoverTarget"
+   },
+   "telegram": {
+    "ref": "TelegramTarget"
+   },
+   "gotify": {
+    "ref": "GotifyTarget"
+   }
+  }
+ },
+ "NtfyTarget": {
+  "keys": {
+   "url": null,
+   "topic": null,
+   "token": null,
+   "priority": null,
+   "tags": {
+    "items": null
+   },
+   "click": null,
+   "actions": {
+    "items": {
+     "ref": "NtfyButton"
+    }
+   }
+  }
+ },
+ "NtfyButton": {
+  "keys": {
+   "action": null,
+   "label": null,
+   "url": null,
+   "method": null,
+   "headers": {
+    "values": null
+   },
+   "body": null,
+   "clear": null
+  }
+ },
+ "PushoverTarget": {
+  "keys": {
+   "token": null,
+   "user": null,
+   "device": null,
+   "sound": null,
+   "retry": null,
+   "expire": null,
+   "url": null
+  }
+ },
+ "TelegramTarget": {
+  "keys": {
+   "token": null,
+   "chat": null,
+   "url": null
+  }
+ },
+ "GotifyTarget": {
+  "keys": {
+   "url": null,
+   "token": null,
+   "priority": null
+  }
+ },
  "Rule": {
   "keys": {
    "name": null,
@@ -420,8 +642,23 @@ export const DEFS: Record<string, KeyNode> = {
    "ocpp": {
     "ref": "OcppTrigger"
    },
+   "notify": {
+    "ref": "NotifyTrigger"
+   },
+   "zone": {
+    "ref": "ZoneTrigger"
+   },
+   "call": {
+    "ref": "CallTrigger"
+   },
+   "anomaly": {
+    "ref": "AnomalyTrigger"
+   },
    "appliance": {
     "ref": "ApplianceTrigger"
+   },
+   "mail": {
+    "ref": "MailTrigger"
    },
    "onvif": {
     "ref": "OnvifTrigger"
@@ -535,11 +772,81 @@ export const DEFS: Record<string, KeyNode> = {
    "for": null
   }
  },
+ "NotifyTrigger": {
+  "keys": {
+   "type": null,
+   "rule": null,
+   "event": null
+  }
+ },
+ "ZoneTrigger": {
+  "keys": {
+   "type": null,
+   "person": null,
+   "zone": null,
+   "event": null,
+   "distance": {
+    "keys": {
+     "above": null,
+     "below": null
+    }
+   }
+  }
+ },
+ "CallTrigger": {
+  "keys": {
+   "type": null,
+   "event": null,
+   "from": {
+    "items": null
+   },
+   "to": {
+    "items": null
+   },
+   "answered": null
+  }
+ },
+ "AnomalyTrigger": {
+  "keys": {
+   "type": null,
+   "for": null,
+   "event": null,
+   "immediate": null,
+   "direction": null,
+   "sigma": null,
+   "factor": null,
+   "min": null,
+   "window": null,
+   "learn": null,
+   "samples": null,
+   "weekend": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
+  }
+ },
  "ApplianceTrigger": {
   "keys": {
    "type": null,
    "appliance": null,
    "event": null
+  }
+ },
+ "MailTrigger": {
+  "keys": {
+   "type": null,
+   "account": null,
+   "mailbox": null,
+   "from": null,
+   "subject": null,
+   "body": null,
+   "markSeen": null,
+   "moveTo": null
   }
  },
  "OnvifTrigger": {
@@ -963,6 +1270,19 @@ export const DEFS: Record<string, KeyNode> = {
    "away": {
     "items": null
    },
+   "zone": {
+    "values": {
+     "items": null
+    }
+   },
+   "distance": {
+    "values": {
+     "keys": {
+      "above": null,
+      "below": null
+     }
+    }
+   },
    "grid": null,
    "price": {
     "keys": {
@@ -1081,6 +1401,16 @@ export const DEFS: Record<string, KeyNode> = {
      "ref": "SeenCondition"
     }
    },
+   "history": {
+    "items": {
+     "ref": "HistoryCondition"
+    }
+   },
+   "anomaly": {
+    "items": {
+     "ref": "AnomalySpec"
+    }
+   },
    "any": {
     "items": {
      "ref": "Conditions"
@@ -1156,6 +1486,44 @@ export const DEFS: Record<string, KeyNode> = {
    "path": null,
    "value": null,
    "within": null
+  }
+ },
+ "HistoryCondition": {
+  "keys": {
+   "window": null,
+   "stat": null,
+   "ago": null,
+   "change": null,
+   "above": null,
+   "below": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
+  }
+ },
+ "AnomalySpec": {
+  "keys": {
+   "direction": null,
+   "sigma": null,
+   "factor": null,
+   "min": null,
+   "window": null,
+   "learn": null,
+   "samples": null,
+   "weekend": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
   }
  },
  "Action": {
@@ -1265,6 +1633,18 @@ export const DEFS: Record<string, KeyNode> = {
      "value": null
     }
    },
+   "ack": {
+    "keys": {
+     "action": null,
+     "rule": null
+    }
+   },
+   "notify": {
+    "ref": "NotifyAction"
+   },
+   "email": {
+    "ref": "EmailAction"
+   },
    "wled": {
     "ref": "WledAction"
    },
@@ -1319,6 +1699,58 @@ export const DEFS: Record<string, KeyNode> = {
    }
   }
  },
+ "NotifyAction": {
+  "keys": {
+   "action": null,
+   "to": {
+    "items": null
+   },
+   "title": null,
+   "message": null,
+   "priority": null,
+   "click": null,
+   "tags": {
+    "items": null
+   },
+   "ack": {
+    "ref": "NotifyAck"
+   }
+  }
+ },
+ "NotifyAck": {
+  "keys": {
+   "within": null,
+   "escalate": {
+    "items": {
+     "ref": "NotifyEscalation"
+    }
+   }
+  }
+ },
+ "NotifyEscalation": {
+  "keys": {
+   "to": {
+    "items": null
+   },
+   "then": {
+    "items": {
+     "ref": "Action"
+    }
+   },
+   "after": null
+  }
+ },
+ "EmailAction": {
+  "keys": {
+   "action": null,
+   "account": null,
+   "to": {
+    "items": null
+   },
+   "subject": null,
+   "body": null
+  }
+ },
  "WledAction": {
   "keys": {
    "action": null,
@@ -1330,6 +1762,7 @@ export const DEFS: Record<string, KeyNode> = {
    "color": {
     "items": null
    },
+   "cct": null,
    "effect": null,
    "segment": null,
    "transition": null,
