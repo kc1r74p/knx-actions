@@ -19,7 +19,7 @@ describe("YAML config", () => {
 # a comment
 vars:
   stripe: &stripe 192.168.1.50
-interfaces:
+knxInterfaces:
   - { name: house, host: 192.168.1.10 }   # inline comment
 groupAddresses:
   1/1/2: { dpt: "1.001" }
@@ -49,18 +49,18 @@ rules:
 });
 
 describe("loadConfig", () => {
-  const yaml = "interfaces:\n  - { name: house, host: 10.0.0.1 }\nrules: []\n";
+  const yaml = "knxInterfaces:\n  - { name: house, host: 10.0.0.1 }\nrules: []\n";
   test("loads .yaml, .yml and still .json", async () => {
-    expect((await loadConfig(file("a.yaml", yaml))).interfaces[0]!.name).toBe("house");
-    expect((await loadConfig(file("b.yml", yaml))).interfaces[0]!.name).toBe("house");
-    expect((await loadConfig(file("c.json", '{"interfaces":[{"name":"j","host":"10.0.0.1"}]}'))).interfaces[0]!.name).toBe("j");
+    expect((await loadConfig(file("a.yaml", yaml))).knxInterfaces[0]!.name).toBe("house");
+    expect((await loadConfig(file("b.yml", yaml))).knxInterfaces[0]!.name).toBe("house");
+    expect((await loadConfig(file("c.json", '{"knxInterfaces":[{"name":"j","host":"10.0.0.1"}]}'))).knxInterfaces[0]!.name).toBe("j");
   });
   test("env substitution works in YAML", async () => {
     process.env.KNX_TEST_HOST = "10.9.9.9";
     // block style may stay unquoted; inside { } it must be quoted
-    const cfg = await loadConfig(file("env.yaml", 'interfaces:\n  - name: h\n    host: ${KNX_TEST_HOST}\n  - { name: i, host: "${KNX_TEST_HOST}" }\n'));
-    expect(cfg.interfaces.map((i) => i.host)).toEqual(["10.9.9.9", "10.9.9.9"]);
-    await expect(loadConfig(file("env-bad.yaml", "interfaces:\n  - { name: h, host: ${KNX_TEST_HOST} }\n"))).rejects.toThrow(/quote values with braces/);
+    const cfg = await loadConfig(file("env.yaml", 'knxInterfaces:\n  - name: h\n    host: ${KNX_TEST_HOST}\n  - { name: i, host: "${KNX_TEST_HOST}" }\n'));
+    expect(cfg.knxInterfaces.map((i) => i.host)).toEqual(["10.9.9.9", "10.9.9.9"]);
+    await expect(loadConfig(file("env-bad.yaml", "knxInterfaces:\n  - { name: h, host: ${KNX_TEST_HOST} }\n"))).rejects.toThrow(/quote values with braces/);
   });
 });
 
@@ -71,6 +71,12 @@ describe("shipped examples", () => {
     expect(() => validate(cfg)).not.toThrow();
     const types = new Set(cfg.rules.map((r) => r.when.type));
     expect([...types].sort()).toEqual(["aggregate", "aircraft", "anomaly", "appliance", "busload", "calendar", "call", "departure", "earthquake", "grid", "http", "mail", "modbus", "moon", "mqtt", "notify", "ocpp", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook", "zone"]);
+  });
+});
+
+describe("renamed keys", () => {
+  test("old top-level interfaces says what to do", () => {
+    expect(() => validate({ interfaces: [], rules: [] } as never)).toThrow(/renamed to "knxInterfaces"/);
   });
 });
 
@@ -93,10 +99,10 @@ describe("examples/", () => {
 
 describe("without KNX", () => {
   const rule = (when: object, then: object[] = [{ action: "log", message: "x" }], iff?: object) => ({ name: "r", when, ...(iff && { if: iff }), then });
-  test("no interfaces: MQTT, schedules, webhooks etc. are fine", async () => {
+  test("no knxInterfaces: MQTT, schedules, webhooks etc. are fine", async () => {
     const cfg = await loadConfig(file("noknx.yaml", 'mqtt: { url: "mqtt://broker" }\nrules:\n  - name: r\n    when: { type: mqtt, topic: a/b }\n    then:\n      - { action: webhook, url: "https://example.com" }\n'));
-    expect(cfg.interfaces).toEqual([]);
-    expect(() => validate({ interfaces: [], rules: [rule({ type: "schedule", at: "10:00" })] } as never)).not.toThrow();
+    expect(cfg.knxInterfaces).toEqual([]);
+    expect(() => validate({ knxInterfaces: [], rules: [rule({ type: "schedule", at: "10:00" })] } as never)).not.toThrow();
   });
   test("KNX features say they need an interface", () => {
     const v = (r: object, extra: object = {}) => () => validate({ rules: [r], groupAddresses: { "1/1/1": { dpt: "1.001" } }, ...extra } as never);
@@ -106,6 +112,6 @@ describe("without KNX", () => {
     expect(v(rule({ type: "schedule", at: "10:00" }, undefined, { state: [{ ga: "1/1/1", value: true }] }))).toThrow(/if.state needs a KNX interface/);
     expect(v(rule({ type: "mqtt", topic: "m", increase: 100, since: { ga: "1/1/1" } }), { mqtt: { url: "mqtt://b" } })).toThrow(/since needs a KNX interface/);
     expect(v(rule({ type: "schedule", at: "10:00" }), { grid: { checks: [{ ga: "1/1/1", value: true }] } })).toThrow(/a ga check needs a KNX interface/);
-    expect(() => validate({ interfaces: {}, rules: [] } as never)).toThrow(/interfaces must be a list/);
+    expect(() => validate({ knxInterfaces: {}, rules: [] } as never)).toThrow(/knxInterfaces must be a list/);
   });
 });

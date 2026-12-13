@@ -161,7 +161,7 @@ describe("toYaml", () => {
 
   test("snippet is just the groupAddresses block", () => {
     const yaml = toYaml(p, { snippet: true });
-    expect(yaml).not.toContain("interfaces:");
+    expect(yaml).not.toContain("knxInterfaces:");
     expect(Object.keys(parseConfig(yaml).groupAddresses!)).toHaveLength(5);
   });
 });

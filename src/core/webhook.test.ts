@@ -89,7 +89,7 @@ describe("env substitution", () => {
   });
 
   test("validate: webhook url scheme, onFail actions are validated too", () => {
-    const cfg = (then: Action[]) => ({ interfaces: [{ name: "house", host: "h" }], rules: [{ name: "r", when: { type: "schedule" as const, at: "10:00" }, then }] });
+    const cfg = (then: Action[]) => ({ knxInterfaces: [{ name: "house", host: "h" }], rules: [{ name: "r", when: { type: "schedule" as const, at: "10:00" }, then }] });
     expect(() => validate(cfg([{ action: "webhook", url: "ftp://x" }]))).toThrow(/http/);
     const bad: Action = { action: "write", ga: "1/1/2", value: 1, dpt: "1.001", verify: { ga: "1/1/2", onFail: [{ action: "mqtt", topic: "x" }] } };
     expect(() => validate({ ...cfg([bad]), groupAddresses: { "1/1/2": { dpt: "1.001" } } })).toThrow(/onFail: mqtt action needs/);

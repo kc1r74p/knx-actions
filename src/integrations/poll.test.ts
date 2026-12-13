@@ -102,7 +102,7 @@ describe("Pollers", () => {
 });
 
 describe("validation", () => {
-  const cfg = (when: unknown): Config => ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then: [] }] }) as Config;
+  const cfg = (when: unknown): Config => ({ knxInterfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then: [] }] }) as Config;
   test("http trigger", () => {
     expect(() => validate(cfg({ type: "http", url: "https://api.example/x", every: "10m", path: "current.wind", above: 40 }))).not.toThrow();
     expect(() => validate(cfg({ type: "http", url: "ftp://x", every: "10m" }))).toThrow(/url must start/);

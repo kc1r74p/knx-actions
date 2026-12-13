@@ -24,7 +24,7 @@ Add `secure` to an interface. KNX/IP Secure runs over **`TunnelTCP`** (secure tu
 encrypted automatically, so rules see plain values as usual.
 
 ```yaml
-interfaces:
+knxInterfaces:
   # Secure tunnelling with the ETS keyring (recommended: also gives Data Secure keys)
   - name: house
     host: 192.168.1.11

@@ -14,7 +14,7 @@ circadian:                                              # {{circadian.kelvin}}, 
   maxKelvin: 5500
   sleep: { from: "22:30", to: "06:30", kelvin: 2000, brightness: 5 }
 
-interfaces:
+knxInterfaces:
   - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
 
 groupAddresses:

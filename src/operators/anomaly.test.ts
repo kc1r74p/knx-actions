@@ -229,7 +229,7 @@ describe("anomaly trigger and if.anomaly", () => {
   test("validation", () => {
     const cfg = (when: object, cond?: object, history: unknown = { record: [{ ga: "House power" }] }) =>
       ({
-        interfaces: [{ name: "h", host: "10.0.0.1" }],
+        knxInterfaces: [{ name: "h", host: "10.0.0.1" }],
         groupAddresses: gas,
         history,
         rules: [{ name: "r", when: { type: "anomaly", ...when }, ...(cond && { if: { anomaly: [cond] } }), then: [] }],

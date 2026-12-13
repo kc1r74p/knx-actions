@@ -222,7 +222,7 @@ describe("mail rules", () => {
   });
   test("validation", () => {
     const mail = { home: { user: "alerts@example.com", password: "p", imap: { host: "imap.example.com" } }, out: { user: "o@example.com", password: "p", smtp: { host: "smtp.example.com" } } };
-    const v = (when: object, extra: object = {}) => () => validate({ interfaces: [], mail, ...extra, rules: [{ name: "r", when, then: [{ action: "log", message: "x" }] }] } as never);
+    const v = (when: object, extra: object = {}) => () => validate({ knxInterfaces: [], mail, ...extra, rules: [{ name: "r", when, then: [{ action: "log", message: "x" }] }] } as never);
     expect(v({ type: "mail", subject: "parcel", from: "/@example\\.com$/", markSeen: true, moveTo: "Done" })).not.toThrow();
     expect(v({ type: "mail", subject: "/[unclosed/" })).toThrow(/mail subject is not a valid regex/);
     expect(v({ type: "mail", account: "out" })).toThrow(/has no imap section/);
@@ -241,7 +241,7 @@ describe("mail ca option", () => {
   const base = { mail: { home: { user: "a@example.com", password: "x", imap: { host: "imap.example.com" } } } };
   const errs = (mail: unknown): string[] => {
     try {
-      validate({ interfaces: [], rules: [], ...base, mail } as never);
+      validate({ knxInterfaces: [], rules: [], ...base, mail } as never);
       return [];
     } catch (e) {
       return (e as Error).message.split("\n").filter((l) => l.includes(".ca"));

@@ -306,7 +306,7 @@ describe("grid rules", () => {
 
 describe("validate grid", () => {
   const base = (grid: unknown, rule: Partial<Rule> = {}): Config => ({
-    interfaces: [{ name: "house", host: "1.2.3.4" }],
+    knxInterfaces: [{ name: "house", host: "1.2.3.4" }],
     groupAddresses: { "0/7/1": { dpt: "1.001" } },
     grid: grid as GridConfig,
     rules: [{ name: "r", when: { type: "grid", event: "down" }, then: [{ action: "log", message: "x" }], ...rule }],

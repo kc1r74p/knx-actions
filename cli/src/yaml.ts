@@ -62,7 +62,7 @@ export function toYaml(p: Project, o: YamlOptions = {}): string {
     "# timezone: Europe/Berlin",
     "# location: { latitude: 52.52, longitude: 13.405 }   # for sunrise/sunset triggers",
     "",
-    "interfaces:",
+    "knxInterfaces:",
     "  - name: house",
     `    host: ${o.interfaceHost ?? "192.168.1.10"}${o.interfaceHost ? "" : "   # TODO: IP or hostname of your KNX/IP interface"}`,
     "    protocol: TunnelUDP     # TunnelUDP | TunnelTCP | Multicast",

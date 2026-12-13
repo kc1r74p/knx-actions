@@ -69,7 +69,7 @@ describe("validation", () => {
     expect(checkTimeSpec("sunrise", false)).toMatch(/needs "location"/);
   });
   test("validate: sun times need location; location range", () => {
-    const cfg = { interfaces: [{ name: "h", host: "h" }], rules: [{ name: "r", when: { type: "schedule" as const, at: "sunset" }, then: [] }] };
+    const cfg = { knxInterfaces: [{ name: "h", host: "h" }], rules: [{ name: "r", when: { type: "schedule" as const, at: "sunset" }, then: [] }] };
     expect(() => validate(cfg)).toThrow(/needs "location"/);
     expect(() => validate({ ...cfg, location: berlin })).not.toThrow();
     expect(() => validate({ ...cfg, location: { latitude: 99, longitude: 0 } })).toThrow(/latitude/);

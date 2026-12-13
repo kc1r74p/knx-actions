@@ -31,13 +31,13 @@ const rule = (name: string, value = true, extra: Partial<Rule> = {}): Rule => ({
   then: [{ action: "write", ga: "1/1/2", value, dpt: "1.001" }],
   ...extra,
 });
-const config = (rules: Rule[], extra: Partial<Config> = {}): Config => ({ interfaces: [{ name: "house", host: "10.0.0.1" }], rules, ...extra });
+const config = (rules: Rule[], extra: Partial<Config> = {}): Config => ({ knxInterfaces: [{ name: "house", host: "10.0.0.1" }], rules, ...extra });
 
 describe("reload", () => {
-  test("restartNeeded lists only interfaces, mqtt, http", () => {
+  test("restartNeeded lists only knxInterfaces, mqtt, http", () => {
     const a = config([]);
     expect(restartNeeded(a, { ...a, rules: [rule("x")], dryRun: true })).toEqual([]);
-    expect(restartNeeded(a, { ...a, interfaces: [{ name: "house", host: "10.0.0.2" }], http: { port: 9 } })).toEqual(["interfaces", "http"]);
+    expect(restartNeeded(a, { ...a, knxInterfaces: [{ name: "house", host: "10.0.0.2" }], http: { port: 9 } })).toEqual(["knxInterfaces", "http"]);
   });
 
   test("unchanged rules keep their cooldown, changed ones start fresh", async () => {

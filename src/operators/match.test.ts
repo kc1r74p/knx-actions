@@ -27,7 +27,7 @@ describe("mqtt trigger path", () => {
 
   test("validation", () => {
     const cfg = (path: unknown) => ({
-      interfaces: [{ name: "h", host: "h" }],
+      knxInterfaces: [{ name: "h", host: "h" }],
       mqtt: { url: "mqtt://x" },
       rules: [{ name: "r", when: { type: "mqtt" as const, topic: "a", path: path as string }, then: [{ action: "log" as const, message: "x" }] }],
     });

@@ -120,7 +120,7 @@ describe("aircraft rules", () => {
 });
 
 describe("validation", () => {
-  const base = (extra: Partial<Config>, rules: unknown[] = []) => ({ interfaces: [{ name: "house", host: "10.0.0.1" }], rules, ...extra }) as Config;
+  const base = (extra: Partial<Config>, rules: unknown[] = []) => ({ knxInterfaces: [{ name: "house", host: "10.0.0.1" }], rules, ...extra }) as Config;
   const air = { aircraft: { url: "http://192.168.1.30/tar1090/data/aircraft.json", center: pad } };
   const rule = (when: object) => ({ name: "r", when, then: [{ action: "log", message: "x" }] });
   test("aircraft config", () => {

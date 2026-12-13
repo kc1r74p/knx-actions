@@ -165,14 +165,14 @@ describe("email action", () => {
   });
   test("validation", () => {
     const mail = { home: { user: "haus@example.com", password: "p", smtp: { host: "smtp.example.com" } }, other: { user: "o@example.com", imap: { host: "imap.example.com" } } };
-    const v = (then: object, extra: object = {}) => () => validate({ interfaces: [], mail, ...extra, rules: [{ name: "r", when: { type: "schedule", at: "10:00" }, then: [then] }] } as never);
+    const v = (then: object, extra: object = {}) => () => validate({ knxInterfaces: [], mail, ...extra, rules: [{ name: "r", when: { type: "schedule", at: "10:00" }, then: [then] }] } as never);
     expect(v({ action: "email", to: "a@example.org", subject: "s" })).not.toThrow();
     expect(v({ action: "email", to: "{{to}}", subject: "s" })).not.toThrow();
     expect(v({ action: "email", to: "not-an-address", subject: "s" })).toThrow(/not an address/);
     expect(v({ action: "email", to: "a@example.org" })).toThrow(/needs "subject"/);
     expect(v({ action: "email", account: "other", to: "a@example.org", subject: "s" })).toThrow(/has no smtp section/);
     expect(v({ action: "email", to: "a@example.org", subject: "s" }, { mail: undefined })).toThrow(/needs the top-level "mail"/);
-    expect(() => validate({ interfaces: [], mail: { x: { user: "u@example.com", password: "p", smtp: { host: "h", tls: "none" } } }, rules: [] } as never)).toThrow(/unencrypted/);
-    expect(() => validate({ interfaces: [], mail: { x: { user: "u", smtp: { host: "h" } } }, rules: [] } as never)).toThrow(/needs a sender/);
+    expect(() => validate({ knxInterfaces: [], mail: { x: { user: "u@example.com", password: "p", smtp: { host: "h", tls: "none" } } }, rules: [] } as never)).toThrow(/unencrypted/);
+    expect(() => validate({ knxInterfaces: [], mail: { x: { user: "u", smtp: { host: "h" } } }, rules: [] } as never)).toThrow(/needs a sender/);
   });
 });

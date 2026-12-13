@@ -93,7 +93,7 @@ export interface Shared {
 const j = (v: unknown) => JSON.stringify(v);
 
 /** Top-level fields a reload can't apply (the connections would have to be rebuilt): they need a restart. */
-export const RESTART_FIELDS = ["interfaces", "mqtt", "http", "updates"] as const;
+export const RESTART_FIELDS = ["knxInterfaces", "mqtt", "http", "updates"] as const;
 
 export function restartNeeded(before: Config, after: Config): string[] {
   const out: string[] = RESTART_FIELDS.filter((k) => j(before[k]) !== j(after[k]));
@@ -125,7 +125,7 @@ export function ownTracksTopics(cfg: Config): string[] {
 export function readOnConnectFor(cfg: Config): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   const add = (iface: string | undefined, ga: string) => {
-    const gas = (out[iface ?? cfg.interfaces[0]!.name] ??= []);
+    const gas = (out[iface ?? cfg.knxInterfaces[0]!.name] ??= []);
     if (!gas.includes(ga)) gas.push(ga);
   };
   for (const r of cfg.rules) {

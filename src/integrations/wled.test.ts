@@ -119,7 +119,7 @@ describe("errors", () => {
 
 describe("validation", () => {
   const cfg = (then: WledAction[]) => ({
-    interfaces: [{ name: "house", host: "h" }],
+    knxInterfaces: [{ name: "house", host: "h" }],
     rules: [{ name: "r", when: { type: "schedule" as const, at: "10:00" }, then }],
   });
   test("valid, including placeholders", () => {

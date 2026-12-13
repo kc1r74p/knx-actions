@@ -33,9 +33,9 @@ async function load(): Promise<{ cfg: Config; text: string }> {
 
 const first = await load();
 let lastText = first.text;
-const config = first.cfg; // interfaces, mqtt and http stay as loaded here (a change needs a restart)
-log.info(`loaded ${configPath}: ${config.interfaces.length} interface(s), ${config.rules.length} rule(s)`);
-if (!config.interfaces.length) log.info("no KNX interfaces configured: running without KNX (MQTT, HTTP, Modbus, schedules, ... only)");
+const config = first.cfg; // knxInterfaces, mqtt and http stay as loaded here (a change needs a restart)
+log.info(`loaded ${configPath}: ${config.knxInterfaces.length} interface(s), ${config.rules.length} rule(s)`);
+if (!config.knxInterfaces.length) log.info("no KNX interfaces configured: running without KNX (MQTT, HTTP, Modbus, schedules, ... only)");
 log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local time ${new Date().toString()}`);
 
 // hub/mqtt deliver events to the current runtime's engine; the engine acts through them (ctx)
@@ -165,7 +165,7 @@ const ticker = startScheduler((now) => void rt.engine.onTick(now));
 
 /**
  * Re-read the config and swap the runtime. An invalid file changes nothing (the error is logged); changes to
- * interfaces, mqtt or http are reported and wait for a restart. Reloads run one after another.
+ * knxInterfaces, mqtt or http are reported and wait for a restart. Reloads run one after another.
  */
 async function reload(why: string) {
   try {
@@ -174,7 +174,7 @@ async function reload(why: string) {
     lastText = text;
     const kept = restartNeeded(config, cfg);
     if (kept.length) log.warn(`config reload: changes to ${kept.join(", ")} need a restart; the running values stay in use`);
-    const next: Config = { ...cfg, interfaces: config.interfaces, mqtt: config.mqtt, http: config.http };
+    const next: Config = { ...cfg, knxInterfaces: config.knxInterfaces, mqtt: config.mqtt, http: config.http };
     // ocpp keeps the port it listens on; without the server (or after removing ocpp) the running state stays
     if (!!config.ocpp !== !!cfg.ocpp) next.ocpp = rt.config.ocpp;
     else if (cfg.ocpp) next.ocpp = { ...cfg.ocpp, port: config.ocpp!.port };
@@ -282,7 +282,7 @@ const mcpDeps: McpDeps = {
   rawConfig: () => lastText,
   engine: () => rt.engine,
   status: statusBody,
-  interfaces: () => config.interfaces.map((i) => i.name),
+  interfaces: () => config.knxInterfaces.map((i) => i.name),
   stateAt: (iface, ga) => hub.stateAt(iface, ga),
   simulateDeps,
 };

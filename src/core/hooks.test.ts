@@ -5,7 +5,7 @@ import { validate, type Config, type Rule } from "./config";
 import type { ActionContext } from "./actions";
 
 const TOKEN = "0123456789abcdef0123";
-const config = { interfaces: [], webhooks: { doorbell: { token: TOKEN }, intercom: { token: TOKEN, get: true } }, rules: [] } as unknown as Config;
+const config = { knxInterfaces: [], webhooks: { doorbell: { token: TOKEN }, intercom: { token: TOKEN, get: true } }, rules: [] } as unknown as Config;
 
 function call(path: string, init: RequestInit & { token?: string } = {}) {
   const fired: unknown[][] = [];
@@ -95,7 +95,7 @@ describe("webhook trigger", () => {
   });
 
   test("validation", () => {
-    const cfg = (rule: object, webhooks: object = { doorbell: { token: "${DOORBELL_TOKEN}-0123456789" } }) => ({ interfaces: [], webhooks, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
+    const cfg = (rule: object, webhooks: object = { doorbell: { token: "${DOORBELL_TOKEN}-0123456789" } }) => ({ knxInterfaces: [], webhooks, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ when: { type: "webhook", hook: "doorbell", path: "state", value: "ring" } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "webhook", hook: "garage" } }))).toThrow(/unknown hook "garage"/);
     expect(() => validate(cfg({ when: { type: "webhook", hook: "doorbell", query: "event", value: "call" } }, { doorbell: { token: TOKEN, get: true } }))).not.toThrow();
@@ -104,6 +104,6 @@ describe("webhook trigger", () => {
     expect(() => validate(cfg({ when: { type: "schedule", at: "07:00" } }, { doorbell: { token: TOKEN, get: "yes" } }))).toThrow(/get must be true or false/);
     expect(() => validate(cfg({ when: { type: "schedule", at: "07:00" } }, { doorbell: { token: "short" } }))).toThrow(/at least 16 characters/);
     expect(() => validate(cfg({ when: { type: "schedule", at: "07:00" } }, { "front door": { token: TOKEN } }))).toThrow(/part of the URL/);
-    expect(() => validate({ interfaces: [], rules: [{ name: "r", when: { type: "webhook", hook: "x" }, then: [] }] } as unknown as Config)).toThrow(/needs the top-level "webhooks"/);
+    expect(() => validate({ knxInterfaces: [], rules: [{ name: "r", when: { type: "webhook", hook: "x" }, then: [] }] } as unknown as Config)).toThrow(/needs the top-level "webhooks"/);
   });
 });

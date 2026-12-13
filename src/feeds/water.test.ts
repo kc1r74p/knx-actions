@@ -34,7 +34,7 @@ describe("water gauges", () => {
 
   test("validation", () => {
     const water = { gauges: { rhine: { source: "pegelonline", station: "KÖLN" } } };
-    const cfg = (rule: object, w: object = water) => ({ interfaces: [], water: w, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
+    const cfg = (rule: object, w: object = water) => ({ knxInterfaces: [], water: w, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ when: { type: "water", gauge: "rhine", above: 700, for: "1h" }, if: { water: [{ gauge: "rhine", field: "trend", value: 1 }] } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "water", gauge: "elbe", above: 700 } }))).toThrow(/unknown gauge "elbe"/);
     expect(() => validate(cfg({ when: { type: "schedule", at: "07:00" } }, { gauges: { x: { source: "noaa", station: "1" } } }))).toThrow(/pegelonline, ea or usgs/);

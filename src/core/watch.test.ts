@@ -22,7 +22,7 @@ function setup(rules: Rule[]) {
   return { engine: new RuleEngine(rules, ctx), out };
 }
 const say = (text: string) => [{ action: "write" as const, ga: "0/0/1", value: text, dpt: "16.001" }];
-const knx = (rules: unknown[], extra: object = {}): Config => ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules, ...extra }) as Config;
+const knx = (rules: unknown[], extra: object = {}): Config => ({ knxInterfaces: [{ name: "house", host: "1.2.3.4" }], rules, ...extra }) as Config;
 
 describe("silent", () => {
   test("fires once after the source went quiet, back fires on the next telegram", async () => {
@@ -61,7 +61,7 @@ describe("silent", () => {
     expect(() => validate(knx([{ name: "r", when: { type: "silent", after: "1h" }, then: [] }]))).toThrow(/needs ga or topic/);
     expect(() => validate(knx([{ name: "r", when: { type: "silent", ga: "2/1/1", after: "30s" }, then: [] }]))).toThrow(/at least 1m/);
     expect(() => validate(knx([{ name: "r", when: { type: "silent", topic: "a/b", after: "1h" }, then: [] }]))).toThrow(/needs the top-level "mqtt"/);
-    expect(() => validate({ interfaces: [], rules: [{ name: "r", when: { type: "silent", ga: "2/1/1", after: "1h" }, then: [] }] } as unknown as Config)).toThrow(/needs a KNX interface/);
+    expect(() => validate({ knxInterfaces: [], rules: [{ name: "r", when: { type: "silent", ga: "2/1/1", after: "1h" }, then: [] }] } as unknown as Config)).toThrow(/needs a KNX interface/);
     const cfg = knx([{ name: "r", when: { type: "silent", topic: "a/b", after: "1h" }, then: [] }], { mqtt: { url: "mqtt://b" } });
     expect(mqttTopics(cfg)).toEqual(["a/b"]);
   });

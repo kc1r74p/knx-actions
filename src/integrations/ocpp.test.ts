@@ -390,7 +390,7 @@ describe("ocpp rules", () => {
 });
 
 describe("ocpp config", () => {
-  const base = (extra: Partial<Config> = {}, rules: Rule[] = []): Config => ({ interfaces: [], ocpp: cfg(), rules, ...extra }) as Config;
+  const base = (extra: Partial<Config> = {}, rules: Rule[] = []): Config => ({ knxInterfaces: [], ocpp: cfg(), rules, ...extra }) as Config;
   const errs = (c: Config) => {
     try {
       validate(c);
@@ -435,7 +435,7 @@ describe("ocpp config", () => {
     expect(act({ command: "unlock", connector: 0 })).toMatch(/unlock needs a connector >= 1/);
     expect(act({ command: "clear", limit: 0 })).toMatch(/limit only goes with command limit/);
     expect(act({ command: "limit", limit: 6, phases: 2 })).toMatch(/phases must be 1 or 3/);
-    expect(errs({ interfaces: [], rules: r({ type: "schedule", every: "1m" }, [{ action: "ocpp", charger: "garage", command: "stop" }]) } as Config)).toMatch(/needs the top-level "ocpp"/);
+    expect(errs({ knxInterfaces: [], rules: r({ type: "schedule", every: "1m" }, [{ action: "ocpp", charger: "garage", command: "stop" }]) } as Config)).toMatch(/needs the top-level "ocpp"/);
   });
 
   test("restart needed for the port only; chargers reload", () => {

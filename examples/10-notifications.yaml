@@ -9,7 +9,7 @@
 timezone: Europe/Berlin
 location: { latitude: 52.52, longitude: 13.405 }
 
-interfaces:
+knxInterfaces:
   - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
 
 notify:

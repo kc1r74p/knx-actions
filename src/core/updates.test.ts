@@ -68,7 +68,7 @@ describe("UpdateCheck", () => {
   });
 
   test("validation", () => {
-    const cfg = (updates: unknown) => ({ interfaces: [], updates, rules: [] }) as unknown as Config;
+    const cfg = (updates: unknown) => ({ knxInterfaces: [], updates, rules: [] }) as unknown as Config;
     expect(() => validate(cfg({ check: false }))).not.toThrow();
     expect(() => validate(cfg({ every: "12h" }))).not.toThrow();
     expect(() => validate(cfg({ check: "no" }))).toThrow(/updates.check must be true or false/);

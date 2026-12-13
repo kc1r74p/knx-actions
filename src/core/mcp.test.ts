@@ -7,7 +7,7 @@ import type { ActionContext } from "./actions";
 const TOKEN = "0123456789abcdef0123";
 const RAW = `
 mcp: { token: "\${MCP_TOKEN}" }
-interfaces: [{ name: house, host: 10.0.0.2 }]
+knxInterfaces: [{ name: house, host: 10.0.0.2 }]
 groupAddresses:
   1/1/1: { name: Hallway button, dpt: "1.001" }
   1/1/2: { name: Hallway light, dpt: "1.001" }

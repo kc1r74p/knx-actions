@@ -103,7 +103,7 @@ describe("weather rules", () => {
 
 describe("validation", () => {
   const base = (extra: Partial<Config>, rules: unknown[] = []) =>
-    ({ interfaces: [{ name: "house", host: "10.0.0.1" }], location: { latitude: 48, longitude: 11 }, rules, ...extra }) as Config;
+    ({ knxInterfaces: [{ name: "house", host: "10.0.0.1" }], location: { latitude: 48, longitude: 11 }, rules, ...extra }) as Config;
   const rule = (when: object, iff?: object) => ({ name: "r", when, ...(iff && { if: iff }), then: [{ action: "log", message: "x" }] });
   test("weather config", () => {
     expect(() => validate(base({ weather: { pv: { kwp: 9.8 } } }))).not.toThrow();

@@ -32,7 +32,7 @@ http:
 # values, rules and their trace, and to check and simulate draft rules. Off without this section.
 # mcp:
 #   token: "${MCP_TOKEN}"   # bearer token, at least 16 characters (openssl rand -hex 32)
-# The file is watched: saved changes apply within a second (interfaces, mqtt and http need a restart).
+# The file is watched: saved changes apply within a second (knxInterfaces, mqtt and http need a restart).
 
 # Ignored by the server: a place to define reusable values with YAML anchors.
 vars:
@@ -46,7 +46,7 @@ vars:
 # the main line or is an IP router: couplers only pass the group addresses in their filter tables, so an interface
 # on an indoor line misses outdoor GAs that no device on its own line uses. docs/operations.md: "Lines, couplers and more than
 # one interface".
-interfaces:
+knxInterfaces:
   - name: house
     host: 192.168.1.10                        # IP or hostname of the KNX/IP interface
     port: 3671

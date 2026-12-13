@@ -229,7 +229,7 @@ describe("warnings", () => {
 });
 
 describe("validation", () => {
-  const base = (extra: Partial<Config>, rules: unknown[] = []) => ({ interfaces: [{ name: "house", host: "10.0.0.1" }], location: berlin, rules, ...extra }) as Config;
+  const base = (extra: Partial<Config>, rules: unknown[] = []) => ({ knxInterfaces: [{ name: "house", host: "10.0.0.1" }], location: berlin, rules, ...extra }) as Config;
   const rule = (when: object, then: unknown[] = [{ action: "log", message: "x" }], iff?: object) => ({ name: "r", when, ...(iff && { if: iff }), then });
   test("new feeds", () => {
     expect(() => validate(base({ renewables: { country: "de" }, space: {}, earthquakes: {}, warnings: { sources: [{ source: "dwd" }, { source: "nina", region: "091620000000" }, { source: "meteoalarm", country: "austria", area: "Wien" }, { source: "nws" }] } }))).not.toThrow();

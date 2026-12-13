@@ -122,7 +122,7 @@ describe("sleep with own values and cct", () => {
   test("validate", () => {
     const e = (sleep: unknown) => {
       try {
-        validate({ interfaces: [], location: berlin, circadian: { sleep }, rules: [] } as never);
+        validate({ knxInterfaces: [], location: berlin, circadian: { sleep }, rules: [] } as never);
         return "";
       } catch (x) {
         return (x as Error).message;
@@ -138,7 +138,7 @@ describe("sleep with own values and cct", () => {
 
 describe("validate circadian", () => {
   const base = (extra: Partial<Config>): Config =>
-    ({ interfaces: [], rules: [{ name: "r", when: { type: "schedule", every: "5m" }, then: [{ action: "log", message: "{{circadian.kelvin}} K" }] }], ...extra }) as Config;
+    ({ knxInterfaces: [], rules: [{ name: "r", when: { type: "schedule", every: "5m" }, then: [{ action: "log", message: "{{circadian.kelvin}} K" }] }], ...extra }) as Config;
   const errors = (c: Config) => {
     try {
       validate(c);

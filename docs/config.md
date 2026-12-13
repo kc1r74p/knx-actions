@@ -24,7 +24,7 @@ docker run --rm -v ./config:/config ghcr.io/kc1r74p/knx-actions bun src/core/che
 ```yaml
 timezone: Europe/Berlin
 
-interfaces:
+knxInterfaces:
   - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
 
 groupAddresses:
@@ -98,7 +98,7 @@ and `rise`/`drop` ([counters, durations, rates](triggers.md#energy-counters-and-
 
 ## Without KNX
 
-`interfaces` is optional. Leave it out (or empty) and knx-actions runs as a small rule engine for everything
+`knxInterfaces` is optional. Leave it out (or empty) and knx-actions runs as a small rule engine for everything
 else: MQTT, HTTP polls, webhooks, Modbus, WLED, Hue, Wake-on-LAN, schedules, presence, grid, prices,
 weather, reachability and aircraft. No KNX connection is opened, and nothing waits for one.
 
@@ -114,7 +114,7 @@ rules:
 ```
 
 The config check refuses everything that needs the bus and says so: `telegram` triggers, `write`/`read`
-actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `interfaces` entry plus a restart.
+actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `knxInterfaces` entry plus a restart.
 
 ## YAML tips
 
@@ -139,7 +139,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `timezone` | IANA zone (e.g. `Europe/Berlin`) for schedules and `between`. Optional; falls back to `TZ` env, then system zone. |
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `circadian` | Optional: `minKelvin` (`2200`), `maxKelvin` (`5500`), `minBrightness` (`20` %), `maxBrightness` (`100` %), `sleep` (`[from, to]` or `{ from, to, kelvin?, brightness? }`, [times](triggers.md#times)). Needs `location`. See [Circadian light](triggers.md#circadian-light). |
-| `interfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](integrations.md#knx-secure)). See [Proxies](operations.md#proxies-port-forwards-and-tunnels). |
+| `knxInterfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](integrations.md#knx-secure)). See [Proxies](operations.md#proxies-port-forwards-and-tunnels). |
 | `groupAddresses` | GA → `dpt` (+ `name`). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](../README.md#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](operations.md#dry-run-and-trace). |
 | `mcp` | `{ token }`: serves read-only tools for AI assistants at `POST /mcp`; off without it. See [AI assistants (MCP)](operations.md#ai-assistants-mcp). |

@@ -208,7 +208,7 @@ describe("notify trigger", () => {
 describe("notify config", () => {
   const base = (extra: Partial<Config> = {}, then: Action[] = []): Config =>
     ({
-      interfaces: [],
+      knxInterfaces: [],
       notify: { targets: { phone: { ntfy: { topic: "alerts_x1" } }, po: { pushover: { token: "a", user: "u" } } } },
       rules: [{ name: "leak", when: { type: "webhook", hook: "h" }, then }],
       webhooks: { h: { token: "0123456789abcdef" } },

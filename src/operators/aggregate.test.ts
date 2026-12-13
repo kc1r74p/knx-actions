@@ -54,7 +54,7 @@ describe("aggregate", () => {
 
   test("validation; aggregate GAs are read on connect", () => {
     const gas = Object.fromEntries([...rooms, ...rain].map((g) => [g, { dpt: g.startsWith("8") ? "1.005" : "9.001" }]));
-    const cfg = (rule: object) => ({ interfaces: [{ name: "house", host: "1.2.3.4" }], groupAddresses: gas, rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, then: [], ...rule }] }) as unknown as Config;
+    const cfg = (rule: object) => ({ knxInterfaces: [{ name: "house", host: "1.2.3.4" }], groupAddresses: gas, rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, then: [], ...rule }] }) as unknown as Config;
     const ok = cfg({ when: { type: "aggregate", gas: rain, fn: "count", above: 1, for: "1m" }, if: { aggregate: [{ gas: rooms, fn: "min", below: 18 }] } });
     expect(() => validate(ok)).not.toThrow();
     expect(readOnConnectFor(ok)).toEqual({ house: [...rooms, ...rain] });

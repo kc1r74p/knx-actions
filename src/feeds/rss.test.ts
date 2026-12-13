@@ -72,11 +72,11 @@ describe("rss feed and trigger", () => {
   });
 
   test("validation", () => {
-    const cfg = (rule: object, rss: object = { news: { url: "https://example.org/feed" } }) => ({ interfaces: [], rss, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
+    const cfg = (rule: object, rss: object = { news: { url: "https://example.org/feed" } }) => ({ knxInterfaces: [], rss, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ when: { type: "rss", feed: "news", match: "outage" } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "rss", feed: "blog" } }))).toThrow(/unknown feed "blog"/);
     expect(() => validate(cfg({ when: { type: "schedule", at: "07:00" } }, { news: { url: "ftp://x" } }))).toThrow(/http\(s\) URL/);
     expect(() => validate(cfg({ when: { type: "schedule", at: "07:00" } }, { news: { url: "https://x", every: "1m" } }))).toThrow(/at least 5m/);
-    expect(() => validate({ interfaces: [], rules: [{ name: "r", when: { type: "rss", feed: "news" }, then: [] }] } as unknown as Config)).toThrow(/needs the top-level "rss"/);
+    expect(() => validate({ knxInterfaces: [], rules: [{ name: "r", when: { type: "rss", feed: "news" }, then: [] }] } as unknown as Config)).toThrow(/needs the top-level "rss"/);
   });
 });
