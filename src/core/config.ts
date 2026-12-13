@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../operators/sun";
+import { CIRCADIAN_DEFAULTS, usesCircadian, type CircadianSettings } from "../operators/circadian";
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
 import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
 import { HISTORY_STATS, historyKey, resolveGa, type HistoryCondition, type HistorySource } from "../operators/history";
@@ -721,6 +722,7 @@ export interface WledAction {
   brightness?: number | string; // 0..100 %, maps to bri 0..255 (fits KNX DPT 5.001)
   preset?: number | string; // ps
   color?: string | [number, number, number]; // "#rrggbb" or [r,g,b], primary color of the segment
+  cct?: number | string; // white spectrum 0 (warm) .. 255 (cold) -> seg cct (fits {{circadian.cct}})
   effect?: number | string; // fx id
   segment?: number | string; // segment id, default: WLED's main segment
   transition?: string | number; // "2s" or seconds (0.5) -> tt
@@ -1077,6 +1079,8 @@ export interface Config {
   timezone?: string;
   /** Needed for sunrise/sunset/dawn/dusk times. */
   location?: Location;
+  /** Circadian light: settings for the {{circadian.*}} placeholders (needs location). Defaults apply without it. */
+  circadian?: CircadianSettings;
   http?: { port?: number };
   /** MCP endpoint (POST /mcp) for AI assistants, read-only; on when a token is set. */
   mcp?: McpConfig;
@@ -1146,13 +1150,46 @@ function checkSecure(i: InterfaceConfig, err: (m: string) => void) {
   }
 }
 
+function checkCircadian(cfg: Config, err: (m: string) => void) {
+  const c = cfg.circadian;
+  if (!c || typeof c !== "object" || Array.isArray(c)) return err("must be a mapping (minKelvin, maxKelvin, minBrightness, maxBrightness, sleep)");
+  if (!cfg.location) err("needs location: { latitude, longitude }");
+  const num = (k: keyof typeof CIRCADIAN_DEFAULTS, lo: number, hi: number, unit: string) => {
+    const v = c[k];
+    if (v !== undefined && !(typeof v === "number" && v >= lo && v <= hi)) err(`${k} must be a number ${lo}-${hi}${unit}`);
+  };
+  num("minKelvin", 1000, 10000, " K");
+  num("maxKelvin", 1000, 10000, " K");
+  num("minBrightness", 0, 100, " %");
+  num("maxBrightness", 0, 100, " %");
+  const v = { ...CIRCADIAN_DEFAULTS, ...c };
+  if (v.minKelvin > v.maxKelvin) err(`minKelvin (${v.minKelvin}) is above maxKelvin (${v.maxKelvin})`);
+  if (v.minBrightness > v.maxBrightness) err(`minBrightness (${v.minBrightness}) is above maxBrightness (${v.maxBrightness})`);
+  if (c.sleep !== undefined) {
+    const sl = c.sleep as unknown;
+    const obj = typeof sl === "object" && sl !== null && !Array.isArray(sl);
+    if (obj) {
+      const o = sl as Record<string, unknown>;
+      for (const k of Object.keys(o)) if (!["from", "to", "kelvin", "brightness"].includes(k)) err(`sleep: unknown field "${k}" (from, to, kelvin, brightness)`);
+      if (o.kelvin !== undefined && !(typeof o.kelvin === "number" && o.kelvin >= 1000 && o.kelvin <= 10000)) err("sleep.kelvin must be a number 1000-10000 K");
+      if (o.brightness !== undefined && !(typeof o.brightness === "number" && o.brightness >= 0 && o.brightness <= 100)) err("sleep.brightness must be a number 0-100 %");
+    }
+    const times = obj ? [(sl as Record<string, unknown>).from, (sl as Record<string, unknown>).to] : sl;
+    if (!Array.isArray(times) || times.length !== 2 || times.some((t) => t === undefined)) err('sleep must be { from, to } or [from, to], e.g. ["22:30", "06:30"]');
+    else for (const t of times) {
+      const e = checkTimeSpec(t, !!cfg.location);
+      if (e) err(`sleep: ${e}`);
+    }
+  }
+}
+
 const isPlaceholder = (v: unknown) => typeof v === "string" && /\{\{.+\}\}/.test(v);
 
 function checkWled(a: WledAction, err: (m: string) => void) {
   if (typeof a.host !== "string" || !a.host.trim()) err('wled action needs "host" (e.g. "192.168.1.50")');
   else if (!isPlaceholder(a.host) && /\s/.test(a.host)) err(`wled host "${a.host}" must not contain spaces`);
   if (a.timeout !== undefined && !parseDuration(a.timeout)) err('wled timeout must be a duration like "5s"');
-  const fields = ["on", "brightness", "preset", "color", "effect", "transition", "state"] as const;
+  const fields = ["on", "brightness", "preset", "color", "cct", "effect", "transition", "state"] as const;
   if (!fields.some((f) => a[f] !== undefined)) err(`wled action needs at least one of: ${fields.join(", ")}`);
   // literal values are checked now; {{placeholders}} are checked when the action runs
   const lit = (v: unknown) => v !== undefined && !isPlaceholder(v);
@@ -1161,6 +1198,7 @@ function checkWled(a: WledAction, err: (m: string) => void) {
     err("wled brightness must be 0-100 (%)");
   for (const f of ["preset", "effect", "segment"] as const)
     if (lit(a[f]) && !(Number.isInteger(a[f]) && (a[f] as number) >= 0)) err(`wled ${f} must be an integer >= 0`);
+  if (lit(a.cct) && !(Number.isInteger(a.cct) && (a.cct as number) >= 0 && (a.cct as number) <= 255)) err("wled cct must be an integer 0-255 (warm to cold)");
   if (lit(a.color) && !(typeof a.color === "string" ? /^#?[0-9a-f]{6}$/i.test(a.color) : Array.isArray(a.color) && a.color.length === 3 && a.color.every((x) => Number.isInteger(x) && x >= 0 && x <= 255)))
     err('wled color must be "#rrggbb" or [r,g,b] with 0-255');
   if (lit(a.transition) && !(typeof a.transition === "number" ? a.transition >= 0 : parseDuration(a.transition as string) !== null))
@@ -1431,6 +1469,9 @@ export function validate(cfg: Config): Config {
     if (typeof lat !== "number" || lat < -90 || lat > 90) errs.push("location.latitude must be a number between -90 and 90");
     if (typeof lng !== "number" || lng < -180 || lng > 180) errs.push("location.longitude must be a number between -180 and 180");
   }
+  if (cfg.circadian !== undefined) checkCircadian(cfg, (m) => errs.push(`circadian: ${m}`));
+  else if (!cfg.location && (cfg.rules ?? []).some((r) => usesCircadian(r?.then)))
+    errs.push("{{circadian.*}} placeholders need location: { latitude, longitude }");
   if (cfg.mcp !== undefined) {
     if (!cfg.mcp || typeof cfg.mcp !== "object" || Array.isArray(cfg.mcp)) errs.push("mcp must be a mapping with token");
     else {
