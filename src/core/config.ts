@@ -1,10 +1,13 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../operators/sun";
 import { CIRCADIAN_DEFAULTS, usesCircadian, type CircadianSettings } from "../operators/circadian";
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
 import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
+import { HISTORY_STATS, historyKey, resolveGa, type HistoryCondition, type HistorySource } from "../operators/history";
+import { ANOMALY_DEFAULTS, ANOMALY_DIRECTIONS, anomalySamples, type AnomalySpec } from "../operators/anomaly";
 import { isMac } from "../integrations/wol";
+import { parseAddress, recipients } from "../integrations/mail";
 import { FAMILIES, isWritable, parsePoint, pointNames, writableNames } from "../integrations/sunspec";
 import { regionNames, type GridLimits, type Region } from "../monitors/gridlimits";
 import { AIR_FIELDS, WEATHER_FIELDS } from "../feeds/weather";
@@ -12,6 +15,7 @@ import { SPACE_FIELDS } from "../feeds/space";
 import { SEVERITIES, type Severity } from "../feeds/warnings";
 import { parseTarget } from "../monitors/reachability";
 import { parseDistance } from "../feeds/aircraft";
+import { patternError } from "../operators/match";
 import { DEFS, ROOT, type KeyNode } from "./config-keys";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
@@ -405,6 +409,13 @@ export interface LimitTrigger {
   event?: "start" | "end" | "change"; // default start
 }
 
+/** An appliance (top-level `appliances`) started, is done, or was reset (emptied, switched off). */
+export interface ApplianceTrigger {
+  type: "appliance";
+  appliance: string; // name in appliances
+  event?: "start" | "done" | "reset"; // default done
+}
+
 /** An aggregate over several GAs (min, max, avg, sum, count) changes / enters a range; checked on each of their telegrams. */
 export interface AggregateTrigger extends AggregateSpec {
   type: "aggregate";
@@ -421,10 +432,62 @@ export interface OnvifTrigger {
   event?: "start" | "end"; // default start
 }
 
+/** A new message in a mailbox of a mail account (top-level `mail`, imap); the first connect is the baseline. */
+export interface MailTrigger {
+  type: "mail";
+  account?: string; // name in mail; may be left out when only one account has imap
+  mailbox?: string; // default INBOX
+  from?: string; // text in the sender ("Name <address>"), case-insensitive, or a /regex/
+  subject?: string; // text or /regex/
+  body?: string; // text or /regex/ in the decoded text (first 16 KB)
+  markSeen?: boolean; // mark the message as read after the rule fired; default false
+  moveTo?: string; // move the message to this folder after the rule fired, e.g. "Archive"
+}
+
+/**
+ * OwnTracks (presence.owntracks): a person enters or leaves a zone (from the zones in the config, or a region
+ * defined in the app), or their distance from home enters a range (edge, like value triggers).
+ */
+export interface ZoneTrigger {
+  type: "zone";
+  person?: string; // default: anyone
+  zone?: string; // with event
+  event?: "enter" | "leave"; // default enter
+  distance?: { above?: number; below?: number }; // m from home, instead of zone
+}
+
+/** A phone call on a FRITZ!Box (top-level callMonitor): ring (incoming), call (outgoing), connect, disconnect. */
+export interface CallTrigger {
+  type: "call";
+  event?: CallEventName; // default ring
+  from?: string | string[]; // caller number(s); "0171*" = prefix, "anonymous" = hidden number
+  to?: string | string[]; // called number(s), same syntax
+  answered?: boolean; // disconnect only: was the call connected (false = missed call)
+}
+
+export const CALL_EVENTS = ["ring", "call", "connect", "disconnect"] as const;
+export type CallEventName = (typeof CALL_EVENTS)[number];
+
+/**
+ * A recorded value (top-level history) is far from its usual value at this hour of the day, learned from the
+ * history: start once it lasted `for`, end when it is back to normal. Checked every minute.
+ */
+export interface AnomalyTrigger extends AnomalySpec {
+  type: "anomaly";
+  for?: string; // the anomaly must last this long (checked each minute)
+  event?: "start" | "end"; // default start
+  immediate?: boolean; // an anomaly already going on at the first check (start/reload) fires right away (default: baseline)
+}
+
 export const ONVIF_DETECTS = ["any", "motion", "person", "vehicle", "animal", "face", "package", "visitor", "line", "intrusion", "tamper", "input"] as const;
 export type OnvifDetect = (typeof ONVIF_DETECTS)[number];
 
 export type Trigger =
+  | ZoneTrigger
+  | CallTrigger
+  | AnomalyTrigger
+  | ApplianceTrigger
+  | MailTrigger
   | OnvifTrigger
   | WebhookTrigger
   | RssTrigger
@@ -480,6 +543,8 @@ export interface Conditions {
   state?: StateCondition[];
   home?: string[]; // presence: at least one of these people is home
   away?: string[]; // presence: all of these people are away
+  zone?: Record<string, string | string[]>; // OwnTracks: person -> zone(s) they are in now (any of them)
+  distance?: Record<string, { above?: number; below?: number }>; // OwnTracks: person -> m from home
   grid?: "up" | "unstable" | "down"; // state of the grid monitor
   price?: { below?: number; above?: number }; // current electricity price (top-level `prices`)
   weather?: WeatherCondition[]; // values from the weather feed (top-level `weather`)
@@ -497,10 +562,13 @@ export interface Conditions {
   holiday?: boolean; // today is a public holiday (top-level `holidays`)
   schoolHoliday?: boolean; // today is in the school holidays (holidays.school)
   limited?: boolean; // the grid operator's power limit is active (top-level `powerLimit`)
+  appliance?: Record<string, ApplianceState | ApplianceState[]>; // { washer: running } or { dryer: [running, done] }
   variable?: Record<string, string | number | boolean | { above?: number; below?: number }>; // { mode: away, guests: false }
   aggregate?: AggregateSpec[]; // e.g. { gas: [...], fn: min, below: 18 }; count + match: n of them have that value
   fired?: { rule: string; within: string }; // that rule fired within the last `within` (use not: for "didn't")
   seen?: SeenCondition[]; // each: a telegram / MQTT message (with that value) came within `within`
+  history?: HistoryCondition[]; // recorded values (top-level history): { ga: 1/2/3, window: 24h, stat: avg, above: 21 }
+  anomaly?: AnomalySpec[]; // each: that recorded value is unusual now, like the anomaly trigger (without for)
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
   not?: Conditions; // this block does not hold (as a whole)
 }
@@ -611,8 +679,18 @@ export type Action =
   | ({ action: "modbus"; value: unknown; verify?: boolean | ModbusVerify } & ModbusSource) // register, or a writable sunspec point
   | { action: "rule"; rule: string; enabled: boolean | string } // pause (false) / resume (true) a rule until restart; may be a {{placeholder}}
   | { action: "set"; variable: string; value: unknown } // set a variable (top-level `variables`); value may be a {{placeholder}}
+  | EmailAction
   | WledAction
   | HueAction;
+
+/** Send an email through a mail account's smtp server (top-level `mail`). Fields may hold {{placeholders}}. */
+export interface EmailAction {
+  action: "email";
+  account?: string; // name in mail; may be left out when only one account has smtp
+  to: string | string[]; // "a@example.com", "Name <a@example.com>", a list, or comma-separated
+  subject: string;
+  body?: string; // plain text
+}
 
 /**
  * Philips Hue via the bridge's local v2 API. Target: light, room or zone (name or id), or a scene
@@ -694,13 +772,57 @@ export function parseDuration(s: string): number | null {
 }
 
 /**
- * Who is home, from the kernel's ARP table (Linux, host networking): a person is home while any of
- * their devices answered within `awayAfter`.
+ * Who is home: a person is home while any of their devices was seen within `awayAfter`. Seen by the kernel's ARP
+ * table (Linux, host networking) and/or by routers that list their connected devices.
  */
 export interface PresenceConfig {
-  every?: string; // probe interval, default "15s"
+  every?: string; // ARP probe interval, default "15s"
   awayAfter?: string; // default "10m"
-  people: Record<string, string[]>; // name -> MACs of the devices they carry (phones, watches, ...)
+  arp?: boolean; // ARP probing; default true without routers, false with
+  routers?: Record<string, RouterConfig>;
+  owntracks?: OwnTracksConfig;
+  people: Record<string, string[]>; // name -> devices they carry (phones, watches, ...): MACs, or hostnames as the router reports them; [] with owntracks only
+}
+
+/**
+ * OwnTracks (presence.owntracks): the app reports the phone's location over MQTT (owntracks/<user>/<device>) or
+ * HTTP (POST /owntracks). Inside the home zone counts as home, leaving it as away at once; zone triggers and
+ * if.zone / if.distance use the zones.
+ */
+export interface OwnTracksConfig {
+  users: Record<string, string>; // OwnTracks user ("anna") or user/device ("anna/phone") -> person in presence.people
+  topic?: string; // MQTT base topic, default "owntracks" (used when top-level mqtt is set)
+  http?: Record<string, string>; // HTTP mode: user -> password (Basic auth) for POST /owntracks; use ${VAR}
+  maxAccuracy?: number; // m, default 200: fixes less accurate than this are ignored
+  keepFor?: string; // a fix inside home counts this long without a newer message, default "1d"
+  zones?: Record<string, OwnTracksZone>; // "home" is always there (default: location, radius 100)
+  distance?: boolean; // /status shows distance from home, age, battery and accuracy of the last fix; default false (privacy)
+  coordinates?: boolean; // /status shows latitude/longitude of the last fix; default false (privacy)
+}
+
+/** A circle; home defaults to the top-level location. */
+export interface OwnTracksZone {
+  latitude?: number;
+  longitude?: number;
+  radius?: number; // m, default 100
+}
+
+export const ROUTER_TYPES = ["fritzbox", "glinet", "unifi", "openwrt", "pfsense", "opnsense"] as const;
+export type RouterType = (typeof ROUTER_TYPES)[number];
+
+/** A router, access point or firewall that lists the devices connected to it (presence.routers). */
+export interface RouterConfig {
+  type: RouterType;
+  host: string; // IP or hostname, or a URL with scheme and port ("https://192.168.178.1:49443")
+  user?: string; // fritzbox, glinet (root), unifi without apiKey, openwrt (root)
+  password?: string; // use ${VAR}
+  apiKey?: string; // unifi (Integration API), pfsense (pfREST), opnsense (key)
+  apiSecret?: string; // opnsense (secret)
+  site?: string; // unifi: site name or internal reference, default "default"
+  every?: string; // poll interval, default "30s", at least "10s"
+  keepFor?: string; // while the router fails, its last list still counts this long; default "5m"
+  leases?: boolean; // openwrt: also count devices with a DHCP lease (wired ones), default false
+  onFail?: "away" | "home"; // after keepFor: devices age out (away, default) or everyone counts as home
 }
 
 /** Day-ahead electricity prices, fetched every `every`. */
@@ -820,6 +942,50 @@ export interface OnvifConfig {
   path?: string; // device service, default "/onvif/device_service"
 }
 
+/** Why a `ca` file can't be used (null = fine): must be a readable PEM file with a certificate. */
+export function caFileError(path: unknown): string | null {
+  if (typeof path !== "string" || !path.trim()) return "must be the path of a PEM file";
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    return `file "${path}" can't be read (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`;
+  }
+  return text.includes("-----BEGIN CERTIFICATE-----") ? null : `file "${path}" has no PEM certificate (-----BEGIN CERTIFICATE-----)`;
+}
+
+/** A mail server (smtp or imap section of a mail account). */
+export interface MailServerConfig {
+  host: string;
+  port?: number; // smtp: 465 (implicit) / 587 (starttls) / 25 (none); imap: 993 / 143
+  tls?: "implicit" | "starttls" | "none"; // default implicit on 465/993 or without a port, else starttls
+  user?: string; // instead of the account's user
+  password?: string; // use ${VAR}
+  timeout?: string; // per command, default "30s"
+  ca?: string; // PEM file of the CA that signed the server certificate (private CA / self-signed); instead of the account's ca
+}
+
+export interface ImapServerConfig extends MailServerConfig {
+  idle?: boolean; // wait with IMAP IDLE when the server can (default true); else poll
+  every?: string; // poll interval without IDLE, default "1m", at least "10s"
+}
+
+/** A mail account: smtp for the email action, imap for mail triggers (or both). */
+export interface MailAccountConfig {
+  user?: string; // login for smtp and imap, usually the address
+  password?: string; // use ${VAR}
+  from?: string; // sender, "KNX <alerts@example.com>"; default user
+  ca?: string; // PEM file of a private CA for smtp and imap; certificates are always verified
+  smtp?: MailServerConfig;
+  imap?: ImapServerConfig;
+}
+
+/** The FRITZ!Box call monitor (TCP 1012; turn it on by dialing #96*5* from a phone on the box). */
+export interface CallMonitorConfig {
+  host: string; // IP or hostname of the FRITZ!Box
+  port?: number; // default 1012
+}
+
 /** An RSS 2.0 or Atom feed. */
 export interface RssFeedConfig {
   url: string;
@@ -853,16 +1019,25 @@ export interface VariableConfig {
   default?: string | number | boolean; // until the first set (and when the saved value isn't allowed anymore)
 }
 
-/**
- * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
- * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
- */
+/** History store (SQLite next to STATE_PATH): which values to record and how long to keep them. */
+export interface HistoryConfig {
+  record: HistorySource[]; // e.g. [{ ga: 1/2/3 }, { weather: temperature }, { poll: PV power }]
+  retention?: string; // delete older values, default "30d"
+  raw?: string; // keep every value this long, then only `bucket` averages (min/max/count kept); default: retention
+  bucket?: string; // downsampling bucket, default "5m"
+  token?: string; // protects GET /history (Bearer or ?token=); /status then shows only the row count
+}
+
 /** Daily check for a newer knx-actions release (GitHub tags feed); on unless check: false. */
 export interface UpdatesConfig {
   check?: boolean; // default true
   every?: string; // default "24h", at least "1h"
 }
 
+/**
+ * Power limit signal of the grid operator's control box (§14a EnWG): its relay contact on a KNX binary input, or
+ * an MQTT topic of a bridge that speaks EEBus. `timeout`: no signal for that long = failsafe (limited).
+ */
 export interface PowerLimitConfig {
   ga?: string; // binary input of the relay contact (must be in groupAddresses)
   interface?: string;
@@ -871,6 +1046,28 @@ export interface PowerLimitConfig {
   limit?: number; // W while limited, when the source doesn't say; default 4200
   timeout?: string; // e.g. "2m"; the source must send at least this often (cyclic sending / heartbeat)
   failsafe?: number; // W in failsafe, default: limit
+}
+
+export const APPLIANCE_STATES = ["idle", "running", "done"] as const;
+export type ApplianceState = (typeof APPLIANCE_STATES)[number];
+
+/**
+ * An appliance watched by its power draw (washer, dryer, dishwasher): idle -> running -> done -> idle.
+ * One power source: ga, mqtt, modbus or http (the last two polled every `every`).
+ */
+export interface ApplianceConfig {
+  ga?: string; // power in W (DPT 14.056) or kW (9.024, converted), must be in groupAddresses
+  interface?: string;
+  mqtt?: { topic: string; path?: string }; // e.g. a smart plug: { topic: tele/washer/SENSOR, path: ENERGY.Power }
+  modbus?: ModbusSource; // a meter: register or sunspec point, in W
+  http?: { url: string; path?: string; headers?: Record<string, string>; timeout?: string }; // GET, JSON field at path
+  every?: string; // modbus/http: poll interval, default "10s"
+  start: number; // W: running once above this for startAfter
+  startAfter?: string; // default "1m"
+  finish?: number; // W: done once below this for finishAfter; default: start
+  finishAfter?: string; // default "5m"; longer than the longest pause (soaking, drying gaps)
+  standby?: number; // W: done -> idle once the power drops to this or below (switched off)
+  reset?: { ga?: string; interface?: string; value?: unknown; after?: string }; // door contact / button (value default true), or a time
 }
 
 export interface Config {
@@ -905,6 +1102,8 @@ export interface Config {
   holidays?: HolidaysConfig;
   ups?: Record<string, UpsConfig>;
   onvif?: Record<string, OnvifConfig>;
+  mail?: Record<string, MailAccountConfig>;
+  callMonitor?: CallMonitorConfig;
   water?: WaterConfig;
   stocks?: StocksConfig;
   webhooks?: Record<string, WebhookConfig>;
@@ -912,6 +1111,8 @@ export interface Config {
   departures?: DeparturesConfig;
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
+  history?: HistoryConfig;
+  appliances?: Record<string, ApplianceConfig>;
   updates?: UpdatesConfig;
   rules: Rule[];
 }
@@ -1170,6 +1371,89 @@ function checkWarningFilter(w: { severity?: unknown; match?: unknown; source?: u
 
 const PRICE_SOURCES = ["energy-charts", "awattar", "tibber"];
 
+const ROUTER_NEEDS: Record<RouterType, string> = {
+  fritzbox: "password, and user (a FRITZ!Box user; every FRITZ!OS since 7.25 has one)",
+  glinet: "password (of the web admin, user root)",
+  unifi: "apiKey (UniFi Network Integrations) or user and password",
+  openwrt: "password (of a LuCI user, root by default)",
+  pfsense: "apiKey (pfREST package)",
+  opnsense: "apiKey and apiSecret",
+};
+
+/** One entry of presence.routers. */
+function checkRouter(where: string, r: RouterConfig | undefined, awayAfter: number | null, err: (m: string) => void) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return err(`${where} must be a mapping like { type: fritzbox, host: 192.168.178.1, password: "\${FRITZ_PASSWORD}" }`);
+  if (!ROUTER_TYPES.includes(r.type)) return err(`${where}.type must be one of ${ROUTER_TYPES.join(", ")}`);
+  if (!(typeof r.host === "string" && (/^https?:\/\/[^\s/]+\/?$/.test(r.host) || /^(\[[0-9a-f:.]+\]|[^\s:/\[\]]+|[0-9a-f:]+)$/i.test(r.host))))
+    err(`${where}.host must be an IP address or hostname, or a URL with port like "https://192.168.1.1:8443" (no path)`);
+  for (const k of ["user", "password", "apiKey", "apiSecret", "site"] as const)
+    if (r[k] !== undefined && !(typeof r[k] === "string" && r[k])) err(`${where}.${k} must be text${k === "user" || k === "site" ? "" : '; use "${VAR}"'}`);
+  const has = (k: "user" | "password" | "apiKey" | "apiSecret") => typeof r[k] === "string" && !!r[k];
+  const ok =
+    r.type === "fritzbox" ? has("password") : r.type === "glinet" || r.type === "openwrt" ? has("password") : r.type === "unifi" ? has("apiKey") || (has("user") && has("password")) : r.type === "pfsense" ? has("apiKey") : has("apiKey") && has("apiSecret");
+  if (!ok) err(`${where}: ${r.type} needs ${ROUTER_NEEDS[r.type]}`);
+  const unused = (["apiKey", "apiSecret", "site"] as const).filter((k) => r[k] !== undefined && !(k === "apiKey" ? ["unifi", "pfsense", "opnsense"] : k === "apiSecret" ? ["opnsense"] : ["unifi"]).includes(r.type));
+  if (unused.length) err(`${where}: ${unused.join(", ")} not used by ${r.type}`);
+  const every = parseDuration(r.every ?? "30s");
+  if (!(every !== null && every >= 10_000)) err(`${where}.every must be a duration of at least 10s, like "30s"`);
+  else if (awayAfter !== null && awayAfter < 2 * every) err(`${where}.every: presence.awayAfter must be at least twice the router's every (one missed poll must not mean away)`);
+  if (parseDuration(r.keepFor ?? "5m") === null) err(`${where}.keepFor must be a duration like "5m" (or "0s")`);
+  if (r.onFail !== undefined && r.onFail !== "away" && r.onFail !== "home") err(`${where}.onFail must be away or home`);
+  if (r.leases !== undefined && typeof r.leases !== "boolean") err(`${where}.leases must be true or false`);
+  else if (r.leases !== undefined && r.type !== "openwrt") err(`${where}: leases not used by ${r.type}`);
+}
+
+/** presence.owntracks: users map to known people, a transport (MQTT or HTTP), zones with a center and radius. */
+function checkOwnTracks(cfg: Config, people: Set<string>, err: (m: string) => void) {
+  const o = cfg.presence!.owntracks!;
+  const w = "presence.owntracks";
+  if (!o || typeof o !== "object" || Array.isArray(o)) return err(`${w} must be a mapping like { users: { anna: anna } }`);
+  if (!o.users || typeof o.users !== "object" || Array.isArray(o.users) || !Object.keys(o.users).length)
+    err(`${w}.users needs at least one OwnTracks user, like { anna: anna } or { "anna/phone": anna } (user[/device] -> person)`);
+  else
+    for (const [u, person] of Object.entries(o.users)) {
+      if (!/^[^/\s+#]+(\/[^/\s+#]+)?$/.test(u)) err(`${w}.users: "${u}" must be an OwnTracks user or user/device, like anna or anna/phone`);
+      if (typeof person !== "string" || !people.has(person)) err(`${w}.users.${u}: unknown person "${String(person)}" (not in presence.people)`);
+    }
+  if (o.topic !== undefined && !(typeof o.topic === "string" && /^[^+#\s]+$/.test(o.topic) && !o.topic.endsWith("/")))
+    err(`${w}.topic must be an MQTT topic without wildcards, like "owntracks"`);
+  if (o.http !== undefined) {
+    if (!o.http || typeof o.http !== "object" || Array.isArray(o.http) || !Object.keys(o.http).length)
+      err(`${w}.http must map OwnTracks users to passwords, like { anna: "\${OWNTRACKS_ANNA}" }`);
+    else
+      for (const [u, pw] of Object.entries(o.http)) {
+        if (typeof pw !== "string" || pw.length < 12) err(`${w}.http.${u}: the password must be text of at least 12 characters; use "\${VAR}"`);
+        if (u.includes(":") || u.includes("/")) err(`${w}.http: "${u}" must be a plain user name (no ":" or "/")`);
+      }
+  }
+  if (o.http === undefined && !cfg.mqtt) err(`${w} needs the top-level "mqtt" (the app publishes to owntracks/<user>/<device>) or http (POST /owntracks)`);
+  if (o.maxAccuracy !== undefined && !(typeof o.maxAccuracy === "number" && o.maxAccuracy > 0)) err(`${w}.maxAccuracy must be a number of meters, like 200`);
+  if (o.keepFor !== undefined && !((parseDuration(o.keepFor) ?? 0) >= 60_000)) err(`${w}.keepFor must be a duration of at least 1m, like "1d"`);
+  if (o.coordinates !== undefined && typeof o.coordinates !== "boolean") err(`${w}.coordinates must be true or false`);
+  if (o.distance !== undefined && typeof o.distance !== "boolean") err(`${w}.distance must be true or false`);
+  if (o.zones !== undefined && (!o.zones || typeof o.zones !== "object" || Array.isArray(o.zones))) return err(`${w}.zones must map names to { latitude, longitude, radius }`);
+  for (const [name, z] of Object.entries<OwnTracksZone>({ home: {}, ...o.zones })) {
+    const where = `${w}.zones.${name}`;
+    if (!z || typeof z !== "object" || Array.isArray(z)) {
+      err(`${where} must be a mapping like { latitude: 52.52, longitude: 13.405, radius: 150 }`);
+      continue;
+    }
+    const home = name === "home" && z.latitude === undefined && z.longitude === undefined;
+    if (home && !cfg.location) err(`${w}: the home zone needs location: { latitude, longitude } (or zones.home with latitude and longitude)`);
+    if (!home) {
+      if (typeof z.latitude !== "number" || z.latitude < -90 || z.latitude > 90) err(`${where}.latitude must be a number between -90 and 90`);
+      if (typeof z.longitude !== "number" || z.longitude < -180 || z.longitude > 180) err(`${where}.longitude must be a number between -180 and 180`);
+    }
+    if (z.radius !== undefined && !(typeof z.radius === "number" && z.radius >= 10 && z.radius <= 100_000)) err(`${where}.radius must be meters between 10 and 100000`);
+  }
+}
+
+/** A phone number filter of a call trigger: text (quoted: leading zeros), "anonymous" or a prefix with "*". */
+function checkNumbers(v: unknown): boolean {
+  const list = Array.isArray(v) ? v : [v];
+  return list.length > 0 && list.every((n) => typeof n === "string" && (n === "anonymous" || /^\+?[0-9#*][0-9 ()/#-]*\*?$/.test(n.trim())));
+}
+
 export function validate(cfg: Config): Config {
   const errs: string[] = unknownFields(cfg);
   if (cfg.dryRun !== undefined && typeof cfg.dryRun !== "boolean") errs.push("dryRun must be true or false");
@@ -1228,9 +1512,21 @@ export function validate(cfg: Config): Config {
     else
       for (const [name, macs] of Object.entries(p.people)) {
         people.add(name);
-        if (!Array.isArray(macs) || !macs.length) errs.push(`presence.people.${name} must be a list of MAC addresses, like ["aa:bb:cc:dd:ee:01"]`);
-        else for (const m of macs) if (!isMac(m)) errs.push(`presence.people.${name}: "${m}" is not a MAC address like aa:bb:cc:dd:ee:ff`);
+        if (!Array.isArray(macs) || (!macs.length && !p.owntracks))
+          errs.push(`presence.people.${name} must be a list of MAC addresses or hostnames, like ["aa:bb:cc:dd:ee:01", "annas-iphone"]${p.owntracks ? " ([] for OwnTracks only)" : ""}`);
+        else
+          for (const m of macs) {
+            if (typeof m !== "string" || !(isMac(m) || /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(m)))
+              errs.push(`presence.people.${name}: "${m}" is neither a MAC address like aa:bb:cc:dd:ee:ff nor a hostname like annas-iphone`);
+          }
       }
+    if (p?.arp !== undefined && typeof p.arp !== "boolean") errs.push("presence.arp must be true or false");
+    if (p?.routers !== undefined) {
+      if (!p.routers || typeof p.routers !== "object" || Array.isArray(p.routers) || !Object.keys(p.routers).length)
+        errs.push('presence.routers needs at least one router, like { fritz: { type: fritzbox, host: 192.168.178.1, user: knx, password: "${FRITZ_PASSWORD}" } }');
+      else for (const [name, r] of Object.entries(p.routers)) checkRouter(`presence.routers.${name}`, r, awayAfter, (m) => errs.push(m));
+    } else if (p?.arp === false && !p.owntracks) errs.push("presence.arp: false needs presence.routers or presence.owntracks (otherwise nothing sees the devices)");
+    if (p?.owntracks !== undefined) checkOwnTracks(cfg, people, (m) => errs.push(m));
   }
 
   if (cfg.grid !== undefined) {
@@ -1426,6 +1722,76 @@ export function validate(cfg: Config): Config {
       }
   }
 
+  const mailWith = (kind: "smtp" | "imap") => Object.entries(isMap(cfg.mail) ? cfg.mail : {}).filter(([, a]) => isMap(a) && isMap(a[kind])).map(([n]) => n);
+  if (cfg.mail !== undefined) {
+    if (!isMap(cfg.mail) || !Object.keys(cfg.mail).length)
+      errs.push('mail needs at least one account, like { home: { user: alerts@example.com, password: "${MAIL_PASSWORD}", smtp: { host: smtp.example.com } } }');
+    else
+      for (const [name, a] of Object.entries(cfg.mail)) {
+        const where = `mail.${name}`;
+        if (!isMap(a)) {
+          errs.push(`${where} must be a mapping with smtp and/or imap`);
+          continue;
+        }
+        if (a.ca !== undefined) {
+          const e = caFileError(a.ca);
+          if (e) errs.push(`${where}.ca ${e}`);
+        }
+        if (!isMap(a.smtp) && !isMap(a.imap)) errs.push(`${where} needs smtp (for the email action) and/or imap (for mail triggers), like smtp: { host: smtp.example.com }`);
+        if (a.user !== undefined && typeof a.user !== "string") errs.push(`${where}.user must be text`);
+        if (a.password !== undefined && typeof a.password !== "string") errs.push(`${where}.password must be text; use "\${VAR}"`);
+        if (a.from !== undefined && !(typeof a.from === "string" && parseAddress(a.from))) errs.push(`${where}.from must be an address like "KNX <alerts@example.com>"`);
+        if (isMap(a.smtp) && a.from === undefined && !(typeof a.user === "string" && parseAddress(a.user)))
+          errs.push(`${where}: smtp needs a sender: from, or a user that is an email address`);
+        for (const kind of ["smtp", "imap"] as const) {
+          if (a[kind] === undefined) continue;
+          const at = `${where}.${kind}`;
+          if (!isMap(a[kind])) {
+            errs.push(`${at} must be a mapping like { host: ${kind}.example.com }`);
+            continue;
+          }
+          const sv = a[kind] as unknown as ImapServerConfig;
+          if (!(typeof sv.host === "string" && /^(\[[0-9a-f:.]+\]|[^\s:/\[\]]+|[0-9a-f:]+)$/i.test(sv.host))) errs.push(`${at}.host must be an IP address or hostname (port separately)`);
+          if (sv.port !== undefined && !(Number.isInteger(sv.port) && sv.port >= 1 && sv.port <= 65535)) errs.push(`${at}.port must be a port number like ${kind === "smtp" ? "465 or 587" : "993"}`);
+          if (sv.tls !== undefined && !["implicit", "starttls", "none"].includes(sv.tls)) errs.push(`${at}.tls must be implicit, starttls or none`);
+          if (sv.user !== undefined && typeof sv.user !== "string") errs.push(`${at}.user must be text`);
+          if (sv.password !== undefined && typeof sv.password !== "string") errs.push(`${at}.password must be text; use "\${VAR}"`);
+          if (sv.timeout !== undefined && !((parseDuration(sv.timeout) ?? 0) >= 1000)) errs.push(`${at}.timeout must be a duration like "30s"`);
+          if (sv.ca !== undefined) {
+            const e = caFileError(sv.ca);
+            if (e) errs.push(`${at}.ca ${e}`);
+          }
+          const password = sv.password ?? a.password;
+          const user = sv.user ?? a.user;
+          if (password !== undefined && user === undefined) errs.push(`${at}: password without user`);
+          if (kind === "imap" && user === undefined) errs.push(`${at} needs a login: user and password`);
+          if (sv.tls === "none" && password !== undefined) errs.push(`${at}: tls none would send the password unencrypted; use implicit or starttls`);
+          if (kind === "imap") {
+            const im = sv;
+            if (im.idle !== undefined && typeof im.idle !== "boolean") errs.push(`${at}.idle must be true or false`);
+            if (im.every !== undefined && !((parseDuration(im.every) ?? 0) >= 10_000)) errs.push(`${at}.every must be a duration of at least 10s, like "1m"`);
+          }
+        }
+      }
+  }
+  /** The account a mail trigger / email action uses: its own, else the only one with that server. */
+  const mailAccount = (account: unknown, kind: "smtp" | "imap", what: string, where: string) => {
+    if (!cfg.mail) return void errs.push(`${where}: ${what} needs the top-level "mail" config`);
+    const ok = mailWith(kind);
+    if (account !== undefined) {
+      if (typeof account !== "string" || !(account in (cfg.mail as object))) errs.push(`${where}: unknown mail account "${account}" (not in mail)`);
+      else if (!ok.includes(account)) errs.push(`${where}: mail account "${account}" has no ${kind} section`);
+    } else if (ok.length !== 1) errs.push(`${where}: ${what} needs "account": ${ok.length ? `one of ${ok.join(", ")}` : `no mail account has ${kind}`}`);
+  };
+  if (cfg.callMonitor !== undefined) {
+    const c = cfg.callMonitor;
+    if (!isMap(c)) errs.push("callMonitor must be a mapping like { host: 192.168.178.1 }");
+    else {
+      if (!(typeof c.host === "string" && /^(\[[0-9a-f:.]+\]|[^\s:/\[\]]+|[0-9a-f:]+)$/i.test(c.host))) errs.push("callMonitor.host must be an IP address or hostname (port separately: port: 1012)");
+      if (c.port !== undefined && !(Number.isInteger(c.port) && c.port >= 1 && c.port <= 65535)) errs.push("callMonitor.port must be a port number like 1012");
+    }
+  }
+
   const hookNames = new Set<string>();
   if (cfg.webhooks !== undefined) {
     if (!isMap(cfg.webhooks)) errs.push('webhooks must be a mapping like { doorbell: { token: "${DOORBELL_TOKEN}" } }');
@@ -1510,6 +1876,159 @@ export function validate(cfg: Config): Config {
     if (p?.timeout !== undefined && !((parseDuration(p.timeout) ?? 0) >= 10_000)) errs.push('powerLimit.timeout must be a duration of at least 10s, like "2m"');
   }
 
+  /** A history source (history.record entry, if.history): exactly one of ga ... poll, and it must exist. */
+  const SOURCE_KINDS = ["ga", "weather", "space", "ups", "water", "stock", "poll"] as const;
+  const checkHistorySource = (s: HistorySource, err: (m: string) => void) => {
+    const kinds = SOURCE_KINDS.filter((k) => s[k] !== undefined);
+    if (kinds.length !== 1) return err(`needs exactly one of ${SOURCE_KINDS.join(", ")} (got ${kinds.join(", ") || "none"})`);
+    const kind = kinds[0]!;
+    const name = s[kind];
+    if (typeof name !== "string" || !name.trim()) return err(`${kind} must be text`);
+    if (s.field !== undefined && !["ups", "water", "stock"].includes(kind)) err(`field only goes with ups, water or stock`);
+    if (kind === "ga") {
+      if (!knx) err(needsKnx("a ga"));
+      const ga = resolveGa(name, cfg.groupAddresses);
+      if (!ga) err(`ga "${name}" is neither a group address nor a name in groupAddresses`);
+      else if (!cfg.groupAddresses?.[ga]) err(`${ga} must be listed in groupAddresses (its DPT decodes the value)`);
+    } else if (kind === "weather" || kind === "space") {
+      if (!cfg[kind]) err(`${kind} needs the top-level "${kind}" config`);
+      else checkWeatherField(name, cfg, err, kind);
+    } else if (kind === "ups") {
+      if (!upsNames.has(name)) err(`unknown ups "${name}" (not in ups)`);
+      if (!(typeof s.field === "string" && s.field)) err('ups needs "field", like battery.charge');
+    } else if (kind === "water") {
+      if (!gaugeNames.has(name)) err(`unknown gauge "${name}" (not in water.gauges)`);
+      if (s.field !== undefined && s.field !== "level" && s.field !== "trend") err("water field must be level or trend");
+    } else if (kind === "stock") {
+      if (!stockNames.has(name)) err(`unknown symbol "${name}" (not in stocks.symbols)`);
+      if (s.field !== undefined && s.field !== "price" && s.field !== "change") err("stock field must be price or change");
+    } else {
+      const r = (cfg.rules ?? []).find((x) => x?.name === name);
+      if (!r || (r.when?.type !== "http" && r.when?.type !== "modbus")) err(`poll: "${name}" must be the name of a rule with an http or modbus trigger`);
+    }
+  };
+  const historyKeys = new Set<string>();
+  if (cfg.history !== undefined) {
+    const h = cfg.history;
+    if (!h || typeof h !== "object" || Array.isArray(h)) errs.push("history must be a mapping like { record: [{ ga: 1/2/3 }], retention: 30d }");
+    else {
+      if (!Array.isArray(h.record) || !h.record.length) errs.push("history.record must be a list of values to record, like [{ ga: 1/2/3 }, { weather: temperature }]");
+      else
+        h.record.forEach((s, i) => {
+          if (!s || typeof s !== "object") return errs.push(`history.record[${i}] must be a mapping like { ga: 1/2/3 }`);
+          const before = errs.length;
+          checkHistorySource(s, (m) => errs.push(`history.record[${i}]: ${m}`));
+          const key = historyKey(s, cfg.groupAddresses);
+          if (errs.length > before || !key) return;
+          if (historyKeys.has(key)) errs.push(`history.record[${i}]: ${key} is recorded twice`);
+          historyKeys.add(key);
+        });
+      const dur = (k: "retention" | "raw" | "bucket", min: number, minText: string) => {
+        const v = h[k];
+        if (v === undefined) return undefined;
+        const ms = typeof v === "string" ? parseDuration(v) : null;
+        if (ms === null || ms < min) errs.push(`history.${k} must be a duration of at least ${minText}, like "${k === "bucket" ? "5m" : k === "raw" ? "7d" : "30d"}"`);
+        return ms ?? undefined;
+      };
+      if (h.token !== undefined && !(typeof h.token === "string" && h.token.length >= 16)) errs.push('history.token must be a string of at least 16 characters (e.g. token: "${HISTORY_TOKEN}", generate one with: openssl rand -hex 32)');
+      const retention = dur("retention", 3_600_000, "1h") ?? parseDuration("30d")!;
+      const raw = dur("raw", 60_000, "1m");
+      const bucket = dur("bucket", 10_000, "10s") ?? parseDuration("5m")!;
+      if (raw !== undefined && raw >= retention) errs.push("history.raw must be shorter than history.retention (older values are downsampled, then deleted)");
+      if (h.bucket !== undefined && h.raw === undefined) errs.push("history.bucket needs history.raw (how long to keep every value before downsampling)");
+      if (raw !== undefined && bucket > raw) errs.push("history.bucket must not be longer than history.raw");
+    }
+  }
+  const historyRetention = (typeof cfg.history?.retention === "string" && parseDuration(cfg.history.retention)) || parseDuration("30d")!;
+
+  /** An anomaly spec (trigger or if.anomaly entry): a recorded source and how unusual is unusual. */
+  const checkAnomaly = (a: AnomalySpec, at: string) => {
+    if (!cfg.history) errs.push(`${at} needs the top-level "history" config (it learns from the recorded values)`);
+    const before = errs.length;
+    checkHistorySource(a, (m) => errs.push(`${at}: ${m}`));
+    const key = historyKey(a, cfg.groupAddresses);
+    if (errs.length === before && key && cfg.history && !historyKeys.has(key)) errs.push(`${at}: ${key} is not recorded (add it to history.record)`);
+    if (a.direction !== undefined && !ANOMALY_DIRECTIONS.includes(a.direction)) errs.push(`${at}: direction must be one of: ${ANOMALY_DIRECTIONS.join(", ")}`);
+    if (a.sigma !== undefined && !(typeof a.sigma === "number" && a.sigma > 0)) errs.push(`${at}: sigma must be a number above 0, like 3`);
+    if (a.factor !== undefined && !(typeof a.factor === "number" && a.factor > 1)) errs.push(`${at}: factor must be a number above 1, like 2`);
+    if (a.min !== undefined && !(typeof a.min === "number" && a.min >= 0)) errs.push(`${at}: min must be a number of at least 0 (in the value's unit)`);
+    if (a.weekend !== undefined && typeof a.weekend !== "boolean") errs.push(`${at}: weekend must be true or false`);
+    const window = typeof (a.window ?? ANOMALY_DEFAULTS.window) === "string" ? parseDuration(a.window ?? ANOMALY_DEFAULTS.window) : null;
+    if (!(window !== null && window >= 60_000 && window <= 86_400_000)) errs.push(`${at}: window must be a duration from 1m to 24h, like "15m"`);
+    const learn = typeof (a.learn ?? ANOMALY_DEFAULTS.learn) === "string" ? parseDuration(a.learn ?? ANOMALY_DEFAULTS.learn) : null;
+    if (!(learn !== null && learn >= 86_400_000)) return errs.push(`${at}: learn must be a duration of at least 1d, like "14d"`);
+    if (cfg.history && learn > historyRetention) errs.push(`${at}: learn (${a.learn ?? ANOMALY_DEFAULTS.learn}) is longer than history.retention: older values are deleted`);
+    const days = Math.round(learn / 86_400_000);
+    const most = a.weekend ? Math.floor((days * 2) / 7) : days; // weekend: true learns each day type from its own days only
+    const samples = anomalySamples(a);
+    if (!(Number.isInteger(samples) && samples >= 1)) errs.push(`${at}: samples must be a whole number of at least 1, like 7`);
+    else if (samples > most)
+      errs.push(`${at}: samples ${samples} can't be reached: learn ${a.learn ?? ANOMALY_DEFAULTS.learn} has ${most}${a.weekend ? " weekend" : ""} days (learn longer or lower samples)`);
+  };
+
+  const applianceNames = new Set<string>();
+  if (cfg.appliances !== undefined) {
+    if (!isMap(cfg.appliances) || !Object.keys(cfg.appliances).length)
+      errs.push("appliances needs at least one appliance, like { washer: { ga: 4/1/10, start: 10, finish: 5 } }");
+    else
+      for (const [name, a] of Object.entries(cfg.appliances)) {
+        applianceNames.add(name);
+        const where = `appliances.${name}`;
+        if (!/^[\w-]+$/.test(name)) errs.push(`${where}: name may only use letters, digits, _ and -`);
+        if (!isMap(a)) {
+          errs.push(`${where} must be a mapping like { ga: 4/1/10, start: 10, finish: 5 }`);
+          continue;
+        }
+        const sources = (["ga", "mqtt", "modbus", "http"] as const).filter((k) => a[k] !== undefined);
+        if (sources.length !== 1) errs.push(`${where}: give exactly one power source: ga, mqtt, modbus or http`);
+        const checkGa = (ga: unknown, iface: unknown, what: string) => {
+          if (!knx) errs.push(`${where}: ${needsKnx(what)}`);
+          if (typeof ga !== "string" || !GROUP_ADDR.test(ga)) errs.push(`${where}: ${what} must be a group address like 4/1/10`);
+          else if (!cfg.groupAddresses?.[ga]) errs.push(`${where}: ${ga} must be listed in groupAddresses (its DPT decodes the value)`);
+          if (iface !== undefined && !names.has(iface as string)) errs.push(`${where}: unknown interface "${iface}"`);
+        };
+        const dotted = (v: unknown) => typeof v === "string" && /^[\w-]+(\.[\w-]+)*$/.test(v);
+        if (a.ga !== undefined) checkGa(a.ga, a.interface, "ga");
+        else if (a.interface !== undefined) errs.push(`${where}: interface only goes with ga`);
+        if (a.mqtt !== undefined) {
+          if (!cfg.mqtt) errs.push(`${where}.mqtt needs the top-level "mqtt" config`);
+          if (!isMap(a.mqtt) || typeof a.mqtt.topic !== "string" || !a.mqtt.topic || /[+#]/.test(a.mqtt.topic)) errs.push(`${where}.mqtt.topic must be a topic without wildcards`);
+          if (isMap(a.mqtt) && a.mqtt.path !== undefined && !dotted(a.mqtt.path)) errs.push(`${where}.mqtt.path must be a field or dotted path like "ENERGY.Power"`);
+        }
+        if (a.modbus !== undefined) {
+          if (!isMap(a.modbus)) errs.push(`${where}.modbus must be a mapping like { host: 192.168.1.70, register: 30775, kind: input, format: int32 }`);
+          else checkModbusSource(a.modbus as ModbusSource, (m) => errs.push(`${where}: ${m}`));
+        }
+        if (a.http !== undefined) {
+          const h = a.http;
+          if (!isMap(h) || !isUrl(h.url)) errs.push(`${where}.http.url must be an http(s) URL`);
+          if (isMap(h) && h.path !== undefined && !dotted(h.path)) errs.push(`${where}.http.path must be a field or dotted path like "apower"`);
+          if (isMap(h) && h.headers !== undefined && !(isMap(h.headers) && Object.values(h.headers).every((v) => typeof v === "string"))) errs.push(`${where}.http.headers must be a mapping of text values`);
+          if (isMap(h) && h.timeout !== undefined && !((parseDuration(h.timeout) ?? 0) >= 100)) errs.push(`${where}.http.timeout must be a duration like "5s"`);
+        }
+        if (a.every !== undefined) {
+          if (a.modbus === undefined && a.http === undefined) errs.push(`${where}: every is for modbus/http sources (ga and mqtt deliver on their own)`);
+          if (!((parseDuration(a.every) ?? 0) >= 1000)) errs.push(`${where}.every must be a duration of at least 1s, like "10s"`);
+        }
+        const watt = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+        if (!(watt(a.start) && a.start > 0)) errs.push(`${where}.start must be a number of watts > 0, like 10 (running above it)`);
+        if (a.finish !== undefined && !(watt(a.finish) && a.finish > 0)) errs.push(`${where}.finish must be a number of watts > 0, like 5 (done below it)`);
+        else if (a.finish !== undefined && watt(a.start) && a.finish > a.start) errs.push(`${where}.finish must not be above start`);
+        if (a.standby !== undefined && !watt(a.standby)) errs.push(`${where}.standby must be a number of watts, like 0.5`);
+        else if (a.standby !== undefined && watt(a.start) && a.standby >= (a.finish ?? a.start)) errs.push(`${where}.standby must be below finish (the draw of a finished but switched-on appliance is between them)`);
+        for (const k of ["startAfter", "finishAfter"] as const) if (a[k] !== undefined && parseDuration(a[k]) === null) errs.push(`${where}.${k} must be a duration like "${k === "startAfter" ? "1m" : "5m"}" (or "0s")`);
+        if (a.reset !== undefined) {
+          const r = a.reset;
+          if (!isMap(r) || (r.ga === undefined && r.after === undefined)) errs.push(`${where}.reset needs ga (door contact, button) and/or after, like { after: "2h" }`);
+          else {
+            if (r.ga !== undefined) checkGa(r.ga, r.interface, "reset.ga");
+            else if (r.interface !== undefined || r.value !== undefined) errs.push(`${where}.reset: interface and value only go with ga`);
+            if (r.after !== undefined && !((parseDuration(r.after) ?? 0) >= 1000)) errs.push(`${where}.reset.after must be a duration like "2h"`);
+          }
+        }
+      }
+  }
+
   const monitorNames = new Set<string>();
   if (cfg.monitors !== undefined) {
     if (!cfg.monitors || typeof cfg.monitors !== "object" || Array.isArray(cfg.monitors) || !Object.keys(cfg.monitors).length)
@@ -1570,6 +2089,21 @@ export function validate(cfg: Config): Config {
     if (a.action === "webhook") {
       if (!/^https?:\/\//.test(a.url ?? "")) errs.push(`${where}: webhook url must start with http:// or https://`);
       if (a.timeout !== undefined && !parseDuration(a.timeout)) errs.push(`${where}: webhook timeout must be a duration like "10s"`);
+    }
+    if (a.action === "email") {
+      mailAccount(a.account, "smtp", "email action", where);
+      const to = Array.isArray(a.to) ? a.to : [a.to];
+      if (!to.length || !to.every((t) => typeof t === "string" && t.trim())) errs.push(`${where}: email needs "to", an address or a list of them`);
+      else
+        for (const t of to)
+          if (!isPlaceholder(t))
+            try {
+              recipients(t);
+            } catch {
+              errs.push(`${where}: email to "${t}" is not an address like a@example.com or "Name <a@example.com>"`);
+            }
+      if (typeof a.subject !== "string" || !a.subject.trim()) errs.push(`${where}: email needs "subject"`);
+      if (a.body !== undefined && typeof a.body !== "string") errs.push(`${where}: email body must be text (use | for several lines)`);
     }
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
@@ -1687,6 +2221,16 @@ export function validate(cfg: Config): Config {
       errs.push(`${where}: if.date must be two month-days, like ["12-01", "01-06"] (quote them)`);
     if (cond.seasons !== undefined && !(Array.isArray(cond.seasons) && cond.seasons.length && cond.seasons.every((s) => SEASONS.includes(s))))
       errs.push(`${where}: if.seasons must be a list of ${SEASONS.join(", ")}`);
+    if (cond.appliance !== undefined) {
+      if (!cfg.appliances) errs.push(`${where}: if.appliance needs the top-level "appliances" config`);
+      else if (!isMap(cond.appliance) || !Object.keys(cond.appliance).length) errs.push(`${where}: if.appliance must be a mapping like { washer: running }`);
+      else
+        for (const [name, st] of Object.entries(cond.appliance)) {
+          if (!applianceNames.has(name)) errs.push(`${where}: if.appliance: unknown appliance "${name}" (not in appliances)`);
+          const list = Array.isArray(st) ? st : [st];
+          if (!list.length || !list.every((x) => (APPLIANCE_STATES as readonly unknown[]).includes(x))) errs.push(`${where}: if.appliance ${name} must be ${APPLIANCE_STATES.join(", ")} or a list of them`);
+        }
+    }
     if (cond.limited !== undefined) {
       if (typeof cond.limited !== "boolean") errs.push(`${where}: if.limited must be true or false`);
       if (!cfg.powerLimit) errs.push(`${where}: if.limited needs the top-level "powerLimit" config`);
@@ -1702,6 +2246,35 @@ export function validate(cfg: Config): Config {
             else checkMatch(v, `if.variable ${name}`, (m) => errs.push(`${where}: ${m}`));
           } else checkVarValue(name, v, `${where}: if.variable`);
         }
+    }
+    if (cond.anomaly !== undefined) {
+      if (!Array.isArray(cond.anomaly) || !cond.anomaly.length) errs.push(`${where}: if.anomaly must be a list like [{ ga: 4/1/1, sigma: 3 }]`);
+      else
+        cond.anomaly.forEach((a, i) => {
+          if (!a || typeof a !== "object") return errs.push(`${where}: if.anomaly[${i}] must be a mapping like { ga: 4/1/1, sigma: 3 }`);
+          checkAnomaly(a, `${where}: if.anomaly[${i}]`);
+        });
+    }
+    if (cond.history !== undefined) {
+      if (!cfg.history) errs.push(`${where}: if.history needs the top-level "history" config`);
+      if (!Array.isArray(cond.history)) errs.push(`${where}: if.history must be a list like [{ ga: 1/2/3, window: 24h, stat: avg, above: 21 }]`);
+      else
+        cond.history.forEach((c, i) => {
+          const at = `${where}: if.history[${i}]`;
+          if (!c || typeof c !== "object") return errs.push(`${at} must be a mapping like { ga: 1/2/3, window: 24h, stat: avg, above: 21 }`);
+          const before = errs.length;
+          checkHistorySource(c, (m) => errs.push(`${at}: ${m}`));
+          const key = historyKey(c, cfg.groupAddresses);
+          if (errs.length === before && key && cfg.history && !historyKeys.has(key)) errs.push(`${at}: ${key} is not recorded (add it to history.record)`);
+          for (const k of ["window", "ago"] as const)
+            if (c[k] !== undefined && !(typeof c[k] === "string" && (parseDuration(c[k]) ?? 0) >= 1000)) errs.push(`${at}: ${k} must be a duration like "24h"`);
+          if (c.stat !== undefined && !(HISTORY_STATS as readonly string[]).includes(c.stat)) errs.push(`${at}: stat must be one of: ${HISTORY_STATS.join(", ")}`);
+          if (c.stat !== undefined && c.window === undefined) errs.push(`${at}: stat needs a window, like window: 24h`);
+          if (c.change !== undefined && typeof c.change !== "boolean") errs.push(`${at}: change must be true or false`);
+          if (c.change && c.ago === undefined) errs.push(`${at}: change needs ago (compare with that long ago), like ago: 24h`);
+          if (c.above === undefined && c.below === undefined) errs.push(`${at}: needs above or below`);
+          checkMatch(c, "if.history", (m) => errs.push(`${at}: ${m}`));
+        });
     }
     if (cond.state?.length && !knx) errs.push(`${where}: ${needsKnx("if.state")}`);
     if (cond.sun !== undefined) {
@@ -1810,6 +2383,24 @@ export function validate(cfg: Config): Config {
       if (!cfg.presence) errs.push(`${where}: if.${k} needs the top-level "presence" config`);
       else if (!Array.isArray(list) || !list.length) errs.push(`${where}: if.${k} must be a list of people, like [anna, ben]`);
       else for (const n of list) if (!people.has(n)) errs.push(`${where}: if.${k}: unknown person "${n}" (not in presence.people)`);
+    }
+    for (const k of ["zone", "distance"] as const) {
+      const m = cond[k];
+      if (m === undefined) continue;
+      if (!cfg.presence?.owntracks) errs.push(`${where}: if.${k} needs presence.owntracks`);
+      if (!m || typeof m !== "object" || Array.isArray(m) || !Object.keys(m).length) {
+        errs.push(`${where}: if.${k} must map people to ${k === "zone" ? "a zone, like { anna: home }" : "a range in meters, like { anna: { below: 2000 } }"}`);
+        continue;
+      }
+      for (const [n, v] of Object.entries(m)) {
+        if (cfg.presence?.owntracks && !people.has(n)) errs.push(`${where}: if.${k}: unknown person "${n}" (not in presence.people)`);
+        if (k === "zone") {
+          const list = Array.isArray(v) ? v : [v];
+          if (!list.length || !list.every((z) => typeof z === "string" && z.trim())) errs.push(`${where}: if.zone.${n} must be a zone name or a list of them`);
+        } else if (!v || typeof v !== "object" || Array.isArray(v) || ((v as { above?: number }).above === undefined && (v as { below?: number }).below === undefined))
+          errs.push(`${where}: if.distance.${n} needs above or below (meters)`);
+        else checkMatch(v as { above?: number; below?: number }, `if.distance.${n}`, (msg) => errs.push(`${where}: ${msg}`));
+      }
     }
     if (cond.between && !(Array.isArray(cond.between) && cond.between.length === 2))
       errs.push(`${where}: between needs exactly two times`);
@@ -1947,6 +2538,11 @@ export function validate(cfg: Config): Config {
         if (r.when.value === undefined && r.when.above === undefined && r.when.below === undefined) errs.push(`${where}: for needs value, above or below`);
       }
     }
+    if (r.when?.type === "appliance") {
+      if (!cfg.appliances) errs.push(`${where}: appliance trigger needs the top-level "appliances" config`);
+      else if (!applianceNames.has(r.when.appliance)) errs.push(`${where}: unknown appliance "${r.when.appliance}" (not in appliances)`);
+      if (r.when.event !== undefined && !["start", "done", "reset"].includes(r.when.event)) errs.push(`${where}: appliance event must be start, done or reset`);
+    }
     if (r.when?.type === "limit") {
       if (!cfg.powerLimit) errs.push(`${where}: limit trigger needs the top-level "powerLimit" config`);
       if (r.when.event !== undefined && !["start", "end", "change"].includes(r.when.event)) errs.push(`${where}: limit event must be start, end or change`);
@@ -1982,6 +2578,36 @@ export function validate(cfg: Config): Config {
       if (w.path !== undefined && w.query !== undefined) errs.push(`${where}: webhook trigger takes path (body field) or query (URL parameter), not both`);
       checkMatch(w, "webhook", (m) => errs.push(`${where}: ${m}`));
     }
+    if (r.when?.type === "zone") {
+      const w = r.when;
+      if (!cfg.presence?.owntracks) errs.push(`${where}: zone trigger needs presence.owntracks`);
+      else if (w.person !== undefined && !people.has(w.person)) errs.push(`${where}: unknown person "${w.person}" (not in presence.people)`);
+      if ((w.zone === undefined) === (w.distance === undefined)) errs.push(`${where}: zone trigger needs zone (+ event) or distance, not both`);
+      if (w.zone !== undefined && !(typeof w.zone === "string" && w.zone.trim())) errs.push(`${where}: zone must be a zone name, like home`);
+      if (w.event !== undefined && w.event !== "enter" && w.event !== "leave") errs.push(`${where}: zone event must be enter or leave`);
+      if (w.distance !== undefined) {
+        if (w.event !== undefined) errs.push(`${where}: event only works with zone (distance fires on entering its range)`);
+        if (!w.distance || typeof w.distance !== "object" || (w.distance.above === undefined && w.distance.below === undefined))
+          errs.push(`${where}: distance needs above or below (meters from home), like { below: 10000 }`);
+        else checkMatch(w.distance, "distance", (m) => errs.push(`${where}: ${m}`));
+      }
+    }
+    if (r.when?.type === "call") {
+      const w = r.when;
+      if (!cfg.callMonitor) errs.push(`${where}: call trigger needs the top-level "callMonitor" config`);
+      if (w.event !== undefined && !CALL_EVENTS.includes(w.event)) errs.push(`${where}: call event must be one of ${CALL_EVENTS.join(", ")}`);
+      for (const k of ["from", "to"] as const)
+        if (w[k] !== undefined && !checkNumbers(w[k])) errs.push(`${where}: call ${k} must be a phone number or a list of them, quoted ("0301234567", "0171*" for a prefix, "anonymous")`);
+      if (w.answered !== undefined && typeof w.answered !== "boolean") errs.push(`${where}: call answered must be true or false`);
+      if (w.answered !== undefined && (w.event ?? "ring") !== "disconnect") errs.push(`${where}: call answered only works with event: disconnect`);
+    }
+    if (r.when?.type === "anomaly") {
+      const w = r.when;
+      checkAnomaly(w, `${where}: anomaly trigger`);
+      if (w.for !== undefined && !((parseDuration(w.for) ?? 0) >= 60_000)) errs.push(`${where}: anomaly for must be a duration of at least 1m, like "15m" (checked each minute)`);
+      if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: anomaly event must be start or end`);
+      if (w.immediate !== undefined && typeof w.immediate !== "boolean") errs.push(`${where}: anomaly immediate must be true or false`);
+    }
     if (r.when?.type === "onvif") {
       const w = r.when;
       if (!cfg.onvif) errs.push(`${where}: onvif trigger needs the top-level "onvif" config`);
@@ -1990,6 +2616,18 @@ export function validate(cfg: Config): Config {
       if (w.topic !== undefined && !(typeof w.topic === "string" && w.topic.trim())) errs.push(`${where}: onvif topic must be text in the topic, like "PeopleDetect"`);
       if (w.source !== undefined && !(typeof w.source === "string" || typeof w.source === "number")) errs.push(`${where}: onvif source must be a source value, like "000"; quote it`);
       if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: onvif event must be start or end`);
+    }
+    if (r.when?.type === "mail") {
+      const w = r.when;
+      mailAccount(w.account, "imap", "mail trigger", where);
+      if (w.mailbox !== undefined && !(typeof w.mailbox === "string" && w.mailbox.trim())) errs.push(`${where}: mail mailbox must be a folder name like INBOX`);
+      for (const k of ["from", "subject", "body"] as const) {
+        const e = w[k] === undefined ? undefined : patternError(w[k]);
+        if (e) errs.push(`${where}: mail ${k} ${e}`);
+      }
+      if (w.markSeen !== undefined && typeof w.markSeen !== "boolean") errs.push(`${where}: mail markSeen must be true or false`);
+      if (w.moveTo !== undefined && !(typeof w.moveTo === "string" && w.moveTo.trim())) errs.push(`${where}: mail moveTo must be a folder name like "Archive"`);
+      if (w.moveTo !== undefined && w.moveTo === (w.mailbox ?? "INBOX")) errs.push(`${where}: mail moveTo is the watched mailbox itself`);
     }
     if (r.when?.type === "rss") {
       const w = r.when;

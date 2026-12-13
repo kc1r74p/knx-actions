@@ -5,6 +5,7 @@ import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
 import { modbusRead, modbusWrite, sunspecRead, sunspecWrite } from "../integrations/modbus";
 import { sendWol } from "../integrations/wol";
+import { recipients } from "../integrations/mail";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./events";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "../integrations/mqtt";
@@ -12,6 +13,8 @@ import type { PriceSlot } from "../feeds/prices";
 import type { Warning } from "../feeds/warnings";
 import type { Occurrence } from "../feeds/calendar";
 import { usesCircadian, type CircadianValues } from "../operators/circadian";
+import type { HistoryCondition } from "../operators/history";
+import type { AnomalyReading, AnomalySpec } from "../operators/anomaly";
 import { metrics } from "./metrics";
 import { log } from "./log";
 
@@ -29,6 +32,9 @@ export interface ActionContext {
   state?(iface: string, ga: string): unknown;
   /** Presence of a person (for if.home / if.away); undefined when unknown. */
   home?(person: string): boolean | undefined;
+  /** OwnTracks: zones the person is in now (if.zone) / m from home (if.distance); undefined when unknown. */
+  zones?(person: string): string[] | undefined;
+  distance?(person: string): number | undefined;
   /** Grid monitor state (for if.grid); undefined without a grid monitor. */
   grid?(): "up" | "unstable" | "down" | undefined;
   /** Known electricity price slots (for price triggers and if.price); undefined without `prices`. */
@@ -52,6 +58,12 @@ export interface ActionContext {
   reachable?(monitor: string): boolean | undefined;
   /** The grid operator's power limit is active (if.limited); undefined while unknown or not configured. */
   limited?(): boolean | undefined;
+  /** The value an if.history condition compares (operators/history.ts historyValue); undefined when unknown. */
+  history?(c: HistoryCondition, now: Date): number | undefined;
+  /** The current value of an anomaly spec against its learned usual value (operators/anomaly.ts); undefined when unknown. */
+  anomaly?(s: AnomalySpec, now: Date): AnomalyReading | undefined;
+  /** State of an appliance (if.appliance): idle, running or done; undefined when not configured. */
+  appliance?(name: string): string | undefined;
   /** Current value of a variable (if.variable); undefined when unset. */
   variable?(name: string): unknown;
   /** Set a variable (set action); throws when the value isn't allowed. */
@@ -62,6 +74,8 @@ export interface ActionContext {
   setRuleEnabled?(name: string, enabled: boolean): void;
   /** Current circadian light values ({{circadian.*}}); undefined without location. */
   circadian?(): CircadianValues | undefined;
+  /** Send an email through a mail account's smtp server (email action); throws when mail isn't configured. */
+  sendMail?(account: string | undefined, m: { to: { name?: string; address: string }[]; subject: string; text: string }): Promise<void>;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -91,6 +105,10 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
       return `modbus ${renderString(a.host, trigger)} unit ${a.unit ?? 1} ${a.sunspec !== undefined ? `sunspec ${a.sunspec}` : `${a.kind ?? "holding"} ${a.register}`} = ${j(render(a.value, trigger))}${a.verify ? " (verify)" : ""}`;
     case "wled":
       return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
+    case "email": {
+      const to = render(a.to, trigger);
+      return `email${a.account ? ` via ${a.account}` : ""} to ${(Array.isArray(to) ? to : [to]).join(", ")}: ${renderString(a.subject, trigger)}`;
+    }
     case "set":
       return `set ${a.variable} = ${j(render(a.value, trigger))}`;
     case "rule":
@@ -179,6 +197,11 @@ export async function runAction(
     case "rule": {
       if (!ctx.setRuleEnabled) throw new Error("rule action not available here");
       return ctx.setRuleEnabled(a.rule, truthy(render(a.enabled, trigger)));
+    }
+    case "email": {
+      if (!ctx.sendMail) throw new Error("mail not configured");
+      const to = recipients(render(a.to, trigger));
+      return ctx.sendMail(a.account, { to, subject: renderString(a.subject, trigger), text: renderString(a.body ?? "", trigger) });
     }
     case "set": {
       if (!ctx.setVariable) throw new Error("variables not configured");

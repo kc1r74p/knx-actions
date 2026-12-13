@@ -67,16 +67,40 @@ mqtt:
   # password: ${MQTT_PASSWORD}
   publishTelegrams: { prefix: knx, retain: true }
 
-# Optional: who is home, from the LAN's ARP table (Linux + host networking, no router API).
-# A person is home while any of their devices answered within awayAfter. List only devices that leave
+# Optional: who is home, from the LAN's ARP table (Linux + host networking, no router API) and/or from routers.
+# A person is home while any of their devices was seen within awayAfter. List only devices that leave
 # the house with the person (phone, watch): a tablet left on the sofa keeps them "home".
 # Phones: set the Wi-Fi's private address to "Fixed" (iOS) / keep the per-network MAC (Android).
 presence:
-  # every: 15s       # probe interval
-  # awayAfter: 10m   # no answer for this long = away
+  # every: 15s       # ARP probe interval
+  # awayAfter: 10m   # not seen for this long = away (at least twice every and each router's every)
+  # arp: true        # default: true without routers, false with them
+  # Routers that list their connected devices (works without host networking). type: fritzbox, unifi, glinet,
+  # openwrt, pfsense (pfREST package), opnsense. host: IP/hostname, or a URL for another scheme/port.
+  # every: 30s per router; a router that fails keeps its last list for keepFor (5m), then onFail: away | home.
+  # routers:
+  #   fritz: { type: fritzbox, host: 192.168.178.1, user: knx, password: "${FRITZ_PASSWORD}" }     # TR-064, port 49000
+  #   unifi: { type: unifi, host: 192.168.1.1, apiKey: "${UNIFI_API_KEY}" }                       # site: default
+  #   travel: { type: glinet, host: 192.168.8.1, password: "${GLINET_PASSWORD}" }
+  #   ap: { type: openwrt, host: 192.168.1.2, password: "${OPENWRT_PASSWORD}" }                   # Wi-Fi clients; leases: true adds wired devices with a DHCP lease
+  #   fw: { type: opnsense, host: 192.168.1.1, apiKey: "${OPNSENSE_KEY}", apiSecret: "${OPNSENSE_SECRET}", onFail: home }
+  # OwnTracks app (geofencing): the phone reports its location over MQTT (owntracks/<user>/<device>, needs the
+  # top-level mqtt) or HTTP (POST /owntracks, Basic auth). Inside the home zone = home; leaving it = away at once
+  # (unless Wi-Fi/routers see the phone again). Enables "zone" triggers, if.zone and if.distance. Coordinates are
+  # never logged and not on /status unless coordinates: true. A person may then have [] MACs (OwnTracks only).
+  owntracks:
+    users: { anna: anna, "ben/phone": ben }          # OwnTracks user (or user/device) -> person
+    # topic: owntracks                              # MQTT base topic (the app's default)
+    # http: { anna: "${OWNTRACKS_ANNA}" }            # HTTP mode: user -> password (at least 12 characters)
+    zones:
+      home: { radius: 150 }                         # center: top-level location; radius in m (default 100)
+      work: { latitude: 52.50, longitude: 13.30, radius: 300 }
+    # maxAccuracy: 200                              # m; less accurate fixes are ignored
+    # keepFor: 1d                                   # a fix inside home counts this long without a new one
+    # coordinates: false                            # true: /status shows the last latitude/longitude
   people:
     anna: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]   # phone, watch
-    ben:  ["aa:bb:cc:dd:ee:03"]
+    ben:  ["aa:bb:cc:dd:ee:03", "bens-pixel"]        # a MAC, or a hostname as the router reports it (case-insensitive)
 
 # Optional: grid monitor (knx-actions, network and KNX on a UPS). down: a check fails for downAfter (outage);
 # unstable: a measure check outside the region's normal range for unstableAfter; up: all checks normal for
@@ -140,10 +164,35 @@ ups:
 #   ga: 0/7/5                 # relay contact on a binary input (add it to groupAddresses); or mqtt: { topic, path, limitPath }
 #   limit: 4200               # W while limited; timeout: 10m = failsafe when the signal stops
 
+# Optional: appliances watched by their power draw (washer, dryer, dishwasher) for "appliance" triggers / if.appliance.
+# idle -> running (above start for startAfter) -> done (below finish for finishAfter) -> idle (reset or standby).
+appliances:
+  washer:
+    ga: 7/5/3                 # power in W (DPT 14.056; 9.024 kW is converted); or mqtt: { topic, path }, modbus: {...}, http: { url, path }
+    start: 10                 # W: running once above this ...
+    startAfter: 1m            # ... for this long (default 1m)
+    finish: 5                 # W: done once below this (default: start) ...
+    finishAfter: 5m           # ... for this long (default 5m): longer than any pause (soaking)
+    standby: 0.5              # optional: switched off after done = emptied (done -> idle)
+    reset: { after: 4h }      # optional: ga: <door contact> (value: true) and/or after
+
 # Optional: variables (house mode, ...) for the "set" action, if.variable and "variable" triggers.
 # Saved to STATE_PATH (image: /data/state.json, mount /data to keep them across updates).
 variables:
   mode: { values: [home, away, vacation, party, sleep], default: home }
+
+# Optional: record values over time (SQLite, history.db next to STATE_PATH) for if.history
+# ("average of the last 24 h", "warmer than this time yesterday"). GET /history shows what is stored.
+history:
+  record:
+    - { ga: Living room temperature }   # a GA address or the name of a groupAddresses entry
+    - { weather: temperature }          # also: space, { ups, field }, { water }, { stock }, { poll: <rule> }
+    - { ga: House power }               # for the anomaly rule below
+    - { ga: Water flow }                # for the night leak rule below
+  retention: 30d                        # delete older values
+  raw: 7d                               # keep every value 7 days, then 5-minute averages (min/max kept)
+  # bucket: 5m
+  # token: "${HISTORY_TOKEN}"            # require it (Bearer or ?token=) for GET /history
 
 # Optional: river/lake gauges for "water" triggers / if.water (level in cm).
 water:
@@ -165,6 +214,21 @@ webhooks:
 # knx-actions subscribes and long-polls (the device never connects back). /status lists the topics each one sent.
 onvif:
   frontdoor: { host: 192.168.1.50, port: 8000, user: knx, password: "${FRONTDOOR_PASSWORD}" }   # port: default 80 (Reolink: 8000)
+
+# Optional: mail accounts. smtp: for "email" actions; imap: for "mail" triggers (new messages, watched with IMAP
+# IDLE; the first connect after a start is the baseline, old mail never fires). Both, or just one of them.
+mail:
+  home:
+    user: alerts@example.com                 # login for smtp and imap (smtp/imap can set their own user/password)
+    password: "${MAIL_PASSWORD}"
+    from: "House <alerts@example.com>"        # default: user
+    # ca: /config/mail-ca.pem                 # PEM file of a private CA / self-signed certificate (also allowed in smtp/imap); certificates are always verified
+    smtp: { host: smtp.example.com, port: 465 }   # tls: implicit (465, default) | starttls (587) | none (local relay, no password)
+    imap: { host: imap.example.com }              # port 993; idle: false polls instead, every: 1m (default)
+# Optional: FRITZ!Box call monitor for "call" triggers (ring, call, connect, disconnect). Turn it on once by
+# dialing #96*5* from a phone on the box; knx-actions only listens on TCP port 1012.
+callMonitor:
+  host: 192.168.178.1
 
 # Optional: RSS/Atom feeds for "rss" triggers (new items; the first fetch after a start is the baseline).
 rss:
@@ -236,9 +300,11 @@ groupAddresses:
   7/4/1:  { name: Bathroom heater,            dpt: "1.001" }
   7/4/2:  { name: Bathroom heater energy,     dpt: "13.010" }   # energy-metering switch actuator, Wh
   7/4/3:  { name: Bathroom heater status,     dpt: "1.001" }
+  7/5/1:  { name: House power,               dpt: "14.056" }   # W, from the meter
   7/5/3:  { name: Washing machine power,      dpt: "14.056" }   # same actuator type, power in W
   8/0/1:  { name: Rain sensor,                dpt: "1.005" }
   8/1/1:  { name: Hallway presence,           dpt: "1.018" }
+  8/2/1:  { name: Water flow,                 dpt: "9.025" }    # l/h, from the water meter
 
 # Rules: WHEN (trigger) -> IF (optional conditions) -> THEN (actions, run in order).
 rules:
@@ -277,6 +343,30 @@ rules:
     if: { aggregate: [{ gas: [2/1/1, 2/1/5], fn: min, below: 18 }] }   # unknown values are left out
     then:
       - { action: log, message: "a room is below 18 °C" }
+
+  - name: Living room 3 degrees warmer than this time yesterday - log it
+    when: { type: schedule, every: 1h }
+    if: { history: [{ ga: 2/1/1, ago: 24h, change: true, above: 3 }] }   # or window: 24h, stat: avg|min|max|delta|...
+    then:
+      - { action: log, message: "living room is much warmer than yesterday" }
+
+  # anomaly: learns the usual value per hour of the day from the history (14 days by default; it fires only
+  # once an hour has 7 days of data). sigma: how many spreads away; min: in the value's unit (W here)
+  - name: Power draw much higher than usual - notify
+    when: { type: anomaly, ga: House power, sigma: 4, min: 500, for: 15m }   # direction: above (default), below, both; immediate: true = also fire if already unusual at start/reload
+    cooldown: 2h
+    then:
+      - { action: log, message: "power {{value}} W, usual {{expected}} W at this hour (+{{deviation}})" }
+
+  # no learning needed: the lowest flow of the last 30 minutes was above 0 = water ran all the time
+  - name: Water running at night - log it
+    when: { type: schedule, every: 5m }
+    if:
+      between: ["01:00", "05:00"]
+      history: [{ ga: Water flow, window: 30m, stat: min, above: 0 }]
+    cooldown: 4h
+    then:
+      - { action: log, message: "water ran for 30 minutes at night: leak?" }
 
   - name: Staircase light for 3 minutes
     when: { type: telegram, ga: 1/2/1, value: true }
@@ -404,10 +494,12 @@ rules:
       - { action: write, ga: 7/4/1, value: false, verify: { ga: 7/4/3, onFail: [{ action: webhook, url: *ntfy, body: "Bathroom heater did NOT switch off: {{error}}" }] } }
       - { action: log, message: "heater used {{increase}} Wh, switched off" }
 
-  - name: Washing machine finished
-    when: { type: telegram, ga: 7/5/3, below: 5, for: 3m }   # under 5 W for 3 minutes
+  - name: Washing machine finished - push, and again after 30 minutes if not emptied
+    when: { type: appliance, appliance: washer }             # event: done (default) | start | reset
     then:
-      - { action: webhook, url: *ntfy, body: "Washing machine is done" }
+      - { action: webhook, url: *ntfy, body: "Washing machine is done ({{duration}}, {{energy}} Wh)" }
+      - { action: delay, for: 30m }                          # reset (switched off, emptied) cancels the rest
+      - { action: webhook, url: *ntfy, body: "The washing machine is still full" }
 
   - name: Bedroom 2 °C colder within 5 minutes - window open, heating off
     when: { type: telegram, ga: 2/1/5, drop: 2, within: 5m }  # rise: the other way; {{change}} = the difference
@@ -664,6 +756,34 @@ rules:
 
   - name: Person at the front door - hall light on      # detect: motion, person, vehicle, animal, visitor (doorbell), ...
     when: { type: onvif, camera: frontdoor, detect: person }   # event: end for "detection over"; topic: "..." for others
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Parcel out for delivery - porch light         # from/subject/body: text (case-insensitive) or a /regex/
+    when: { type: mail, subject: "out for delivery", markSeen: true }   # account: needed with several imap accounts
+    if: { between: [sunset, "22:00"] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Alarm system mail - KNX alarm                   # mailbox: default INBOX; moveTo: "Archive" files it after
+    when: { type: mail, from: "alarm@example.org", subject: "/^ALARM zone \\d+/" }
+    then:
+      - { action: write, ga: 1/1/1, value: true }
+      - { action: email, to: [owner@example.org], subject: "Alarm: {{subject}}", body: "{{text}}\n\nReceived {{date}}" }
+  - name: Missed call - push                           # event: ring (default), call, connect, disconnect
+    when: { type: call, event: disconnect, answered: false }   # from/to: "0301234567", "0171*", anonymous
+    then:
+      - { action: webhook, url: *ntfy, body: "Missed call from {{caller}}" }
+
+  # OwnTracks (presence.owntracks): zone: home|work|<app region> + event: enter|leave, or
+  # distance: { below/above: m from home } (fires on entering the range). {{person}} {{zone}} {{distance}} {{speed}} {{battery}}
+  - name: Anna 10 km away and approaching - push
+    when: { type: zone, person: anna, distance: { below: 10000 } }
+    then:
+      - { action: webhook, url: *ntfy, body: "{{person}} is {{distance}} m away, heating up" }
+  - name: Arrival after sunset - hall light
+    when: { type: zone, zone: home, event: enter }   # person: optional, default anyone
+    if: { between: [sunset, sunrise] }              # also if.zone: { anna: work }, if.distance: { ben: { above: 2000 } }
     then:
       - { action: write, ga: 1/1/2, value: true }
 
