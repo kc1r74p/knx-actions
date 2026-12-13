@@ -58,7 +58,8 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `src/core/engine.ts` – `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler. `src/core/events.ts` – event types
   (`KnxTelegram`, `TriggerEvent`, ...). Pure logic in `src/operators/`: `match.ts` (`matchesTelegram`, `matchesValue`, `pollStep()`),
   `conditions.ts` (`conditionFailure()`, `conditionsMet`).
-- `src/core/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`.
+- `src/core/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`. One `ACTIONS` table, one entry per action type with `dry` (the dry-run line; none = it changes
+  nothing and runs anyway) and `run`: `dryRunText()` and `runAction()` just look the entry up, and the table is typed so an `Action` without an entry doesn't compile.
   `rule` action → `ctx.setRuleEnabled()`: paused names in `Shared.paused` (index.ts; kept across reloads, never saved: by design a restart runs every rule as configured); `RuleEngine.active()` skips them.
   `ctx.dryRun`: `dryRunText()` describes changing actions (secrets left out) and `runAction` returns that text instead of running them; log/delay/read still run.
 - `src/integrations/knx.ts` – `KnxHub`: one long-lived `KNXClient` per interface, decodes telegrams by DPT, write/read/waitFor (index.ts wraps these into the `ActionContext`). `knxInterfaces` is optional (`loadConfig` defaults it to `[]`): the hub then opens nothing, write/read throw, and `validate()` refuses KNX-only features (telegram trigger, write/read, `if.state`, `since`, ga grid checks).
@@ -236,7 +237,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - Keep it minimal: no new runtime deps without a strong reason; hand-written validation, no schema libs.
 - US English in all docs, comments, log and error messages (behavior, color, canceled, analyzer, fulfill). Existing identifiers like the metric `knx_actions_rule_cancelled_total` keep their names.
 - The project is MIT: new dependencies must be permissively licensed (MIT/ISC/BSD/Apache-2.0/...). No GPL/LGPL/AGPL/SSPL. Check with `bun run licenses`.
-- New action type: add to the `Action` union in `config-types.ts`, validate it in `validate()` (`config-validate.ts`), add a `case` in `runAction()`, document it in the matching `docs/` page (`docs/actions.md`, `docs/integrations.md`, ...), update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
+- New action type: add to the `Action` union in `config-types.ts`, validate it in `validate()` (`config-validate.ts`), add an entry to `ACTIONS` in `actions.ts` (`dry` + `run`; the compiler insists), document it in the matching `docs/` page (`docs/actions.md`, `docs/integrations.md`, ...), update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
 - New features are documented in the matching `docs/` page (and in the README documentation table when you add a page); keep `bun run docs:links` green.
 - New config fields must be validated in `validate()` and documented in the tables of the matching `docs/` page; run `bun run config-keys` (an unknown field is a config error, so a field missing from the types is refused).
 - Rule engine and actions must stay testable without KNX: inject behavior via `ActionContext`; test with stubs/fakes (see `src/core/verify.test.ts`).

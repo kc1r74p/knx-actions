@@ -96,62 +96,13 @@ export interface ActionContext {
 }
 
 /**
- * What an action would change, as one line, or null for actions that change nothing (log, delay, read: reads
+ * What an action would change, as one line, or null for actions that change nothing (log, delay, read, repeat: reads
  * still go out in a dry run, they switch nothing and keep if.state current). Secrets (hue key, webhook headers)
- * are left out.
+ * are left out. The text comes from the action's entry in ACTIONS.
  */
 export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent | { error: string }): string | null {
-  const fromIface = isTelegram(trigger) ? trigger.interface : undefined;
-  const j = (v: unknown) => JSON.stringify(v);
-  switch (a.action) {
-    case "write": {
-      const iface = a.interface ?? fromIface ?? ctx.defaultInterface;
-      return `write ${iface} ${a.ga} = ${j(render(a.value, trigger))}${a.verify ? ` (verify via ${a.verify.ga})` : ""}`;
-    }
-    case "webhook":
-      return `webhook ${(a.method ?? "POST").toUpperCase()} ${renderString(a.url, trigger)}`;
-    case "mqtt": {
-      const p = render(a.payload === undefined ? "{{value}}" : a.payload, trigger);
-      return `mqtt ${renderString(a.topic, trigger)} ${typeof p === "string" ? p : j(p)}${a.retain ? " (retain)" : ""}`;
-    }
-    case "wol":
-      return `wol ${renderString(a.mac, trigger)}`;
-    case "modbus":
-      return `modbus ${renderString(a.host, trigger)} unit ${a.unit ?? 1} ${a.sunspec !== undefined ? `sunspec ${a.sunspec}` : `${a.kind ?? "holding"} ${a.register}`} = ${j(render(a.value, trigger))}${a.verify ? " (verify)" : ""}`;
-    case "wled":
-      return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
-    case "ocpp":
-      return `ocpp ${ocppText(ocppCommand(a, trigger))}`;
-    case "email": {
-      const to = render(a.to, trigger);
-      return `email${a.account ? ` via ${a.account}` : ""} to ${(Array.isArray(to) ? to : [to]).join(", ")}: ${renderString(a.subject, trigger)}`;
-    }
-    case "set":
-      return `set ${a.variable} = ${j(render(a.value, trigger))}`;
-    case "notify": {
-      const m = notifyText(a, trigger);
-      const steps = a.ack?.escalate?.length ?? 0;
-      return `notify ${m.to.join(", ")}: ${j(m.title ? `${m.title}: ${m.message}` : m.message)}${a.ack ? ` (ack within ${a.ack.within}${steps ? `, ${steps} escalation step(s)` : ""})` : ""}`;
-    }
-    case "say": {
-      const s = say(a, trigger);
-      return `say ${s.speakers.join(", ")}${s.opts.volume !== undefined ? ` at ${s.opts.volume} %` : ""}: ${j(s.text)}`;
-    }
-    case "sound": {
-      const s = sound(a, trigger);
-      return `sound ${s.speakers.join(", ")}: ${s.spec.sound ?? s.spec.file ?? s.spec.url}${s.opts.volume !== undefined ? ` at ${s.opts.volume} %` : ""}`;
-    }
-    case "ack":
-      return `ack alert of rule "${a.rule}"`;
-    case "rule":
-      return `rule "${a.rule}" ${truthy(render(a.enabled, trigger)) ? "resume" : "pause"}`;
-    case "hue": {
-      const { key: _key, action: _a, bridge, ...rest } = a;
-      return `hue ${bridge} ${j(render(rest, trigger))}`;
-    }
-    default:
-      return null;
-  }
+  const h = ACTIONS[a.action] as Handler<Action> | undefined;
+  return h?.dry?.(a, ctx, trigger) ?? null;
 }
 
 /** Resolves after ms, rejects early when the signal aborts (the rule run was canceled). */
@@ -193,103 +144,9 @@ export async function runAction(
       return `dry run: ${text}`; // the engine notes it in the trace
     }
   }
-  // default to the interface the telegram came from
-  const fromIface = isTelegram(trigger) ? trigger.interface : undefined;
-  switch (a.action) {
-    case "write": {
-      const iface = a.interface ?? fromIface ?? ctx.defaultInterface;
-      const value = render(a.value, trigger); // "{{value}}" passes e.g. an MQTT payload through
-      if (!a.verify) return ctx.write(iface, a.ga, value, a.dpt);
-      return writeVerified(ctx, iface, a.ga, value, a.dpt, a.verify, trigger, signal);
-    }
-    case "wol":
-      return sendWol(renderString(a.mac, trigger), a.address, a.port);
-    case "delay":
-      return sleep(parseDuration(a.for)!, signal);
-    case "repeat": {
-      // e.g. blink a lamp: then [on, delay, off], every 500ms; a dry run reports the first round
-      const texts: string[] = [];
-      for (let i = 0; i < a.times; i++) {
-        if (i > 0 && a.every) await sleep(parseDuration(a.every)!, signal);
-        for (const x of a.then) {
-          if (signal?.aborted) throw new Error("canceled");
-          const r = await runAction(x, ctx, trigger, signal);
-          if (i === 0 && typeof r === "string") texts.push(r.replace(/^dry run: /, ""));
-        }
-      }
-      return texts.length ? `dry run: repeat ${a.times}x: ${texts.join("; ")}` : undefined;
-    }
-    case "modbus":
-      return writeModbus(a, ctx, trigger, signal);
-    case "wled": {
-      return sendWled(renderString(a.host, trigger), wledState(a, trigger), a.timeout);
-    }
-    case "hue":
-      return sendHue(a, trigger);
-    case "ocpp": {
-      if (!ctx.ocpp) throw new Error("ocpp not configured");
-      const res = await ctx.ocpp(ocppCommand(a, trigger));
-      return void log.info(`ocpp: ${res}`);
-    }
-    case "rule": {
-      if (!ctx.setRuleEnabled) throw new Error("rule action not available here");
-      return ctx.setRuleEnabled(a.rule, truthy(render(a.enabled, trigger)));
-    }
-    case "email": {
-      if (!ctx.sendMail) throw new Error("mail not configured");
-      const to = recipients(render(a.to, trigger));
-      return ctx.sendMail(a.account, { to, subject: renderString(a.subject, trigger), text: renderString(a.body ?? "", trigger) });
-    }
-    case "set": {
-      if (!ctx.setVariable) throw new Error("variables not configured");
-      return ctx.setVariable(a.variable, render(a.value, trigger));
-    }
-    case "notify": {
-      if (!ctx.notify) throw new Error("notify not configured");
-      return ctx.notify(notifyText(a, trigger), a.ack, ctx.rule ?? "", signal);
-    }
-    case "say": {
-      if (!ctx.say) throw new Error("speech not configured");
-      const s = say(a, trigger);
-      return ctx.say(s.speakers, s.text, s.opts, signal);
-    }
-    case "sound": {
-      if (!ctx.sound) throw new Error("speech not configured");
-      const s = sound(a, trigger);
-      return ctx.sound(s.speakers, s.spec, s.opts, signal);
-    }
-    case "ack": {
-      if (!ctx.acknowledge) throw new Error("notify not configured");
-      if (!ctx.acknowledge(a.rule, ctx.rule ?? "rule")) log.info(`ack: no open alert of rule "${a.rule}"`);
-      return;
-    }
-    case "read":
-      return ctx.read(a.interface ?? fromIface ?? ctx.defaultInterface, a.ga);
-    case "log":
-      return log.info(renderString(a.message, trigger));
-    case "mqtt": {
-      const p = render(a.payload === undefined ? "{{value}}" : a.payload, trigger);
-      const payload = typeof p === "string" ? p : JSON.stringify(p);
-      return ctx.publish(renderString(a.topic, trigger), payload, { retain: a.retain, qos: a.qos });
-    }
-    case "webhook": {
-      const url = renderString(a.url, trigger);
-      const method = (a.method ?? "POST").toUpperCase();
-      const body = render(a.body === undefined ? { trigger } : a.body, trigger);
-      const headers: Record<string, string> = { "content-type": "application/json" };
-      for (const [k, v] of Object.entries(a.headers ?? {})) headers[k.toLowerCase()] = renderString(v, trigger);
-      const res = await fetch(url, {
-        method,
-        headers,
-        body: method === "GET" || method === "HEAD" ? undefined : typeof body === "string" ? body : JSON.stringify(body),
-        signal: AbortSignal.timeout(parseDuration(a.timeout ?? "10s")!),
-      });
-      if (!res.ok) throw new Error(`webhook ${method} ${url} -> HTTP ${res.status}`);
-      return;
-    }
-    default:
-      throw new Error(`unknown action ${(a as { action: string }).action}`);
-  }
+  const h = ACTIONS[a.action] as Handler<Action> | undefined;
+  if (!h) throw new Error(`unknown action ${(a as { action: string }).action}`);
+  return h.run(a, ctx, trigger, signal);
 }
 
 const j = (v: unknown) => JSON.stringify(v);
@@ -427,3 +284,168 @@ async function writeVerified(
   }
   throw new Error(error);
 }
+
+type Ev = TriggerEvent | { error: string } | undefined;
+
+/**
+ * One entry per action type, in ACTIONS below. `dry`: what it would change, as one line (the dry run logs it instead of running); left out,
+ * the action changes nothing and runs even in a dry run. `run`: do it (a string result is a note for the trace).
+ * Adding an action: the union in config-types.ts, validation in config-validate.ts, and an entry here: the compiler refuses an
+ * Action without one, and actions.test.ts checks the docs mention it.
+ */
+interface Handler<A> {
+  dry?(a: A, ctx: ActionContext, trigger: Ev): string;
+  run(a: A, ctx: ActionContext, trigger: Ev, signal?: AbortSignal): Promise<string | void> | string | void;
+}
+type Handlers = { [K in Action["action"]]: Handler<Extract<Action, { action: K }>> };
+
+/** The interface an action uses: its own, else the one the telegram came from, else the first. */
+const ifaceOf = (a: { interface?: string }, ctx: ActionContext, trigger: Ev) => a.interface ?? (isTelegram(trigger) ? trigger.interface : undefined) ?? ctx.defaultInterface;
+
+const ACTIONS: Handlers = {
+  write: {
+    dry: (a, ctx, t) => `write ${ifaceOf(a, ctx, t)} ${a.ga} = ${j(render(a.value, t))}${a.verify ? ` (verify via ${a.verify.ga})` : ""}`,
+    run: (a, ctx, t, signal) => {
+      const iface = ifaceOf(a, ctx, t);
+      const value = render(a.value, t); // "{{value}}" passes e.g. an MQTT payload through
+      if (!a.verify) return ctx.write(iface, a.ga, value, a.dpt);
+      return writeVerified(ctx, iface, a.ga, value, a.dpt, a.verify, t, signal);
+    },
+  },
+  read: { run: (a, ctx, t) => ctx.read(ifaceOf(a, ctx, t), a.ga) },
+  log: { run: (a, _ctx, t) => log.info(renderString(a.message, t)) },
+  webhook: {
+    dry: (a, _ctx, t) => `webhook ${(a.method ?? "POST").toUpperCase()} ${renderString(a.url, t)}`,
+    run: async (a, _ctx, t) => {
+      const url = renderString(a.url, t);
+      const method = (a.method ?? "POST").toUpperCase();
+      const body = render(a.body === undefined ? { trigger: t } : a.body, t);
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      for (const [k, v] of Object.entries(a.headers ?? {})) headers[k.toLowerCase()] = renderString(v, t);
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: method === "GET" || method === "HEAD" ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+        signal: AbortSignal.timeout(parseDuration(a.timeout ?? "10s")!),
+      });
+      if (!res.ok) throw new Error(`webhook ${method} ${url} -> HTTP ${res.status}`);
+    },
+  },
+  mqtt: {
+    dry: (a, _ctx, t) => {
+      const p = render(a.payload === undefined ? "{{value}}" : a.payload, t);
+      return `mqtt ${renderString(a.topic, t)} ${typeof p === "string" ? p : j(p)}${a.retain ? " (retain)" : ""}`;
+    },
+    run: (a, ctx, t) => {
+      const p = render(a.payload === undefined ? "{{value}}" : a.payload, t);
+      const payload = typeof p === "string" ? p : JSON.stringify(p);
+      return ctx.publish(renderString(a.topic, t), payload, { retain: a.retain, qos: a.qos });
+    },
+  },
+  delay: { run: (a, _ctx, _t, signal) => sleep(parseDuration(a.for)!, signal) },
+  repeat: {
+    // e.g. blink a lamp: then [on, delay, off], every 500ms; a dry run reports the first round
+    run: async (a, ctx, t, signal) => {
+      const texts: string[] = [];
+      for (let i = 0; i < a.times; i++) {
+        if (i > 0 && a.every) await sleep(parseDuration(a.every)!, signal);
+        for (const x of a.then) {
+          if (signal?.aborted) throw new Error("canceled");
+          const r = await runAction(x, ctx, t, signal);
+          if (i === 0 && typeof r === "string") texts.push(r.replace(/^dry run: /, ""));
+        }
+      }
+      return texts.length ? `dry run: repeat ${a.times}x: ${texts.join("; ")}` : undefined;
+    },
+  },
+  wol: { dry: (a, _ctx, t) => `wol ${renderString(a.mac, t)}`, run: (a, _ctx, t) => sendWol(renderString(a.mac, t), a.address, a.port) },
+  modbus: {
+    dry: (a, _ctx, t) =>
+      `modbus ${renderString(a.host, t)} unit ${a.unit ?? 1} ${a.sunspec !== undefined ? `sunspec ${a.sunspec}` : `${a.kind ?? "holding"} ${a.register}`} = ${j(render(a.value, t))}${a.verify ? " (verify)" : ""}`,
+    run: (a, ctx, t, signal) => writeModbus(a, ctx, t, signal),
+  },
+  wled: { dry: (a, _ctx, t) => `wled ${renderString(a.host, t)} ${j(wledState(a, t))}`, run: (a, _ctx, t) => sendWled(renderString(a.host, t), wledState(a, t), a.timeout) },
+  hue: {
+    dry: (a, _ctx, t) => {
+      const { key: _key, action: _a, bridge, ...rest } = a;
+      return `hue ${bridge} ${j(render(rest, t))}`;
+    },
+    run: (a, _ctx, t) => sendHue(a, t),
+  },
+  ocpp: {
+    dry: (a, _ctx, t) => `ocpp ${ocppText(ocppCommand(a, t))}`,
+    run: async (a, ctx, t) => {
+      if (!ctx.ocpp) throw new Error("ocpp not configured");
+      const res = await ctx.ocpp(ocppCommand(a, t));
+      log.info(`ocpp: ${res}`);
+    },
+  },
+  rule: {
+    dry: (a, _ctx, t) => `rule "${a.rule}" ${truthy(render(a.enabled, t)) ? "resume" : "pause"}`,
+    run: (a, ctx, t) => {
+      if (!ctx.setRuleEnabled) throw new Error("rule action not available here");
+      return ctx.setRuleEnabled(a.rule, truthy(render(a.enabled, t)));
+    },
+  },
+  email: {
+    dry: (a, _ctx, t) => {
+      const to = render(a.to, t);
+      return `email${a.account ? ` via ${a.account}` : ""} to ${(Array.isArray(to) ? to : [to]).join(", ")}: ${renderString(a.subject, t)}`;
+    },
+    run: (a, ctx, t) => {
+      if (!ctx.sendMail) throw new Error("mail not configured");
+      const to = recipients(render(a.to, t));
+      return ctx.sendMail(a.account, { to, subject: renderString(a.subject, t), text: renderString(a.body ?? "", t) });
+    },
+  },
+  set: {
+    dry: (a, _ctx, t) => `set ${a.variable} = ${j(render(a.value, t))}`,
+    run: (a, ctx, t) => {
+      if (!ctx.setVariable) throw new Error("variables not configured");
+      return ctx.setVariable(a.variable, render(a.value, t));
+    },
+  },
+  notify: {
+    dry: (a, _ctx, t) => {
+      const m = notifyText(a, t);
+      const steps = a.ack?.escalate?.length ?? 0;
+      return `notify ${m.to.join(", ")}: ${j(m.title ? `${m.title}: ${m.message}` : m.message)}${a.ack ? ` (ack within ${a.ack.within}${steps ? `, ${steps} escalation step(s)` : ""})` : ""}`;
+    },
+    run: async (a, ctx, t, signal) => {
+      if (!ctx.notify) throw new Error("notify not configured");
+      return ctx.notify(notifyText(a, t), a.ack, ctx.rule ?? "", signal);
+    },
+  },
+  ack: {
+    dry: (a) => `ack alert of rule "${a.rule}"`,
+    run: (a, ctx) => {
+      if (!ctx.acknowledge) throw new Error("notify not configured");
+      if (!ctx.acknowledge(a.rule, ctx.rule ?? "rule")) log.info(`ack: no open alert of rule "${a.rule}"`);
+    },
+  },
+  say: {
+    dry: (a, _ctx, t) => {
+      const s = say(a, t);
+      return `say ${s.speakers.join(", ")}${s.opts.volume !== undefined ? ` at ${s.opts.volume} %` : ""}: ${j(s.text)}`;
+    },
+    run: (a, ctx, t, signal) => {
+      if (!ctx.say) throw new Error("speech not configured");
+      const s = say(a, t);
+      return ctx.say(s.speakers, s.text, s.opts, signal);
+    },
+  },
+  sound: {
+    dry: (a, _ctx, t) => {
+      const s = sound(a, t);
+      return `sound ${s.speakers.join(", ")}: ${s.spec.sound ?? s.spec.file ?? s.spec.url}${s.opts.volume !== undefined ? ` at ${s.opts.volume} %` : ""}`;
+    },
+    run: (a, ctx, t, signal) => {
+      if (!ctx.sound) throw new Error("speech not configured");
+      const s = sound(a, t);
+      return ctx.sound(s.speakers, s.spec, s.opts, signal);
+    },
+  },
+};
+
+/** Every action type, for tests and tools. */
+export const ACTION_TYPES = Object.keys(ACTIONS) as Action["action"][];

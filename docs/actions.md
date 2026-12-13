@@ -104,4 +104,4 @@ After `retries` + 1 failed attempts the action fails and the rule logs an error.
 Matching rules run in parallel, so a rule waiting on a verify doesn't delay other rules. Actions inside one rule
 still run in order: a later action starts only after the verified write is confirmed or has given up.
 
-**Adding an action type:** extend `Action` in [src/core/config-types.ts](../src/core/config-types.ts), validate it in [src/core/config-validate.ts](../src/core/config-validate.ts) and add a `case` in [src/core/actions.ts](../src/core/actions.ts).
+**Adding an action type:** extend `Action` in [src/core/config-types.ts](../src/core/config-types.ts), validate it in [src/core/config-validate.ts](../src/core/config-validate.ts) and add an entry to the `ACTIONS` table in [src/core/actions.ts](../src/core/actions.ts) (what it does in a dry run, and how to run it; the compiler refuses an action without one).
