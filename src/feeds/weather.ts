@@ -5,6 +5,7 @@ import { parseDuration, type WeatherConfig } from "../core/config";
 import type { Location } from "../operators/sun";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
+import { getJson, PeriodicFeed } from "./feed-base";
 
 const DAY_FIELDS = ["tempMax", "tempMin", "rain", "rainChance", "sunHours", "gustsMax", "radiation", "pv", "thunderstorm"] as const;
 
@@ -151,27 +152,23 @@ export interface WeatherIO {
 }
 
 const defaultIO: WeatherIO = {
-  async fetch(url) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new Error(`open-meteo -> HTTP ${res.status}`);
-    return res.json();
-  },
+  fetch: (url) => getJson(url, { timeoutMs: 15_000, name: "open-meteo" }),
 };
 
 /** Polls Open-Meteo; hands every fresh set of values to `onUpdate` (the engine's weather triggers). */
-export class WeatherFeed {
+export class WeatherFeed extends PeriodicFeed {
   values: Record<string, number> = {};
   private at?: string;
   private error?: string;
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
 
   constructor(
     readonly cfg: WeatherConfig,
     private loc: Location,
     private onUpdate: (values: Record<string, number>) => void,
     private io: WeatherIO = defaultIO,
-  ) {}
+  ) {
+    super();
+  }
 
   async refresh() {
     try {
@@ -195,18 +192,8 @@ export class WeatherFeed {
     }
   }
 
-  start() {
-    const every = parseDuration(this.cfg.every ?? "15m")!;
-    const tick = async () => {
-      await this.refresh();
-      if (!this.stopped) this.timer = setTimeout(tick, every);
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+  protected delay() {
+    return parseDuration(this.cfg.every ?? "15m")!;
   }
 
   status() {

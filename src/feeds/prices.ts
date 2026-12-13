@@ -6,6 +6,7 @@ import { parseDuration, type PricesConfig, type RenewablesConfig } from "../core
 import { resolveTime, type Location } from "../operators/sun";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
+import { getJson, PeriodicFeed } from "./feed-base";
 
 export interface PriceSlot {
   start: number; // epoch ms
@@ -117,11 +118,7 @@ export interface PriceIO {
 }
 
 const defaultIO: PriceIO = {
-  async fetch(url, init) {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`${new URL(url).host} -> HTTP ${res.status}`);
-    return res.json();
-  },
+  fetch: (url, init) => getJson(url, { timeoutMs: 20_000, name: "host", init }),
 };
 
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -157,19 +154,19 @@ const KEEP_MS = 48 * HOUR;
  * Keeps time slots of values fresh (prices, renewable share): fetch at start and every `every`, retry after 5 min
  * on failure. New slots replace known ones from their first start on; slots older than 48 h are dropped.
  */
-export class SlotFeed {
+export class SlotFeed extends PeriodicFeed {
   slots: PriceSlot[] = [];
   protected at?: string;
   protected error?: string;
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
 
   constructor(
     private label: string,
     private every: string,
     private fetchSlots: () => Promise<PriceSlot[]>,
     private counter: { inc(l: Record<string, string>): void },
-  ) {}
+  ) {
+    super();
+  }
 
   merge(fresh: PriceSlot[], now = Date.now()) {
     const first = fresh[0]?.start ?? Infinity;
@@ -193,18 +190,10 @@ export class SlotFeed {
     }
   }
 
-  start() {
+  /** After a failed refresh (it returns false) the next try comes sooner. */
+  protected delay(ok: unknown) {
     const every = parseDuration(this.every)!;
-    const tick = async () => {
-      const ok = await this.refresh();
-      if (!this.stopped) this.timer = setTimeout(tick, ok ? every : Math.min(every, RETRY_MS));
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+    return ok ? every : Math.min(every, RETRY_MS);
   }
 
   current(now = Date.now()) {

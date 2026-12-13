@@ -3,7 +3,7 @@
 
 import { parseDuration, type RssFeedConfig } from "../core/config";
 import { metrics } from "../core/metrics";
-import { log } from "../core/log";
+import { Failures, getText, RefreshLoop } from "./feed-base";
 
 export interface RssItem {
   id: string; // guid / id, else link, else title
@@ -70,11 +70,7 @@ export interface RssIO {
 }
 
 const defaultIO: RssIO = {
-  async fetch(url) {
-    const res = await fetch(url, { headers: { accept: "application/rss+xml, application/atom+xml, application/xml, text/xml" }, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.text();
-  },
+  fetch: (url) => getText(url, { timeoutMs: 20_000, headers: { accept: "application/rss+xml, application/atom+xml, application/xml, text/xml" } }),
 };
 
 const SEEN_MAX = 1000; // ids kept per feed, so an item that drops out and comes back doesn't fire again
@@ -83,9 +79,8 @@ const SEEN_MAX = 1000; // ids kept per feed, so an item that drops out and comes
 export class RssFeed {
   private seen = new Map<string, Set<string>>();
   private last = new Map<string, { items: number; latest?: string; at: string }>();
-  private errors = new Map<string, string>();
-  private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private stopped = false;
+  private failures = new Failures(); // by feed name
+  private loops: RefreshLoop[] = []; // one per feed: each has its own `every`
 
   constructor(
     readonly cfg: Record<string, RssFeedConfig>,
@@ -102,34 +97,25 @@ export class RssFeed {
       const next = new Set([...items.map((i) => i.id), ...(seen ?? [])].slice(0, SEEN_MAX));
       this.seen.set(name, next);
       this.last.set(name, { items: items.length, latest: items[0]?.title, at: new Date().toISOString() });
-      this.errors.delete(name);
+      this.failures.ok(name);
       metrics.rssFetches.inc({ feed: name, result: "ok" });
       if (fresh.length) this.onItems(name, fresh.reverse()); // oldest first
     } catch (e) {
-      const msg = (e as Error).message;
-      if (this.errors.get(name) !== msg) log.warn(`rss ${name}: ${msg}`);
-      this.errors.set(name, msg);
+      this.failures.fail(name, e, (m) => `rss ${name}: ${m}`);
       metrics.rssFetches.inc({ feed: name, result: "error" });
     }
   }
 
   start() {
-    for (const name of Object.keys(this.cfg)) {
-      const every = parseDuration(this.cfg[name]!.every ?? "15m")!;
-      const tick = async () => {
-        await this.refresh(name);
-        if (!this.stopped) this.timers.set(name, setTimeout(tick, every));
-      };
-      void tick();
-    }
+    this.loops = Object.keys(this.cfg).map((name) => new RefreshLoop(() => this.refresh(name), () => parseDuration(this.cfg[name]!.every ?? "15m")!));
+    for (const l of this.loops) l.start();
   }
 
   stop() {
-    this.stopped = true;
-    for (const t of this.timers.values()) clearTimeout(t);
+    for (const l of this.loops) l.stop();
   }
 
   status() {
-    return Object.fromEntries(Object.keys(this.cfg).map((n) => [n, { url: this.cfg[n]!.url, ...this.last.get(n), ...(this.errors.has(n) && { error: this.errors.get(n) }) }]));
+    return Object.fromEntries(Object.keys(this.cfg).map((n) => [n, { url: this.cfg[n]!.url, ...this.last.get(n), ...(this.failures.get(n) !== undefined && { error: this.failures.get(n) }) }]));
   }
 }

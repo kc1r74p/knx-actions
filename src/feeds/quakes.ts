@@ -5,7 +5,7 @@ import { parseDuration, type EarthquakesConfig } from "../core/config";
 import { distanceM } from "./aircraft";
 import type { Location } from "../operators/sun";
 import { metrics } from "../core/metrics";
-import { log } from "../core/log";
+import { Failures, getJson, PeriodicFeed } from "./feed-base";
 
 export interface Quake {
   id: string;
@@ -44,58 +44,43 @@ export interface QuakeIO {
 }
 
 const defaultIO: QuakeIO = {
-  async fetch(url) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new Error(`USGS -> HTTP ${res.status}`);
-    return res.json();
-  },
+  fetch: (url) => getJson(url, { timeoutMs: 15_000, name: "USGS" }),
 };
 
 /** Polls the feed; hands each list to `onUpdate` (RuleEngine.onQuakes, which remembers what it has seen). */
-export class QuakeFeed {
+export class QuakeFeed extends PeriodicFeed {
   quakes: Quake[] = [];
   private at?: string;
-  private error?: string;
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
+  private failures = new Failures();
 
   constructor(
     readonly cfg: EarthquakesConfig,
     private loc: Location,
     private onUpdate: (list: Quake[]) => void,
     private io: QuakeIO = defaultIO,
-  ) {}
+  ) {
+    super();
+  }
 
   async refresh() {
     try {
       this.quakes = parseQuakes(await this.io.fetch(USGS_URL), this.loc);
       this.at = new Date().toISOString();
-      this.error = undefined;
+      this.failures.ok();
       metrics.quakeFetches.inc({ result: "ok" });
       this.onUpdate(this.quakes);
     } catch (e) {
-      const msg = (e as Error).message;
-      if (msg !== this.error) log.warn(`earthquakes: fetch failed: ${msg}`);
-      this.error = msg;
+      this.failures.fail("", e, (m) => `earthquakes: fetch failed: ${m}`);
       metrics.quakeFetches.inc({ result: "error" });
     }
   }
 
-  start() {
-    const every = parseDuration(this.cfg.every ?? "1m")!;
-    const tick = async () => {
-      await this.refresh();
-      if (!this.stopped) this.timer = setTimeout(tick, every);
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+  protected delay() {
+    return parseDuration(this.cfg.every ?? "1m")!;
   }
 
   status() {
-    return { at: this.at, ...(this.error && { error: this.error }), lastHour: this.quakes.slice(0, 5) };
+    const error = this.failures.get();
+    return { at: this.at, ...(error && { error }), lastHour: this.quakes.slice(0, 5) };
   }
 }

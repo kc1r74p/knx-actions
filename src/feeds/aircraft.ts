@@ -7,6 +7,7 @@ import { parseDuration, type AircraftConfig } from "../core/config";
 import type { Location } from "../operators/sun";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
+import { Failures, getJson, PeriodicFeed } from "./feed-base";
 
 export interface Aircraft {
   hex: string; // ICAO 24-bit address, lower case ("~" prefix: non-ICAO, e.g. TIS-B)
@@ -90,11 +91,7 @@ export interface AircraftIO {
 }
 
 const defaultIO: AircraftIO = {
-  async fetch(url) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (!res.ok) throw new Error(`${new URL(url).host} -> HTTP ${res.status}`);
-    return res.json();
-  },
+  fetch: (url) => getJson(url, { timeoutMs: 5000, name: "host" }),
   now: () => Date.now(),
 };
 
@@ -102,13 +99,11 @@ const defaultIO: AircraftIO = {
  * Polls the aircraft JSON and hands the list on (`onUpdate`). When fetches keep failing for `lostAfter`, an empty
  * list is handed on once, so "leave" rules don't wait forever on a dead receiver.
  */
-export class AircraftFeed {
+export class AircraftFeed extends PeriodicFeed {
   aircraft: Aircraft[] = [];
   private at?: number; // last successful fetch (epoch ms)
-  private error?: string;
+  private failures = new Failures();
   private emptied = false;
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
   readonly center: Location;
 
   constructor(
@@ -117,6 +112,7 @@ export class AircraftFeed {
     private onUpdate: (list: Aircraft[]) => void,
     private io: AircraftIO = defaultIO,
   ) {
+    super();
     this.center = cfg.center ?? location!;
   }
 
@@ -133,7 +129,7 @@ export class AircraftFeed {
     const now = this.io.now();
     this.aircraft = this.parse(json);
     this.at = now;
-    this.error = undefined;
+    this.failures.ok();
     this.emptied = false;
     if (notify) this.onUpdate(this.aircraft);
     return this.aircraft;
@@ -145,9 +141,7 @@ export class AircraftFeed {
       metrics.aircraftFetches.inc({ result: "ok" });
       this.ingest(json);
     } catch (e) {
-      const msg = (e as Error).message;
-      if (msg !== this.error) log.warn(`aircraft: fetch failed: ${msg}`);
-      this.error = msg;
+      this.failures.fail("", e, (m) => `aircraft: fetch failed: ${m}`);
       metrics.aircraftFetches.inc({ result: "error" });
       const lost = parseDuration(this.cfg.lostAfter ?? "30s")!;
       if (!this.emptied && this.at !== undefined && this.io.now() - this.at >= lost) {
@@ -159,24 +153,14 @@ export class AircraftFeed {
     }
   }
 
-  start() {
-    const every = parseDuration(this.cfg.every ?? "2s")!;
-    const tick = async () => {
-      await this.refresh();
-      if (!this.stopped) this.timer = setTimeout(tick, every);
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+  protected delay() {
+    return parseDuration(this.cfg.every ?? "2s")!;
   }
 
   status() {
     return {
       at: this.at && new Date(this.at).toISOString(),
-      ...(this.error && { error: this.error }),
+      ...(this.failures.get() && { error: this.failures.get() }),
       count: this.aircraft.length,
       nearest: this.aircraft.slice(0, 5).map(({ hex, flight, distance, altitude }) => ({ hex, flight, distance, altitude })),
     };

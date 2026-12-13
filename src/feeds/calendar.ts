@@ -5,7 +5,7 @@
 
 import { parseDuration, type CalendarConfig } from "../core/config";
 import { metrics } from "../core/metrics";
-import { log } from "../core/log";
+import { Failures, getText, RefreshLoop } from "./feed-base";
 
 /** One occurrence of an event. */
 export interface Occurrence {
@@ -302,11 +302,7 @@ export interface CalendarIO {
 }
 
 const defaultIO: CalendarIO = {
-  async fetch(url, headers) {
-    const res = await fetch(url.replace(/^webcal:/i, "https:"), { headers, signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.text();
-  },
+  fetch: (url, headers) => getText(url.replace(/^webcal:/i, "https:"), { timeoutMs: 30_000, headers }),
 };
 
 const DAY = 86_400_000;
@@ -314,10 +310,9 @@ const DAY = 86_400_000;
 /** Fetches each calendar every `every` and keeps the occurrences from 2 days back to 60 days ahead. */
 export class CalendarFeed {
   readonly occurrences = new Map<string, Occurrence[]>();
-  private errors = new Map<string, string>();
+  private failures = new Failures(); // by calendar name
   private at = new Map<string, string>();
-  private timers: ReturnType<typeof setTimeout>[] = [];
-  private stopped = false;
+  private loops: RefreshLoop[] = []; // one per calendar: each has its own `every`
 
   constructor(
     readonly cfg: Record<string, CalendarConfig>,
@@ -330,30 +325,21 @@ export class CalendarFeed {
       const events = parseIcs(await this.io.fetch(c.url, c.headers));
       this.occurrences.set(name, expand(events, now - 2 * DAY, now + 60 * DAY));
       this.at.set(name, new Date(now).toISOString());
-      this.errors.delete(name);
+      this.failures.ok(name);
       metrics.calendarFetches.inc({ calendar: name, result: "ok" });
     } catch (e) {
-      const msg = (e as Error).message;
-      if (this.errors.get(name) !== msg) log.warn(`calendar ${name}: fetch failed: ${msg}`);
-      this.errors.set(name, msg);
+      this.failures.fail(name, e, (m) => `calendar ${name}: fetch failed: ${m}`);
       metrics.calendarFetches.inc({ calendar: name, result: "error" });
     }
   }
 
   start() {
-    for (const name of Object.keys(this.cfg)) {
-      const every = parseDuration(this.cfg[name]!.every ?? "15m")!;
-      const tick = async () => {
-        await this.refresh(name);
-        if (!this.stopped) this.timers.push(setTimeout(tick, every));
-      };
-      void tick();
-    }
+    this.loops = Object.keys(this.cfg).map((name) => new RefreshLoop(() => this.refresh(name), () => parseDuration(this.cfg[name]!.every ?? "15m")!));
+    for (const l of this.loops) l.start();
   }
 
   stop() {
-    this.stopped = true;
-    for (const t of this.timers) clearTimeout(t);
+    for (const l of this.loops) l.stop();
   }
 
   status(now = Date.now()) {
@@ -362,7 +348,7 @@ export class CalendarFeed {
         name,
         {
           at: this.at.get(name),
-          ...(this.errors.has(name) && { error: this.errors.get(name) }),
+          ...(this.failures.get(name) !== undefined && { error: this.failures.get(name) }),
           next: (this.occurrences.get(name) ?? [])
             .filter((o) => o.end > now)
             .slice(0, 5)

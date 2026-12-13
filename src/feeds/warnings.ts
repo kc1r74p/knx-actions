@@ -8,7 +8,7 @@
 import { parseDuration, type WarningSource, type WarningsConfig } from "../core/config";
 import type { Location } from "../operators/sun";
 import { metrics } from "../core/metrics";
-import { log } from "../core/log";
+import { Failures, getJson, PeriodicFeed } from "./feed-base";
 
 export const SEVERITIES = ["minor", "moderate", "severe", "extreme"] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -106,29 +106,25 @@ export interface WarningIO {
 }
 
 const defaultIO: WarningIO = {
-  async fetch(url) {
-    // api.weather.gov rejects requests without a User-Agent
-    const res = await fetch(url, { headers: { "user-agent": "knx-actions", accept: "application/geo+json, application/json" }, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`${new URL(url).host} -> HTTP ${res.status}`);
-    return res.json();
-  },
+  // api.weather.gov rejects requests without a User-Agent
+  fetch: (url) => getJson(url, { timeoutMs: 20_000, headers: { "user-agent": "knx-actions", accept: "application/geo+json, application/json" }, name: "host" }),
   now: () => Date.now(),
 };
 
 /** Polls all sources every `every`; hands the merged list of active warnings to `onUpdate` (RuleEngine.onWarnings). */
-export class WarningFeed {
+export class WarningFeed extends PeriodicFeed {
   private bySource = new Map<number, Warning[]>(); // source index -> its last good list
-  private errors = new Map<number, string>();
+  private failures = new Failures(); // by source index
   private at?: string;
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
 
   constructor(
     readonly cfg: WarningsConfig,
     private loc: Location | undefined,
     private onUpdate: (list: Warning[]) => void,
     private io: WarningIO = defaultIO,
-  ) {}
+  ) {
+    super();
+  }
 
   /** Active warnings: not expired, unique by id. */
   get warnings(): Warning[] {
@@ -147,12 +143,10 @@ export class WarningFeed {
       this.cfg.sources.map(async (s, i) => {
         try {
           this.bySource.set(i, parseSource(s, await this.io.fetch(sourceUrl(s, this.loc))));
-          this.errors.delete(i);
+          this.failures.ok(String(i));
           metrics.warningFetches.inc({ source: s.source, result: "ok" });
         } catch (e) {
-          const msg = (e as Error).message;
-          if (this.errors.get(i) !== msg) log.warn(`warnings (${s.source}): fetch failed: ${msg}`);
-          this.errors.set(i, msg);
+          this.failures.fail(String(i), e, (m) => `warnings (${s.source}): fetch failed: ${m}`);
           metrics.warningFetches.inc({ source: s.source, result: "error" });
         }
       }),
@@ -162,22 +156,12 @@ export class WarningFeed {
     this.onUpdate(this.warnings);
   }
 
-  start() {
-    const every = parseDuration(this.cfg.every ?? "5m")!;
-    const tick = async () => {
-      await this.refresh();
-      if (!this.stopped) this.timer = setTimeout(tick, every);
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+  protected delay() {
+    return parseDuration(this.cfg.every ?? "5m")!;
   }
 
   status() {
-    const errors = [...this.errors].map(([i, e]) => `${this.cfg.sources[i]!.source}: ${e}`);
+    const errors = this.failures.entries().map(([i, e]) => `${this.cfg.sources[Number(i)]!.source}: ${e}`);
     return { at: this.at, ...(errors.length && { errors }), active: this.warnings };
   }
 }
