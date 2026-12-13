@@ -3,6 +3,7 @@
 - [KNX Secure](#knx-secure)
 - [MQTT](#mqtt)
 - [Home Assistant](#home-assistant)
+- [Entities (Home Assistant discovery)](#entities-home-assistant-discovery)
 - [Webhooks](#webhooks)
 - [Incoming webhooks](#incoming-webhooks)
 - [Push messages and acknowledgment](#push-messages-and-acknowledgment)
@@ -189,6 +190,73 @@ action through the REST API with a [long-lived access token](https://developers.
 ```
 
 The other way without MQTT (HA calling knx-actions over HTTP) isn't supported yet: use `mqtt.publish` as above.
+
+## Entities (Home Assistant discovery)
+
+`entities` makes KNX lights, covers, sensors and scenes appear in Home Assistant by themselves, with no YAML on the HA side
+(HA's [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery)). From HA they reach Alexa, Google Home
+and Apple Home: [Recipes: voice assistants](recipes.md#recipes-voice-assistants-alexa-google-home-apple).
+
+```yaml
+mqtt:
+  url: mqtt://broker:1883               # the broker Home Assistant's MQTT integration uses
+  discovery: {}                         # on; options: prefix (homeassistant), base (knx-actions), node, name
+
+groupAddresses:                         # every GA used below needs its dpt (from ETS)
+  1/1/2:  { name: Kitchen light,        dpt: "1.001" }
+  1/1/12: { name: Kitchen light status, dpt: "1.001" }
+  # ...
+
+entities:
+  kitchen_light:
+    type: light
+    name: Kitchen light                 # what you say: "Alexa, turn on the kitchen light"
+    area: Kitchen
+    command: 1/1/2                      # written when HA says ON / OFF
+    state: 1/1/12                       # the actuator's status object, so HA shows the real state (also for the wall switch)
+    brightness: { command: 4/1/1, state: 4/1/2 }          # 0-100 % (DPT 5.001), optional
+    colorTemp: { command: 4/1/5, state: 4/1/6 }           # kelvin (DPT 7.600), optional; min / max: 2200 / 6500
+  living_blinds:
+    type: cover
+    name: Living room blinds
+    move: 3/1/1                         # up/down (DPT 1.008: true = down)
+    stop: 3/1/2                         # optional
+    position: { command: 3/1/3, state: 3/1/4 }            # 0-100 %, optional
+  living_temperature: { type: sensor, name: Living room temperature, state: 2/1/1, unit: "°C", class: temperature, precision: 1 }
+  basement_window: { type: binary_sensor, name: Basement window, state: 8/0/4, class: window }
+  movie_night: { type: scene, name: Movie night, command: 5/1/3, value: 2 }   # KNX scene 3 (0-based: 2)
+```
+
+### Entity types
+
+| `type` | Fields | Notes |
+| --- | --- | --- |
+| `light` | `command`, `state?`, `brightness? { command, state? }`, `colorTemp? { command, state?, min?, max? }` | `command` takes `ON` / `OFF`. Brightness is 0-100 %, color temperature kelvin. |
+| `switch` | `command`, `state?` | Plugs, pumps, anything on/off. |
+| `cover` | `move?`, `stop?`, `position? { command, state? }`, `invert?` | `OPEN` writes `move` = false (up), `CLOSE` true (down), `STOP` writes `stop`. KNX position 0 % is open, HA's 100 % is open: **inverted by default**, `invert: false` turns that off. Needs `move` and/or `position`; with only `position`, open and close write 0 / 100 %. |
+| `sensor` | `state`, `unit?`, `class?`, `precision?` | `class` is HA's device class (`temperature`, `humidity`, `power`, `energy`, ...). |
+| `binary_sensor` | `state`, `class?`, `invert?` | Window / door contacts, motion. `class`: `window`, `door`, `motion`, ... |
+| `scene` | `command`, `value` | Activating it writes `value` to the scene GA. KNX scenes are 0-based: scene 3 = `2`. |
+
+Every entity also takes `name` (required, unique), `area?` (HA's suggested area) and `interface?` (default: the first).
+
+### How it behaves
+
+- **Two directions:** a telegram on a `state` GA is published to `knx-actions/<id>/state` (retained); a command from HA, an app or a
+  voice assistant goes to `knx-actions/<id>/set` and becomes a bus write (in a dry run it is only logged).
+- **No `state` GA:** the entity assumes the command worked and shows it as the new state. A wall switch then can't update it:
+  give it its status object when you have one.
+- **After a start** the state GAs are read from the bus once, and HA shows the values as soon as they arrive.
+- **One device per entity,** named like the entity, so voice assistants hear "Kitchen light" and not "KNX house Kitchen light".
+  Names must be unique (the check says which two clash); an assistant may refuse names it hears too similar.
+- **Availability:** `knx-actions/status` is `online` while connected and `offline` (the broker's last will) when not: the entities
+  show as unavailable instead of stale.
+- **Reload:** entities are applied on a config reload. One you removed is deleted from HA (an empty retained discovery message).
+  Entities of a knx-actions that is no longer running stay in HA until you delete them there. `mqtt` itself (also `discovery`) needs a restart.
+- **Rules:** entities and rules coexist. A rule that writes the same GA changes the state in HA through its status object,
+  and the `mqtt` trigger sees HA's commands on `knx-actions/<id>/set` too (rules can react to what people say).
+- Not (yet) supported: climate (heating and AC), fans, locks, alarm panels, RGB lights. They take more fields each;
+  `mqtt` rules and the HA YAML route still work for them.
 
 ## Webhooks
 

@@ -122,6 +122,13 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   SetAVTransportURI(clip) + Play → poll until it stops → restore volume, queue + seek or radio); a group member (`x-rincon:`) is refused.
   Tests run against a fake Sonos and fake engine (`sonos.test.ts`, `speech.test.ts`). `tts/` = optional Piper container (GPL-3.0, built from
   PyPI by the user, compose profile `tts`); never bundle Piper in the image, it only talks HTTP. Voices have their own licenses (docs say so).
+- `src/integrations/ha-discovery.ts` – top-level `entities` + `mqtt.discovery`: Home Assistant MQTT discovery (light, switch, cover, sensor,
+  binary_sensor, scene). Pure `buildEntities()` → discovery payloads (one HA device per entity, `name: null`, so assistants hear the plain
+  name), command handlers (topic → `Write`, with an `echo` state when there is no status GA) and state routes (`<interface>|<ga>` → topic +
+  converter; cover position inverted by default). `HaDiscovery`: nothing is sent until `connected()` (MqttBridge `onConnect`, also the
+  last-will `<base>/status` offline), `configure()` on reload removes entities that are gone (empty retained config), `onTelegram()` →
+  retained states, `onMessage()` → `runAction(write)` (a dry run only logs). Command topics are in `mqttTopics()`, state GAs in
+  `readOnConnectFor()`. Not done: climate, fan, lock, RGB. Recipes for Alexa/Google/Apple: docs/recipes.md "voice assistants".
 - `src/integrations/onvif.ts` – `OnvifFeed` (top-level `onvif`): per device GetSystemDateAndTime (clock offset for the
   WS-UsernameToken digest) → GetCapabilities → CreatePullPointSubscription → PullMessages long poll, Renew every 60 s
   (a refused Renew = rely on pulls), HTTP Digest on 401, backoff 5 s → 60 s. Device-reported URLs keep only path+query
