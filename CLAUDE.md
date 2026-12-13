@@ -24,7 +24,10 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `feeds/` – data from the internet: prices/renewables, weather, warnings, earthquakes, space, aircraft, calendars, holidays, water, stocks, departures, rss.
 - `monitors/` – local state machines with their own timers: grid, presence, reachability, power limit.
 
-- `src/core/config.ts` – config types, `parseConfig()` (YAML via built-in `Bun.YAML`, or JSON by extension), `validate()`, `parseDuration()`. All config errors are caught here at startup.
+- Config is three files, import everything from `./config` (it re-exports the other two): `src/core/config-types.ts` (the `Config` type and
+  every config interface, constants, small helpers like `parseDuration()`), `src/core/config-validate.ts` (`validate()`, its `check*` helpers,
+  `unknownFields()`; all config errors are caught here at startup) and `src/core/config.ts` (`parseConfig()`: YAML via built-in `Bun.YAML`, or
+  JSON by extension; `${VAR}` substitution, `loadConfig()`).
   Unknown fields: `unknownFields()` walks the config against `config-keys.ts`, generated from the types by
   `scripts/gen-config-keys.ts` (TypeScript compiler, dev only). Free-form fields are `unknown`/`Record<string, unknown>` in the types.
 - `src/core/engine.ts` – `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler. `src/core/events.ts` – event types
@@ -203,7 +206,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - Keep it minimal: no new runtime deps without a strong reason; hand-written validation, no schema libs.
 - US English in all docs, comments, log and error messages (behavior, color, canceled, analyzer, fulfill). Existing identifiers like the metric `knx_actions_rule_cancelled_total` keep their names.
 - The project is MIT: new dependencies must be permissively licensed (MIT/ISC/BSD/Apache-2.0/...). No GPL/LGPL/AGPL/SSPL. Check with `bun run licenses`.
-- New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in the matching `docs/` page (`docs/actions.md`, `docs/integrations.md`, ...), update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
+- New action type: add to the `Action` union in `config-types.ts`, validate it in `validate()` (`config-validate.ts`), add a `case` in `runAction()`, document it in the matching `docs/` page (`docs/actions.md`, `docs/integrations.md`, ...), update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
 - New features are documented in the matching `docs/` page (and in the README documentation table when you add a page); keep `bun run docs:links` green.
 - New config fields must be validated in `validate()` and documented in the tables of the matching `docs/` page; run `bun run config-keys` (an unknown field is a config error, so a field missing from the types is refused).
 - Rule engine and actions must stay testable without KNX: inject behavior via `ActionContext`; test with stubs/fakes (see `src/core/verify.test.ts`).
