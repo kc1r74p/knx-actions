@@ -916,6 +916,47 @@ export interface MqttConfig {
   clientId?: string;
   /** Mirror bus telegrams to <prefix>/<interface>/<ga> as JSON {value, src, event, name, ts}. */
   publishTelegrams?: { prefix?: string; retain?: boolean };
+  /** Home Assistant MQTT discovery for the top-level `entities` (also what Alexa, Google Home and HomeKit see through HA). */
+  discovery?: DiscoveryConfig;
+}
+
+export interface DiscoveryConfig {
+  prefix?: string; // discovery topic prefix, default "homeassistant" (HA's default)
+  base?: string; // topic prefix of states and commands, default "knx-actions"
+  node?: string; // the device's id in HA, default "knx-actions"
+  name?: string; // the device's name in HA, default "KNX house"
+}
+
+/** A group address pair: write `command`, read back `state` (the actuator's status object; left out: the command is assumed to work). */
+export interface EntityGa {
+  command: string;
+  state?: string;
+}
+
+export const ENTITY_TYPES = ["light", "switch", "cover", "sensor", "binary_sensor", "scene"] as const;
+
+/**
+ * Something that shows up in Home Assistant (and from there in Alexa, Google Home, HomeKit) through MQTT discovery.
+ * light/switch: `command` (+ `state`); light also `brightness`, `colorTemp`. cover: `move` (up/down), `stop`, `position`.
+ * sensor/binary_sensor: `state`. scene: `command` + `value` (the raw value written to the scene GA).
+ */
+export interface EntityConfig {
+  type: (typeof ENTITY_TYPES)[number];
+  name: string;
+  area?: string; // suggested area in HA
+  interface?: string; // default: the first KNX interface
+  command?: string;
+  state?: string;
+  brightness?: EntityGa; // light, 0-100 % (DPT 5.001)
+  colorTemp?: EntityGa & { min?: number; max?: number }; // light, kelvin (DPT 7.600); min/max default 2200/6500
+  move?: string; // cover: up/down GA (DPT 1.008, true = down)
+  stop?: string; // cover: stop GA (DPT 1.007)
+  position?: EntityGa; // cover: 0-100 % (DPT 5.001)
+  invert?: boolean; // cover position: KNX 0 % = open, HA 100 % = open: inverted by default
+  unit?: string; // sensor
+  class?: string; // sensor / binary_sensor: HA device class (temperature, humidity, power, window, motion, ...)
+  precision?: number; // sensor: decimals
+  value?: number; // scene: the value written to `command`
 }
 
 export interface Rule {
@@ -1315,6 +1356,8 @@ export interface Config {
   notify?: NotifyConfig;
   /** Text to speech: speakers and an engine for the say action. */
   speech?: SpeechConfig;
+  /** Lights, covers, sensors and scenes for Home Assistant MQTT discovery (needs mqtt.discovery). */
+  entities?: Record<string, EntityConfig>;
   rules: Rule[];
 }
 
@@ -1439,6 +1482,93 @@ function checkCircadian(cfg: Config, err: (m: string) => void) {
 }
 
 const isPlaceholder = (v: unknown) => typeof v === "string" && /\{\{.+\}\}/.test(v);
+
+/** entities.* and mqtt.discovery */
+function checkEntities(cfg: Config, err: (m: string) => void) {
+  const d = cfg.mqtt?.discovery as unknown;
+  if (d !== undefined) {
+    if (!isMapping(d)) err("mqtt.discovery must be a mapping like { prefix: homeassistant } (or {} for the defaults)");
+    else {
+      for (const f of ["prefix", "base", "node", "name"] as const) if (d[f] !== undefined && (typeof d[f] !== "string" || !(d[f] as string).trim() || /[+#\s]/.test(d[f] as string))) err(`mqtt.discovery.${f} must be text without spaces, + or #`);
+    }
+  }
+  const ents = cfg.entities as unknown;
+  if (ents === undefined) return;
+  if (!isMapping(ents)) return err("entities must be a mapping of id -> entity, like { kitchen_light: { type: light, name: Kitchen light, command: 1/1/2 } }");
+  if (!cfg.mqtt?.discovery) err('entities need "mqtt: { discovery: {} }" (Home Assistant MQTT discovery) to appear anywhere');
+  if (!(cfg.knxInterfaces ?? []).length) err(`entities ${"need a KNX interface (top-level \"knxInterfaces\")"}`);
+  const names = new Set((cfg.knxInterfaces ?? []).map((i) => i.name));
+  const ga = (v: unknown, at: string, needDpt = true) => {
+    if (typeof v !== "string" || !GROUP_ADDR.test(v)) return err(`${at} must be a group address like 1/1/2`);
+    if (needDpt && !cfg.groupAddresses?.[v]) err(`${at}: ${v} must be listed in groupAddresses (with its dpt)`);
+  };
+  const pair = (v: unknown, at: string) => {
+    if (!isMapping(v)) return err(`${at} must be a mapping like { command: 1/1/3, state: 1/1/13 }`);
+    ga(v.command, `${at}.command`);
+    if (v.state !== undefined) ga(v.state, `${at}.state`);
+  };
+  const seen = new Map<string, string>();
+  for (const [id, e0] of Object.entries(ents)) {
+    const at = `entities.${id}`;
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) err(`${at}: the id must be lower case letters, digits, _ and - (it becomes part of topics and HA's entity id)`);
+    if (!isMapping(e0)) {
+      err(`${at} must be a mapping with type and name`);
+      continue;
+    }
+    const e = e0 as unknown as EntityConfig;
+    if (!(ENTITY_TYPES as readonly string[]).includes(e.type)) {
+      err(`${at}: type must be one of ${ENTITY_TYPES.join(", ")}`);
+      continue;
+    }
+    if (typeof e.name !== "string" || !e.name.trim()) err(`${at} needs "name" (shown in HA and to the voice assistants)`);
+    else if (seen.has(e.name.toLowerCase())) err(`${at}: the name "${e.name}" is already used by entities.${seen.get(e.name.toLowerCase())} (voice assistants need unique names)`);
+    else seen.set(e.name.toLowerCase(), id);
+    if (e.interface !== undefined && !names.has(e.interface)) err(`${at}: unknown interface "${e.interface}"`);
+    const only = (...allowed: string[]) => {
+      const extra = Object.keys(e).filter((k) => !["type", "name", "area", "interface", ...allowed].includes(k));
+      if (extra.length) err(`${at}: ${extra.join(", ")} ${extra.length > 1 ? "don't" : "doesn't"} apply to a ${e.type}`);
+    };
+    switch (e.type) {
+      case "light":
+        only("command", "state", "brightness", "colorTemp");
+        ga(e.command, `${at}.command`);
+        if (e.state !== undefined) ga(e.state, `${at}.state`);
+        if (e.brightness !== undefined) pair(e.brightness, `${at}.brightness`);
+        if (e.colorTemp !== undefined) {
+          pair(e.colorTemp, `${at}.colorTemp`);
+          for (const f of ["min", "max"] as const) if (e.colorTemp[f] !== undefined && !(Number.isInteger(e.colorTemp[f]) && e.colorTemp[f]! >= 1000 && e.colorTemp[f]! <= 10000)) err(`${at}.colorTemp.${f} must be kelvin, 1000-10000`);
+        }
+        break;
+      case "switch":
+        only("command", "state");
+        ga(e.command, `${at}.command`);
+        if (e.state !== undefined) ga(e.state, `${at}.state`);
+        break;
+      case "cover":
+        only("move", "stop", "position", "invert");
+        if (e.move === undefined && e.position === undefined) err(`${at}: a cover needs "move" (up/down GA) and/or "position"`);
+        if (e.move !== undefined) ga(e.move, `${at}.move`);
+        if (e.stop !== undefined) ga(e.stop, `${at}.stop`);
+        if (e.position !== undefined) pair(e.position, `${at}.position`);
+        if (e.invert !== undefined && typeof e.invert !== "boolean") err(`${at}.invert must be true or false`);
+        break;
+      case "sensor":
+        only("state", "unit", "class", "precision");
+        ga(e.state, `${at}.state`);
+        if (e.precision !== undefined && !(Number.isInteger(e.precision) && e.precision >= 0 && e.precision <= 6)) err(`${at}.precision must be an integer 0-6`);
+        break;
+      case "binary_sensor":
+        only("state", "class", "invert");
+        ga(e.state, `${at}.state`);
+        break;
+      case "scene":
+        only("command", "value");
+        ga(e.command, `${at}.command`);
+        if (!(Number.isInteger(e.value) && e.value! >= 0)) err(`${at}: a scene needs "value", the number written to the scene GA (KNX scenes are 0-based: scene 1 = 0)`);
+        break;
+    }
+  }
+}
 
 /** speech.* : the engine and the speakers. */
 function checkSpeech(cfg: Config, err: (m: string) => void) {
@@ -2096,6 +2226,7 @@ export function validate(cfg: Config): Config {
     } else if (ok.length !== 1) errs.push(`${where}: ${what} needs "account": ${ok.length ? `one of ${ok.join(", ")}` : `no mail account has ${kind}`}`);
   };
   if (cfg.speech !== undefined) checkSpeech(cfg, (m) => errs.push(m));
+  if (cfg.entities !== undefined || cfg.mqtt?.discovery !== undefined) checkEntities(cfg, (m) => errs.push(m));
   if (cfg.callMonitor !== undefined) {
     const c = cfg.callMonitor;
     if (!isMap(c)) errs.push("callMonitor must be a mapping like { host: 192.168.178.1 }");

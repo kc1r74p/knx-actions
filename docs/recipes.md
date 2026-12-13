@@ -7,6 +7,7 @@
 - [Recipes: push and chat messages](#recipes-push-and-chat-messages)
 - [Recipes: Sonos](#recipes-sonos)
 - [Recipes: air conditioning](#recipes-air-conditioning)
+- [Recipes: voice assistants (Alexa, Google Home, Apple)](#recipes-voice-assistants-alexa-google-home-apple)
 
 ## Recipes: heat pumps and PV
 
@@ -671,3 +672,148 @@ meter or a temperature sensor, it tells you whether the unit really runs.
     - { action: write, ga: 2/4/2, value: 24 }              # setpoint, DPT 9.001
     - { action: write, ga: 2/4/1, value: true, verify: { ga: 2/4/11 } }   # power on, confirmed by the status object
 ```
+
+## Recipes: voice assistants (Alexa, Google Home, Apple)
+
+What you want is usually one of three things. Pick the row, then the path below.
+
+| I want ... | Path |
+| --- | --- |
+| "Alexa / Hey Google / Siri, turn on the kitchen light", dim it, close the blinds, ask for the temperature, with the lights as devices in the assistant's app | [A: Home Assistant and `entities`](#a-lights-as-devices-through-home-assistant-recommended) |
+| "Hey Siri, movie night" / "I'm leaving", or a phone automation (arrive, leave, NFC tag) that runs rules | [B: Apple Shortcuts](#b-apple-shortcuts-siri-and-phone-automations) |
+| Alexa without Home Assistant | [C: Alexa without Home Assistant (fauxmo)](#c-alexa-without-home-assistant) |
+| Google Assistant phrases without Home Assistant | [D: Google without Home Assistant (IFTTT)](#d-google-assistant-without-home-assistant) |
+| The house **speaking** on an Echo, Google or HomePod speaker | [E: speech on assistant speakers](#e-speech-on-echo-google-and-homepod-speakers) |
+
+[`examples/20-voice-assistants.yaml`](../examples/20-voice-assistants.yaml) (entities) and
+[`examples/21-voice-shortcuts-and-webhooks.yaml`](../examples/21-voice-shortcuts-and-webhooks.yaml) (rules for B-E) have everything
+to copy. **Safety first:** a voice assistant can be triggered by anyone in earshot, a TV or a guest. Don't expose doors, locks,
+garage doors, heaters or anything dangerous. Alexa and Google can ask for a voice PIN on locks and garage doors, use it, or leave them out.
+
+### A: lights as devices through Home Assistant (recommended)
+
+The only path where lights, blinds, sensors and scenes are real **devices** in the assistants' apps, with state, brightness,
+groups and rooms, and the same set-up works for all three assistants.
+
+1. **A broker and HA's MQTT integration** on the same broker knx-actions uses (the Mosquitto add-on, or `docker compose --profile mqtt up -d`).
+2. **knx-actions:** add `mqtt.discovery: {}` and an `entities:` block (see [Entities](integrations.md#entities-home-assistant-discovery)
+   and the example). Restart once (the `mqtt` section needs it); after that, entity changes apply on save.
+3. **Check HA:** the entities show up under *Settings → Devices & services → MQTT*, one device each, named like the entity.
+   Switch one from HA: the actuator must click. Use its wall switch: HA must follow (that needs the `state` GA).
+4. **Hand them to the assistants,** all through Home Assistant, not knx-actions:
+   - **Apple Home:** HA's *HomeKit Bridge* integration (local, free). Choose the entities, scan its pairing code in the Home app.
+   - **Alexa and Google Home:** the easy way is *Home Assistant Cloud* (Nabu Casa, paid): switch on the Alexa / Google toggle and
+     choose which entities to expose. Without it you run your own cloud skill (Alexa Smart Home skill, Google Home action): public
+     HTTPS, an account-linking setup and a developer account. HA's docs describe both; that is a project of its own.
+5. **Say it:** "turn on the kitchen light", "set the kitchen light to 40 percent", "close the living room blinds",
+   "what is the living room temperature", "activate movie night" (scenes), "turn off all lights" (assistant groups).
+
+Notes:
+- The name you give the entity is the name you say. Keep them short, distinct and pronounceable ("Kitchen light", not "KL OG 02").
+  Alexa and Google group by room: set `area`.
+- The assistants see HA's names, not the group addresses. Renaming in HA (or the assistant's app) is fine and only changes what you say.
+- A rule can react to voice commands too: HA's command arrives on `knx-actions/<id>/set` (`when: { type: mqtt, topic: knx-actions/kitchen_light/set, value: "ON" }`).
+- It adds HA to the chain (broker, HA, then cloud or HomeKit). If HA is down, voice stops working; the wall switches never depend on it.
+
+### B: Apple Shortcuts, Siri and phone automations
+
+No Home Assistant needed: an iPhone / iPad / Mac / HomePod runs a shortcut, the shortcut calls a knx-actions
+[webhook](integrations.md#incoming-webhooks), a rule does the rest. **The shortcut's name is the Siri phrase:** "Hey Siri, movie night".
+
+1. knx-actions: a hook and a rule per scene (below).
+2. Shortcuts app → new shortcut → action **Get Contents of URL**: URL `https://knx.example.org/hooks/phone` (or `http://<host>:8080/hooks/phone`
+   at home), *Method* POST, *Headers* `Authorization` = `Bearer <your token>`, *Request Body* JSON with `scene` = `movie`.
+3. Name it "Movie night". Say it, tap it, or put it on the home screen. HomePod and Apple Watch run shortcuts too.
+4. **Personal automations** run the same shortcut by themselves: *When I arrive / leave* (a place), *Time of day*, *NFC tag* (stick one on the
+   bedside table: "Good night"), *CarPlay connects*, *Charger connected*. No need to open anything.
+
+```yaml
+webhooks:
+  phone: { token: "${PHONE_TOKEN}" }                    # openssl rand -hex 32
+
+rules:
+  - name: Shortcut "Movie night"
+    when: { type: webhook, hook: phone, path: scene, value: movie }
+    then:
+      - { action: write, ga: 5/1/3, value: 2 }          # KNX scene 3
+  - name: Shortcut "Good night" (NFC tag at the bed)
+    when: { type: webhook, hook: phone, path: scene, value: night }
+    then:
+      - { action: set, variable: mode, value: sleep }
+      - { action: write, ga: 1/0/0, value: false }      # all lights off
+```
+
+Away from home the shortcut needs a public HTTPS URL: put knx-actions behind a reverse proxy that exposes **only `/hooks/`**, or let the
+shortcut call it only over your VPN. The token is the password: keep it out of screenshots and shared shortcuts.
+
+### C: Alexa without Home Assistant
+
+Echo devices discover cheap "smart plugs" on the LAN. [fauxmo](https://github.com/n8henrie/fauxmo) pretends to be a few of them
+and makes an HTTP call when Alexa switches one. Point that at a knx-actions hook that allows GET. A small Python service next to
+knx-actions (or on the same host); Alexa sees plugs, not dimmable lights.
+
+```json
+{
+  "FAUXMO": { "ip_address": "auto" },
+  "PLUGINS": {
+    "SimpleHTTPPlugin": {
+      "DEVICES": [
+        { "name": "kitchen light", "port": 52001, "method": "GET",
+          "on_cmd":  "http://localhost:8080/hooks/alexa?token=<token>&cmd=kitchen_on",
+          "off_cmd": "http://localhost:8080/hooks/alexa?token=<token>&cmd=kitchen_off" },
+        { "name": "movie night", "port": 52002, "method": "GET",
+          "on_cmd":  "http://localhost:8080/hooks/alexa?token=<token>&cmd=movie",
+          "off_cmd": "http://localhost:8080/hooks/alexa?token=<token>&cmd=movie_off" }
+      ]
+    }
+  }
+}
+```
+
+```yaml
+webhooks:
+  alexa: { token: "${ALEXA_TOKEN}", get: true }        # get: true: fauxmo can only call URLs
+
+rules:
+  - name: Alexa - kitchen light on
+    when: { type: webhook, hook: alexa, query: cmd, value: kitchen_on }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+  - name: Alexa - kitchen light off
+    when: { type: webhook, hook: alexa, query: cmd, value: kitchen_off }
+    then:
+      - { action: write, ga: 1/1/2, value: false }
+```
+
+"Alexa, turn on the movie night" works like a switch: it can be a scene (on = scene, off = another rule).
+
+- Put `fauxmo` on the same LAN as the Echo (host networking in Docker; discovery is multicast). The token travels in the URL
+  between two services on one host: keep it on `localhost`.
+- **Untested here:** fauxmo's options change between versions, and Amazon has restricted unknown plug emulation on some newer Echo
+  models and firmware. Check fauxmo's README and try a plug first. If discovery fails, use path A.
+
+### D: Google Assistant without Home Assistant
+
+Google no longer lets you add an own smart-home device with a few lines: its route is a cloud action (developer account, OAuth, a public server).
+The light-weight way is **IFTTT**: applet "If *Google Assistant*: say a simple phrase, then *Webhooks*: make a web request".
+
+- URL `https://knx.example.org/hooks/phone?token=<token>` (POST, content type JSON, body `{"scene": "movie"}`): the same hook as in B.
+- It needs knx-actions reachable from the internet (reverse proxy, **only `/hooks/`**), and a plan that allows the applets you need:
+  IFTTT has limited what the free plan includes, check its current terms. Phrases, not devices: "Hey Google, movie night", no dimming by percent.
+- For real Google Home devices use path A.
+
+### E: speech on Echo, Google and HomePod speakers
+
+The [`say` action](integrations.md#speech-text-to-speech) speaks on Sonos and on anything that takes text. For assistant speakers, hand the text to
+Home Assistant, which knows how to talk to them (its own `tts.speak` for Google and Apple/AirPlay speakers, an Alexa add-on for Echo):
+
+```yaml
+speech:
+  speakers:
+    echo:    { type: http, url: http://ha.local:8123/api/services/notify/alexa_media_kitchen_echo, headers: { Authorization: "Bearer ${HA_TOKEN}" }, body: { message: "{{text}}", data: { type: tts } } }
+    google:  { type: http, url: http://ha.local:8123/api/services/tts/speak, headers: { Authorization: "Bearer ${HA_TOKEN}" }, body: { entity_id: tts.home_assistant_cloud, media_player_entity_id: media_player.kitchen_display, message: "{{text}}" } }
+    homepod: { type: http, url: http://ha.local:8123/api/services/tts/speak, headers: { Authorization: "Bearer ${HA_TOKEN}" }, body: { entity_id: tts.piper, media_player_entity_id: media_player.homepod_living, message: "{{text}}" } }
+```
+
+The service and entity names here are examples: take yours from HA (*Developer tools → Actions*). The Alexa one needs the community "Alexa Media Player"
+add-on, which is unofficial and has broken before. Announcements on these speakers don't return the music to where it was: that is up to HA.

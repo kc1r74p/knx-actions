@@ -17,6 +17,8 @@ import { UpdateCheck } from "./core/updates";
 import { OcppServer } from "./integrations/ocpp";
 import { Alerts, handleAck } from "./core/alerts";
 import { AudioStore } from "./integrations/speech";
+import { runAction } from "./core/actions";
+import { HaDiscovery } from "./integrations/ha-discovery";
 import { handleOwnTracksHttp } from "./integrations/owntracks";
 import { History } from "./core/history";
 
@@ -41,7 +43,9 @@ log.info(`timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}, local t
 
 // hub/mqtt deliver events to the current runtime's engine; the engine acts through them (ctx)
 let rt: Runtime;
+let discovery: HaDiscovery | undefined; // Home Assistant MQTT discovery of the top-level entities
 const onMqtt = (m: Parameters<Runtime["engine"]["onMqtt"]>[0]) => {
+  void discovery?.onMessage(m);
   rt.powerLimit?.onMqtt(m);
   rt.owntracks?.onMqtt(m);
   rt.appliances?.onMqtt(m);
@@ -54,6 +58,7 @@ const hub = new KnxHub(
     if (!rt.config.dryRun) mqtt?.publishTelegram(t, rt.config.groupAddresses?.[t.ga]?.name);
     rt.powerLimit?.onTelegram(t);
     rt.appliances?.onTelegram(t);
+    void discovery?.onTelegram(t);
     void rt.engine.onTelegram(t);
   },
   readOnConnectFor(config),
@@ -91,6 +96,19 @@ const dryRunNotice = (cfg: Config) => {
 };
 rt = buildRuntime(config, shared);
 dryRunNotice(config);
+// Home Assistant MQTT discovery: the entities' commands become bus writes (through runAction: a dry run only logs them)
+if (mqtt && config.mqtt?.discovery) {
+  discovery = new HaDiscovery(
+    {
+      publish: (t, p, o) => mqtt.publish(t, p, o),
+      write: async (interface_, ga, value) => void (await runAction({ action: "write", interface: interface_, ga, value }, rt.ctx)),
+      stateOf: (i, g) => hub.state(i, g),
+    },
+    config.mqtt.discovery,
+  );
+  void discovery.configure(config);
+  mqtt.onConnect = () => void discovery?.connected();
+}
 
 gauge("interface_connected", "1 if the KNX interface is connected.", () =>
   hub.status().map((i) => [{ interface: i.name }, i.connected ? 1 : 0]),
@@ -186,6 +204,7 @@ async function reload(why: string) {
     variables.configure(next.variables ?? {});
     configureHistory(next);
     mqtt?.setTopics(mqttTopics(next), ownTracksTopics(next));
+    void discovery?.configure(next);
     const prev = rt;
     alerts.reconcile(prev.config.rules, next.rules); // alerts of changed or removed rules end here
     rt = buildRuntime(next, shared, prev);

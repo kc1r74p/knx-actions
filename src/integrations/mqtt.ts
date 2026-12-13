@@ -5,6 +5,7 @@ import type { MqttConfig } from "../core/config";
 import type { KnxTelegram, MqttMessage } from "../core/events";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
+import { discoveryOptions } from "./ha-discovery";
 
 /** MQTT topic filter match with + (one level) and # (rest). */
 export function topicMatches(filter: string, topic: string): boolean {
@@ -35,6 +36,8 @@ export interface PublishOptions {
 
 export class MqttBridge {
   private client?: MqttClient;
+  /** Called on every (re)connect, after subscribing: Home Assistant discovery republishes there. */
+  onConnect?: () => void;
 
   constructor(
     private cfg: MqttConfig,
@@ -54,6 +57,8 @@ export class MqttBridge {
       password: this.cfg.password,
       protocolVersion: 5,
       reconnectPeriod: 5000,
+      // Home Assistant: the entities turn "unavailable" when we drop off
+      ...(this.cfg.discovery && { will: { topic: `${discoveryOptions(this.cfg.discovery).base}/status`, payload: Buffer.from("offline"), retain: true, qos: 1 as const } }),
     });
     this.client = c;
     c.on("connect", () => {
@@ -63,6 +68,7 @@ export class MqttBridge {
         c.subscribe(this.topics, { qos: 1, nl: true }, (err) =>
           err ? log.error(`[mqtt] subscribe failed: ${err.message}`) : log.info(`[mqtt] subscribed: ${this.topics.join(", ")}`),
         );
+      this.onConnect?.();
     });
     c.on("reconnect", () => log.warn("[mqtt] reconnecting"));
     c.on("error", (e) => log.error(`[mqtt] ${e.message}`));

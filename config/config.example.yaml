@@ -66,6 +66,18 @@ mqtt:
   # username: knx
   # password: ${MQTT_PASSWORD}
   publishTelegrams: { prefix: knx, retain: true }
+  # Home Assistant MQTT discovery for the "entities" below: they appear in HA by themselves, and from HA in Alexa, Google
+  # Home and Apple Home (docs/integrations.md "Entities", docs/recipes.md "voice assistants"). Needs a restart to change.
+  discovery: {}
+
+# Optional: lights, blinds, sensors and scenes as devices in Home Assistant (and its assistants) through MQTT discovery. The name
+# is what you say ("Alexa, turn on the garden light"). state = the actuator's status object. Every GA needs its dpt below.
+entities:
+  garden_light: { type: light, name: Garden light, command: 1/1/2, state: 1/1/12 }
+  living_blinds: { type: cover, name: Living room blinds, move: 3/1/1 }            # also stop, position { command, state }
+  living_temperature: { type: sensor, name: Living room temperature, state: 2/1/1, unit: "°C", class: temperature, precision: 1 }
+  roof_window: { type: binary_sensor, name: Roof window, state: 2/3/1, class: window }
+  scene_cinema: { type: scene, name: Cinema, command: 5/1/3, value: 2 }            # KNX scene 3 (0-based)
 
 # Optional: who is home, from the LAN's ARP table (Linux + host networking, no router API) and/or from routers.
 # A person is home while any of their devices was seen within awayAfter. List only devices that leave

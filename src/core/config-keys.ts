@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"speech":{"ref":"SpeechConfig"},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"speech":{"ref":"SpeechConfig"},"entities":{"values":{"ref":"EntityConfig"}},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -90,7 +90,18 @@ export const DEFS: Record<string, KeyNode> = {
      "prefix": null,
      "retain": null
     }
+   },
+   "discovery": {
+    "ref": "DiscoveryConfig"
    }
+  }
+ },
+ "DiscoveryConfig": {
+  "keys": {
+   "prefix": null,
+   "base": null,
+   "node": null,
+   "name": null
   }
  },
  "PresenceConfig": {
@@ -674,6 +685,43 @@ export const DEFS: Record<string, KeyNode> = {
      "timeout": null
     }
    }
+  }
+ },
+ "EntityConfig": {
+  "keys": {
+   "type": null,
+   "name": null,
+   "area": null,
+   "interface": null,
+   "command": null,
+   "state": null,
+   "brightness": {
+    "ref": "EntityGa"
+   },
+   "colorTemp": {
+    "keys": {
+     "command": null,
+     "state": null,
+     "min": null,
+     "max": null
+    }
+   },
+   "move": null,
+   "stop": null,
+   "position": {
+    "ref": "EntityGa"
+   },
+   "invert": null,
+   "unit": null,
+   "class": null,
+   "precision": null,
+   "value": null
+  }
+ },
+ "EntityGa": {
+  "keys": {
+   "command": null,
+   "state": null
   }
  },
  "Rule": {

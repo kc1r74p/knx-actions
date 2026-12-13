@@ -33,6 +33,7 @@ import { OwnTracks } from "../integrations/owntracks";
 import type { Variables } from "./variables";
 import type { Alerts } from "./alerts";
 import { Speech, type AudioStore } from "../integrations/speech";
+import { entityTopics } from "../integrations/ha-discovery";
 import type { History } from "./history";
 import { historyKey, historyValue } from "../operators/history";
 import { Baselines } from "../operators/anomaly";
@@ -117,7 +118,7 @@ export function mqttTopics(cfg: Config): string[] {
     return [];
   };
   const seenTopics = cfg.rules.flatMap((r) => (r.enabled === false ? [] : [...conditionBlocks(r.if)].flatMap((c) => (c.seen ?? []).flatMap((s) => (s.topic ? [s.topic] : [])))));
-  return [...new Set([...cfg.rules.flatMap(topics), ...seenTopics, ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : []), ...Object.values(cfg.appliances ?? {}).flatMap((a) => (a.mqtt ? [a.mqtt.topic] : [])), ...ownTracksTopics(cfg)])];
+  return [...new Set([...cfg.rules.flatMap(topics), ...seenTopics, ...(cfg.powerLimit?.mqtt?.topic ? [cfg.powerLimit.mqtt.topic] : []), ...Object.values(cfg.appliances ?? {}).flatMap((a) => (a.mqtt ? [a.mqtt.topic] : [])), ...ownTracksTopics(cfg), ...entityTopics(cfg)])];
 }
 
 /** OwnTracks topics: subscribed, but their payloads (locations) are never logged. */
@@ -149,6 +150,8 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
   }
   for (const c of cfg.grid?.checks ?? []) if (c.ga) add(c.interface, c.ga);
   if (cfg.powerLimit?.ga) add(cfg.powerLimit.interface, cfg.powerLimit.ga);
+  // entities show their state in Home Assistant right after a start
+  for (const e of Object.values(cfg.entities ?? {})) for (const ga of [e.state, e.brightness?.state, e.colorTemp?.state, e.position?.state]) if (ga) add(e.interface, ga);
   // an appliance running at start shows up before its actuator sends the next value
   for (const a of Object.values(cfg.appliances ?? {})) if (a.ga) add(a.interface, a.ga);
   return out;

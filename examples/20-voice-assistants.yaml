@@ -1,0 +1,117 @@
+# Lights, blinds, sensors and scenes as devices in Home Assistant, and from there in Alexa, Google Home and Apple Home.
+#
+# Copy the "mqtt.discovery" line and the entities you want into your config/config.yaml (plus their group addresses).
+# Check it: bun run check examples/20-voice-assistants.yaml --allow-missing-env
+#
+# What you get: "Alexa, turn on the kitchen light" / "Hey Google, set the kitchen light to 40 percent" /
+# "Hey Siri, close the living room blinds". Home Assistant (with its MQTT integration on the same broker) finds the entities
+# by itself; then hand them to the assistants (HomeKit Bridge, Home Assistant Cloud): docs/recipes.md "voice assistants".
+#
+# The name is what you say: short, distinct, pronounceable. Every entity is one device named like it.
+# state = the actuator's status object, so the assistant shows the real state (also after the wall switch was used).
+# Without a state GA the command is assumed to work.
+#
+# Safety: a voice assistant can be triggered by anybody in earshot or a TV. Leave out doors, locks, garage doors, heaters.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt:
+  url: mqtt://localhost:1883                            # the broker Home Assistant's MQTT integration uses
+  username: knx
+  password: "${MQTT_PASSWORD}"
+  discovery: {}                                         # on. Options: prefix (homeassistant), base (knx-actions), node, name
+
+groupAddresses:                                         # every GA used below needs its dpt (from your ETS project)
+  1/1/2:  { name: Kitchen light,              dpt: "1.001" }
+  1/1/12: { name: Kitchen light status,       dpt: "1.001" }
+  1/4/2:  { name: Living room light,          dpt: "1.001" }
+  1/4/1:  { name: Living room light status,   dpt: "1.001" }
+  1/4/6:  { name: Living room brightness,     dpt: "5.001" }
+  1/4/7:  { name: Living room brightness status, dpt: "5.001" }
+  1/4/5:  { name: Living room color temp,     dpt: "7.600" }   # kelvin (tunable white)
+  1/4/8:  { name: Living room color temp status, dpt: "7.600" }
+  1/5/1:  { name: Bedroom light,              dpt: "1.001" }   # an actuator without status object
+  3/1/1:  { name: Living room blinds move,    dpt: "1.008" }   # false = up, true = down
+  3/1/2:  { name: Living room blinds stop,    dpt: "1.007" }
+  3/1/3:  { name: Living room blinds position, dpt: "5.001" }  # KNX: 0 % = open, 100 % = closed
+  3/1/4:  { name: Living room blinds position status, dpt: "5.001" }
+  3/2/1:  { name: Terrace awning,             dpt: "1.008" }
+  7/0/1:  { name: Garden pump,                dpt: "1.001" }
+  7/0/2:  { name: Garden pump status,         dpt: "1.001" }
+  2/1/1:  { name: Living room temperature,    dpt: "9.001" }
+  2/1/2:  { name: Living room humidity,       dpt: "9.007" }
+  7/5/1:  { name: House power,                dpt: "14.056" }
+  8/0/4:  { name: Basement window contact,    dpt: "1.019" }   # true = open
+  8/1/1:  { name: Hallway presence,           dpt: "1.018" }
+  5/1/3:  { name: Scenes,                     dpt: "17.001" }
+
+entities:
+
+  # --- lights ---
+  kitchen_light:
+    type: light
+    name: Kitchen light                                 # "Alexa, turn on the kitchen light"
+    area: Kitchen                                       # the room in the assistant's app
+    command: 1/1/2
+    state: 1/1/12
+
+  living_light:
+    type: light
+    name: Living room light                             # "set the living room light to 40 percent", "make it warmer"
+    area: Living room
+    command: 1/4/2
+    state: 1/4/1
+    brightness: { command: 1/4/6, state: 1/4/7 }        # 0-100 %
+    colorTemp: { command: 1/4/5, state: 1/4/8, min: 2200, max: 6500 }
+
+  bedroom_light:
+    type: light
+    name: Bedroom light
+    area: Bedroom
+    command: 1/5/1                                      # no state GA: shows what was last commanded
+
+  # --- blinds ---
+  living_blinds:
+    type: cover
+    name: Living room blinds                            # "close the living room blinds", "open them halfway"
+    area: Living room
+    move: 3/1/1                                         # OPEN = up, CLOSE = down
+    stop: 3/1/2
+    position: { command: 3/1/3, state: 3/1/4 }          # inverted for you: HA / assistants 100 % = open
+
+  terrace_awning:
+    type: cover
+    name: Terrace awning
+    move: 3/2/1                                         # only up / down
+
+  # --- switches ---
+  garden_pump:
+    type: switch
+    name: Garden pump
+    command: 7/0/1
+    state: 7/0/2
+
+  # --- sensors: "what is the living room temperature" (Alexa and Google answer from them) ---
+  living_temperature: { type: sensor, name: Living room temperature, area: Living room, state: 2/1/1, unit: "°C", class: temperature, precision: 1 }
+  living_humidity:    { type: sensor, name: Living room humidity,    area: Living room, state: 2/1/2, unit: "%", class: humidity, precision: 0 }
+  house_power:        { type: sensor, name: House power,             state: 7/5/1, unit: W, class: power, precision: 0 }
+  basement_window:    { type: binary_sensor, name: Basement window,  area: Basement, state: 8/0/4, class: window }
+  hallway_motion:     { type: binary_sensor, name: Hallway motion,   area: Hallway, state: 8/1/1, class: motion }
+
+  # --- scenes: "activate movie night", "Hey Siri, good night" (the value is what the scene GA gets: KNX scene 1 = 0) ---
+  scene_movie:   { type: scene, name: Movie night, command: 5/1/3, value: 2 }
+  scene_dinner:  { type: scene, name: Dinner,      command: 5/1/3, value: 3 }
+  scene_morning: { type: scene, name: Good morning, command: 5/1/3, value: 0 }
+
+rules:
+
+  # Entities and rules coexist. A voice command also arrives as a message on knx-actions/<id>/set,
+  # so a rule can add more to a scene than the scene GA does: here "movie night" also switches off the kitchen light.
+  - name: Movie night - kitchen light off as well
+    when: { type: mqtt, topic: knx-actions/scene_movie/set, value: "ON" }
+    then:
+      - { action: write, ga: 1/1/2, value: false }
