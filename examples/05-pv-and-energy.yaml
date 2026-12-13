@@ -1,0 +1,80 @@
+# PV surplus: heating rod, heat pump (SG Ready), values from a Modbus/SunSpec inverter or meter to KNX.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus their group addresses).
+# Check it: bun run check examples/05-pv-and-energy.yaml
+#
+# SAFETY (see docs/recipes.md "Safety with heavy loads"): knx-actions is convenience, not a safety device.
+# Keep the hardware protections (thermostat, cut-out, rated contactors). Use for / cooldown / hysteresis,
+# verify every switch, always have an off rule and a max runtime. Stay within your connection's allowed power;
+# bigger loads may need your grid operator's approval. Never work around a remote shutdown (utility lock, §14a).
+#
+# SunSpec meter.W: + = import from the grid, - = export. Point host/unit at your own inverter or meter.
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+groupAddresses:
+  7/3/1:  { name: Heating rod,              dpt: "1.001" }
+  7/3/2:  { name: Heating rod status,       dpt: "1.001" }
+  7/3/10: { name: PV power,                 dpt: "14.056" }
+  7/3/11: { name: Grid power,               dpt: "14.056" }
+  7/6/2:  { name: SG Ready contact 2,       dpt: "1.001" }
+  7/6/12: { name: SG Ready contact 2 status, dpt: "1.001" }
+  7/7/1:  { name: Utility lock active,      dpt: "1.001" }   # binary input on the control box relay (optional)
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+  meter: &meter { host: 192.168.1.72, unit: 240 }       # SunSpec meter (Modbus TCP port 502)
+
+rules:
+
+  - name: PV surplus - heating rod on (max 2 h)
+    when: { type: modbus, <<: *meter, sunspec: meter.W, every: 30s, below: -3500, for: 5m }   # exporting more than 3.5 kW (rod: 3 kW)
+    cooldown: 15m
+    then:
+      - action: write
+        ga: 7/3/1
+        value: true
+        verify: { ga: 7/3/2, onFail: [{ action: webhook, url: *ntfy, body: "Heating rod did not switch on: {{error}}" }] }
+      - { action: delay, for: 2h }                      # max runtime (also set one in the actuator channel)
+      - action: write
+        ga: 7/3/1
+        value: false
+        verify: { ga: 7/3/2, onFail: [{ action: webhook, url: *ntfy, body: "Heating rod did NOT switch off: {{error}}" }] }
+
+  - name: Surplus gone - heating rod off
+    when: { type: modbus, <<: *meter, sunspec: meter.W, every: 30s, above: 0, for: 2m }      # importing: the rod uses more than the PV gives
+    then:
+      - action: write
+        ga: 7/3/1
+        value: false
+        verify: { ga: 7/3/2, onFail: [{ action: webhook, url: *ntfy, body: "Heating rod did NOT switch off: {{error}}" }] }
+
+  - name: PV surplus - heat pump SG Ready state 3 (recommended on)
+    when: { type: modbus, <<: *meter, sunspec: meter.W, every: 30s, below: -2000, for: 10m }
+    if: { state: [{ ga: 7/7/1, value: false }] }        # not while the utility lock is active; an unknown lock state never matches
+    cooldown: 20m                                       # the heat pump has its own minimum run times, don't flip the request
+    then:
+      - action: write
+        ga: 7/6/2                                       # contact 2 closed (contact 1 open) = state 3. Check your manual.
+        value: true
+        verify: { ga: 7/6/12, onFail: [{ action: webhook, url: *ntfy, body: "SG Ready contact did not close: {{error}}" }] }
+
+  - name: No surplus - heat pump back to normal
+    when: { type: modbus, <<: *meter, sunspec: meter.W, every: 30s, above: 0, for: 10m }
+    cooldown: 20m
+    then:
+      - action: write
+        ga: 7/6/2
+        value: false
+        verify: { ga: 7/6/12, onFail: [{ action: webhook, url: *ntfy, body: "SG Ready contact did not open: {{error}}" }] }
+
+  - name: Grid power to a KNX display object            # no above/below: fires whenever the value changes
+    when: { type: modbus, <<: *meter, sunspec: meter.W, every: 1m }
+    then:
+      - { action: write, ga: 7/3/11, value: "{{value}}" }
+
+  - name: PV power from the inverter to KNX             # a raw register, from the inverter's Modbus documentation
+    when: { type: modbus, host: 192.168.1.70, unit: 3, kind: input, register: 30775, format: int32, every: 1m }
+    then:
+      - { action: write, ga: 7/3/10, value: "{{value}}" }

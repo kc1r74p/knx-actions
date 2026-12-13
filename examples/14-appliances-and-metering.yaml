@@ -1,0 +1,77 @@
+# Washer, dryer, dishwasher: "done" push from the power draw, energy-metered heater, water leak at night.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/14-appliances-and-metering.yaml
+#
+# Appliance states: idle -> running (above "start" for "startAfter") -> done (below "finish" for "finishAfter") -> idle.
+# Set finishAfter longer than any pause in the program (soaking).
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+appliances:
+  washer:
+    ga: 7/5/3                                           # power in W from a metering actuator
+    start: 10
+    startAfter: 1m
+    finish: 5
+    finishAfter: 5m
+    standby: 0.5                                        # optional: switched off after done = emptied
+    reset: { after: 4h }
+  dryer:
+    ga: 7/5/4
+    start: 100
+    finish: 20
+    finishAfter: 10m
+
+history:                                                # values over time (SQLite next to the state file), for the leak rule
+  record:
+    - { ga: Water flow }
+  retention: 30d
+
+groupAddresses:
+  7/4/1: { name: Bathroom heater,          dpt: "1.001" }
+  7/4/2: { name: Bathroom heater energy,   dpt: "13.010" }   # Wh counter of an energy-metering actuator
+  7/4/3: { name: Bathroom heater status,   dpt: "1.001" }
+  7/5/3: { name: Washing machine power,    dpt: "14.056" }
+  7/5/4: { name: Dryer power,              dpt: "14.056" }
+  8/2/1: { name: Water flow,               dpt: "9.025" }     # l/h from the water meter
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+
+rules:
+
+  - name: Washing machine finished - push, and again after 30 minutes if not emptied
+    when: { type: appliance, appliance: washer }        # event: done (default) | start | reset
+    then:
+      - { action: webhook, url: *ntfy, body: "Washing machine is done ({{duration}}, {{energy}} Wh)" }
+      - { action: delay, for: 30m }                     # "reset" (emptied, switched off) cancels the rest
+      - { action: webhook, url: *ntfy, body: "The washing machine is still full" }
+
+  - name: Dryer finished - push
+    when: { type: appliance, appliance: dryer }
+    then:
+      - { action: webhook, url: *ntfy, body: "Dryer is done" }
+
+  - name: Bathroom heater - 500 Wh per switch-on, then off
+    when:
+      type: telegram
+      ga: 7/4/2                                         # the channel's energy counter
+      increase: 500                                     # fires once it rose by 500 Wh or more ...
+      since: { ga: 7/4/1, value: true }                 # ... counted from the moment the heater switched on
+    then:
+      - { action: write, ga: 7/4/1, value: false, verify: { ga: 7/4/3, onFail: [{ action: webhook, url: *ntfy, body: "Bathroom heater did NOT switch off: {{error}}" }] } }
+      - { action: log, message: "heater used {{increase}} Wh, switched off" }
+
+  - name: Water running at night (possible leak) - push
+    when: { type: schedule, every: 5m }
+    if:
+      between: ["01:00", "05:00"]
+      history: [{ ga: Water flow, window: 30m, stat: min, above: 0 }]   # the lowest flow of 30 minutes was above 0: it never stopped
+    cooldown: 4h
+    then:
+      - { action: webhook, url: *ntfy, body: "Water ran for 30 minutes at night: leak?" }

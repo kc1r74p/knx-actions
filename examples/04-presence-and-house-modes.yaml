@@ -1,0 +1,98 @@
+# Who is home, house modes (home / away / vacation / sleep), and rules that react to them.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/04-presence-and-house-modes.yaml
+#
+# Presence: a person is home while any of their devices was seen within awayAfter. List only devices that leave
+# the house with the person (phone, watch). Phones: use a fixed (not random) Wi-Fi MAC for your home network.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+presence:
+  awayAfter: 10m
+  routers:                                              # optional: ask the router who is connected (no host networking needed)
+    fritz: { type: fritzbox, host: 192.168.178.1, user: knx, password: "${FRITZ_PASSWORD}" }
+  people:
+    anna: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]    # phone, watch
+    ben:  ["aa:bb:cc:dd:ee:03"]
+
+variables:                                              # saved to /data/state.json: survives restarts
+  mode: { values: [home, away, vacation, sleep], default: home }
+
+groupAddresses:
+  1/0/0: { name: All lights (central),  dpt: "1.001" }
+  1/2/1: { name: Staircase button,      dpt: "1.001" }
+  1/2/2: { name: Staircase light,       dpt: "1.001" }
+  2/1/6: { name: Bedroom heating enable, dpt: "1.001" }
+  8/1/1: { name: Hallway presence,      dpt: "1.018" }
+  8/1/2: { name: Scene sleep button,    dpt: "1.001" }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+
+rules:
+
+  - name: Everyone left - mode away
+    when: { type: schedule, every: 1m }
+    if: { away: [anna, ben], variable: { mode: home } }
+    then:
+      - { action: set, variable: mode, value: away }
+
+  - name: Someone came home - mode home
+    when: { type: schedule, every: 1m }
+    if: { home: [anna, ben], variable: { mode: away } }   # "home" with a list = at least one of them
+    then:
+      - { action: set, variable: mode, value: home }
+
+  - name: Mode away - all lights off
+    when: { type: variable, name: mode, value: away }
+    then:
+      - { action: write, ga: 1/0/0, value: false }
+
+  - name: Motion while nobody is home - push
+    when: { type: telegram, ga: 8/1/1, value: true }
+    if: { away: [anna, ben] }                           # all of them away
+    cooldown: 10m
+    then:
+      - { action: webhook, url: *ntfy, body: "Motion in the hallway, nobody is home!" }
+
+  - name: Bedtime button - mode sleep, all lights off
+    when: { type: telegram, ga: 8/1/2, value: true }
+    then:
+      - { action: set, variable: mode, value: sleep }
+      - { action: write, ga: 1/0/0, value: false }
+
+  - name: Good morning - mode home
+    when: { type: schedule, at: "06:30" }
+    if: { variable: { mode: sleep } }
+    then:
+      - { action: set, variable: mode, value: home }
+
+  - name: Vacation - pause the staircase light rule
+    when: { type: variable, name: mode, value: vacation }
+    then:
+      - { action: rule, rule: Staircase light for 3 minutes, enabled: false }   # until restart or resume
+
+  - name: Back from vacation - resume it
+    when: { type: variable, name: mode, value: home }
+    then:
+      - { action: rule, rule: Staircase light for 3 minutes, enabled: true }
+
+  - name: Staircase light for 3 minutes
+    when: { type: telegram, ga: 1/2/1, value: true }
+    then:
+      - { action: write, ga: 1/2/2, value: true }
+      - { action: delay, for: 3m }
+      - { action: write, ga: 1/2/2, value: false }
+
+  - name: Vacation - simulate presence, light on in the evening
+    when: { type: schedule, at: sunset+20m }
+    if: { variable: { mode: vacation } }
+    then:
+      - { action: write, ga: 1/2/2, value: true }
+      - { action: delay, for: 3h }
+      - { action: write, ga: 1/2/2, value: false }

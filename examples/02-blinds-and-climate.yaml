@@ -1,0 +1,78 @@
+# Blinds, awnings and room temperature: sun position, heat, wind, rain, open windows.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus their group addresses).
+# Check it: bun run check examples/02-blinds-and-climate.yaml
+#
+# DPT 1.008 (up/down): false = up, true = down.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+weather: {}                                             # free Open-Meteo forecast for "location" (used by the wind rule)
+
+groupAddresses:
+  2/1/1: { name: Living room temperature, dpt: "9.001" }
+  2/1/5: { name: Bedroom temperature,     dpt: "9.001" }
+  2/1/6: { name: Bedroom heating enable,  dpt: "1.001" }
+  2/3/1: { name: Roof window contact,     dpt: "1.019" }   # true = open
+  3/1/1: { name: Blinds living room,      dpt: "1.008" }
+  3/2/1: { name: Awning terrace,          dpt: "1.008" }
+  8/0/1: { name: Rain sensor,             dpt: "1.005" }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+
+rules:
+
+  - name: Sun on the south facade and warm inside - blinds down
+    when: { type: sun, azimuth: [135, 250], elevation: { above: 15 } }   # compass degrees: 135 = south-east, 250 = west-south-west
+    if: { state: [{ ga: 2/1/1, above: 23 }] }
+    then:
+      - { action: write, ga: 3/1/1, value: true }
+
+  - name: Sun left the south facade - blinds up
+    when: { type: sun, azimuth: [135, 250], elevation: { above: 15 }, event: leave }
+    then:
+      - { action: write, ga: 3/1/1, value: false }
+
+  - name: Living room too hot - close blinds and push
+    when: { type: telegram, ga: 2/1/1, above: 26 }      # fires when 26 is crossed, not on every telegram
+    cooldown: 2h
+    then:
+      - { action: write, ga: 3/1/1, value: true }
+      - { action: webhook, url: *ntfy, body: "Living room is {{value}} °C, closing blinds" }
+
+  - name: Close the blinds 15 minutes after sunset
+    when: { type: schedule, at: sunset+15m }
+    then:
+      - { action: write, ga: 3/1/1, value: true }
+
+  - name: Both rooms warm - blinds down
+    when: { type: aggregate, gas: [2/1/1, 2/1/5], fn: min, above: 26 }   # the coldest of the two is above 26
+    then:
+      - { action: write, ga: 3/1/1, value: true }
+
+  - name: Storm gusts forecast - awning up
+    when: { type: weather, field: gusts, above: 55 }    # km/h
+    then:
+      - { action: write, ga: 3/2/1, value: false }
+
+  - name: Rain and the roof window is open - push
+    when: { type: telegram, ga: 8/0/1, value: true }
+    if: { state: [{ ga: 2/3/1, value: true }] }
+    cooldown: 30m
+    then:
+      - { action: webhook, url: *ntfy, body: "Rain, and the roof window is open!" }
+
+  - name: Bedroom cools 2 degrees within 5 minutes (window open) - heating off
+    when: { type: telegram, ga: 2/1/5, drop: 2, within: 5m }
+    then:
+      - { action: write, ga: 2/1/6, value: false }
+
+  - name: Bedroom warms up again - heating on
+    when: { type: telegram, ga: 2/1/5, rise: 2, within: 10m }
+    then:
+      - { action: write, ga: 2/1/6, value: true }

@@ -1,0 +1,71 @@
+# Watch the watchers: silent sensors, bus overload, internet down, unusual power draw, a failing action.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/15-watchdogs-and-diagnostics.yaml
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+monitors:                                               # TCP connect / HTTP probes; down when NO target answers
+  internet:
+    targets: ["1.1.1.1:443", "8.8.8.8:53", "9.9.9.9:443"]
+    downAfter: 1m
+    upAfter: 30s
+  nas:
+    targets: ["192.168.1.5:5000"]
+
+history:                                                # the "anomaly" trigger learns from this
+  record:
+    - { ga: House power }
+  retention: 30d
+
+groupAddresses:
+  2/1/1: { name: Living room temperature, dpt: "9.001" }
+  5/1/1: { name: LED stripe on/off,       dpt: "1.001" }
+  7/5/1: { name: House power,             dpt: "14.056" }   # W, from the meter
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+  stripe: &stripe 192.168.1.50
+
+rules:
+
+  - name: Living room thermostat silent for an hour       # needs cyclic sending in ETS, e.g. every 10 minutes
+    when: { type: silent, ga: 2/1/1, after: 1h }
+    then:
+      - { action: webhook, url: *ntfy, body: "No data from {{source}} for {{silentFor}}" }
+
+  - name: Living room thermostat is back
+    when: { type: silent, ga: 2/1/1, after: 1h, event: back }
+    then:
+      - { action: webhook, url: *ntfy, body: "Thermostat is sending again" }
+
+  - name: Telegram storm (rule loop, chattering device) - push
+    when: { type: busload, above: 20, window: 10s }       # telegrams per second on the interface
+    cooldown: 30m
+    then:
+      - { action: webhook, url: *ntfy, body: "Bus load {{rate}}/s on {{interface}}" }
+
+  - name: Power draw much higher than usual - push
+    when: { type: anomaly, ga: House power, sigma: 4, min: 500, for: 15m }   # learns the usual value per hour of the day (needs ~7 days of history)
+    cooldown: 2h
+    then:
+      - { action: webhook, url: *ntfy, body: "Power {{value}} W, usual {{expected}} W at this hour" }
+
+  - name: Internet down - LED stripe blinks red
+    when: { type: reachable, monitor: internet, event: down }
+    then:
+      - { action: wled, host: *stripe, on: true, color: "#ff0000", effect: 1, brightness: 60 }   # effect 1 = Blink
+
+  - name: Internet back - LED stripe green for 10 seconds
+    when: { type: reachable, monitor: internet, event: up }
+    then:
+      - { action: wled, host: *stripe, color: "#00ff00", effect: 0 }
+      - { action: delay, for: 10s }
+      - { action: wled, host: *stripe, preset: 1 }
+      - { action: webhook, url: *ntfy, body: "Internet was down for {{downFor}}" }
+
+  - name: NAS not reachable - push
+    when: { type: reachable, monitor: nas, event: down }
+    then:
+      - { action: webhook, url: *ntfy, body: "NAS is down" }

@@ -1,0 +1,71 @@
+# Front door: intercom webhooks, ONVIF camera detections, FRITZ!Box calls, parcel mails.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/13-doorbell-cameras-and-calls.yaml
+#
+# Webhooks: the caller needs the token, e.g.
+#   curl -X POST -H "Authorization: Bearer $INTERCOM_TOKEN" http://<host>:8080/hooks/intercom
+# Tokens are at least 16 characters: openssl rand -hex 32. Expose /hooks/ to the internet only behind a reverse proxy.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+http:
+  port: 8080
+
+webhooks:
+  intercom: { token: "${INTERCOM_TOKEN}", get: true }   # get: true also accepts GET (intercoms' "Action URLs")
+
+onvif:                                                  # IP cameras, NVRs, intercoms: knx-actions subscribes and long-polls
+  frontdoor: { host: 192.168.1.50, port: 8000, user: knx, password: "${FRONTDOOR_PASSWORD}" }
+
+callMonitor:                                            # FRITZ!Box: dial #96*5* once from a phone on the box to switch it on
+  host: 192.168.178.1
+
+mail:                                                   # IMAP: new mails (the first connect after a start is the baseline)
+  home:
+    user: alerts@example.com
+    password: "${MAIL_PASSWORD}"
+    imap: { host: imap.example.com }
+
+groupAddresses:
+  1/1/2: { name: Garden light, dpt: "1.001" }
+  1/3/2: { name: Hall light,   dpt: "1.001" }
+  1/3/3: { name: Porch light,  dpt: "1.001" }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+
+rules:
+
+  - name: Doorbell (intercom Action URL .../hooks/intercom?token=...&event=call) - hall light on
+    when: { type: webhook, hook: intercom, query: event, value: call }
+    then:
+      - { action: write, ga: 1/3/2, value: true }
+      - { action: webhook, url: *ntfy, body: "Someone is at the door" }
+
+  - name: Person at the front door - porch light on at night
+    when: { type: onvif, camera: frontdoor, detect: person }   # motion, person, vehicle, animal, visitor (doorbell), ...
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: 1/3/3, value: true }
+
+  - name: Person left the front door - porch light off after 2 minutes
+    when: { type: onvif, camera: frontdoor, detect: person, event: end }
+    then:
+      - { action: delay, for: 2m }
+      - { action: write, ga: 1/3/3, value: false }
+
+  - name: Missed call - push
+    when: { type: call, event: disconnect, answered: false }   # from / to: "0301234567", "0171*", anonymous
+    then:
+      - { action: webhook, url: *ntfy, body: "Missed call from {{caller}}" }
+
+  - name: Parcel out for delivery - porch light at dusk
+    when: { type: mail, subject: "out for delivery", markSeen: true }   # text (case-insensitive) or a /regex/
+    if: { between: [sunset, "22:00"] }
+    then:
+      - { action: write, ga: 1/3/3, value: true }

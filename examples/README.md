@@ -1,0 +1,44 @@
+# Examples
+
+Copy-paste starting points, one file per feature area. Every file is a complete, valid config: a KNX interface,
+the group addresses it uses and a handful of real-life rules. Both ways work:
+
+- **Start from a file:** `cp examples/01-lights.yaml config/config.yaml`, then change the gateway IP, group addresses and names.
+- **Copy single rules:** paste the rules you want into the `rules:` list of your `config/config.yaml`, and add the
+  group addresses and top-level sections (`weather:`, `presence:`, `mqtt:`, ...) they need. The header comment of each
+  file says which.
+
+Check any file without starting the server (secrets from `${VAR}` don't need to be set):
+
+```sh
+bun run check examples/01-lights.yaml --allow-missing-env
+```
+
+Before you use one: replace the placeholder values (`192.168.1.x`, `CHANGE-ME-to-a-secret-topic`, MAC addresses,
+group addresses) with your own, put real secrets into environment variables (`${VAR}`), and try new rules that switch
+something with a `log` action first (or `dryRun: true` at the top level). The examples are tested: `bun test` fails
+if one stops being valid.
+
+| File | What it shows |
+| --- | --- |
+| [01-lights.yaml](01-lights.yaml) | buttons at night, staircase timer, double tap, doorbell flash, verified switch-off, toggle |
+| [02-blinds-and-climate.yaml](02-blinds-and-climate.yaml) | sun position, heat, wind, rain, open window, room temperature changes |
+| [03-schedules-and-calendars.yaml](03-schedules-and-calendars.yaml) | sunset offsets, workdays, holidays, seasons, Christmas lights, bin calendar |
+| [04-presence-and-house-modes.yaml](04-presence-and-house-modes.yaml) | who is home (router, MACs), house modes, pausing rules, vacation |
+| [05-pv-and-energy.yaml](05-pv-and-energy.yaml) | heating rod and heat pump (SG Ready) on PV surplus, Modbus / SunSpec values to KNX |
+| [06-electricity-prices.yaml](06-electricity-prices.yaml) | cheapest hours, negative prices, greenest hours |
+| [07-weather-and-warnings.yaml](07-weather-and-warnings.yaml) | forecast, official warnings, pollen, earthquakes, aurora, moon |
+| [08-power-outage-and-ups.yaml](08-power-outage-and-ups.yaml) | grid monitor, emergency light, UPS (NUT), heavy loads only on a stable grid |
+| [09-wallbox-ocpp.yaml](09-wallbox-ocpp.yaml) | OCPP wallbox following the PV surplus, session end push |
+| [10-notifications.yaml](10-notifications.yaml) | ntfy / Pushover / Telegram / Gotify, acknowledgment and escalation, email |
+| [11-mqtt-zigbee-shelly-tasmota.yaml](11-mqtt-zigbee-shelly-tasmota.yaml) | Zigbee2MQTT, Shelly, Tasmota, Home Assistant next to KNX |
+| [12-wled-hue-and-scenes.yaml](12-wled-hue-and-scenes.yaml) | WLED, Philips Hue, circadian light, KNX scenes, Wake-on-LAN |
+| [13-doorbell-cameras-and-calls.yaml](13-doorbell-cameras-and-calls.yaml) | intercom webhooks, ONVIF detections, FRITZ!Box calls, parcel mails |
+| [14-appliances-and-metering.yaml](14-appliances-and-metering.yaml) | washer / dryer done, energy-metered heater, water leak at night |
+| [15-watchdogs-and-diagnostics.yaml](15-watchdogs-and-diagnostics.yaml) | silent sensors, bus overload, internet down, unusual power draw |
+| [16-location-and-arrival.yaml](16-location-and-arrival.yaml) | OwnTracks zones, arriving home, distance from home |
+| [17-feeds-and-fun.yaml](17-feeds-and-fun.yaml) | public transport delays, RSS, river level, stocks, drones and aircraft |
+
+Reference for every field: [docs/](../docs/) (triggers, conditions, actions, integrations, feeds, monitors).
+More snippets for specific devices (heat pumps, intercoms, Sonos, ...): [docs/recipes.md](../docs/recipes.md).
+The full commented reference config: [config/config.example.yaml](../config/config.example.yaml).

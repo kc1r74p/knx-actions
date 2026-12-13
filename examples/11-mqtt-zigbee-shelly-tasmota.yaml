@@ -1,0 +1,89 @@
+# MQTT and local HTTP devices next to KNX: Zigbee2MQTT, Shelly, Tasmota, Home Assistant, evcc.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/11-mqtt-zigbee-shelly-tasmota.yaml
+#
+# Many devices publish JSON: match one field with "path" and use {{value.<field>}} in actions.
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt:
+  url: mqtt://localhost:1883
+  username: knx
+  password: "${MQTT_PASSWORD}"
+  publishTelegrams: { prefix: knx, retain: true }       # mirror every bus telegram to knx/<interface>/<ga> (optional)
+
+groupAddresses:
+  1/1/2:  { name: Garden light,           dpt: "1.001" }
+  1/1/5:  { name: Desk lamp button,       dpt: "1.001" }
+  4/2/1:  { name: Balcony temperature,    dpt: "9.001" }
+  7/0/1:  { name: Garden pump,            dpt: "1.001" }
+  7/0/2:  { name: Garden pump status,     dpt: "1.001" }
+  7/1/1:  { name: Coffee plug,            dpt: "1.001" }
+  7/1/2:  { name: Coffee plug status,     dpt: "1.001" }
+
+rules:
+
+  # --- Zigbee2MQTT ---
+
+  - name: Zigbee button single press - garden light on
+    when: { type: mqtt, topic: zigbee2mqtt/hall_button, path: action, value: single }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Zigbee button double press - garden light off
+    when: { type: mqtt, topic: zigbee2mqtt/hall_button, path: action, value: double }
+    then:
+      - { action: write, ga: 1/1/2, value: false }
+
+  - name: Zigbee balcony sensor to KNX temperature
+    when: { type: mqtt, topic: zigbee2mqtt/balcony_sensor, path: temperature }
+    then:
+      - { action: write, ga: 4/2/1, value: "{{value.temperature}}" }
+
+  - name: KNX button toggles a Zigbee lamp
+    when: { type: telegram, ga: 1/1/5, value: true }
+    then:
+      - { action: mqtt, topic: zigbee2mqtt/desk_lamp/set, payload: { state: TOGGLE } }
+
+  # --- Shelly (Gen2+, local RPC over HTTP, and its MQTT status) ---
+
+  - name: KNX switch to Shelly relay (garden pump)
+    when: { type: telegram, ga: 7/0/1 }
+    then:
+      - { action: webhook, url: "http://192.168.1.60/rpc/Switch.Set", body: { id: 0, on: "{{value}}" } }
+
+  - name: Shelly relay state to the KNX status object
+    when: { type: mqtt, topic: shelly-pump/status/switch:0, path: output }
+    then:
+      - { action: write, ga: 7/0/2, value: "{{value.output}}" }
+
+  # --- Tasmota (plain ON / OFF payloads) ---
+
+  - name: KNX switch on - Tasmota plug on
+    when: { type: telegram, ga: 7/1/1, value: true }
+    then:
+      - { action: mqtt, topic: cmnd/coffee_plug/POWER, payload: "ON" }
+
+  - name: KNX switch off - Tasmota plug off
+    when: { type: telegram, ga: 7/1/1, value: false }
+    then:
+      - { action: mqtt, topic: cmnd/coffee_plug/POWER, payload: "OFF" }
+
+  - name: Tasmota plug state to the KNX status object
+    when: { type: mqtt, topic: stat/coffee_plug/POWER, value: "ON" }
+    then:
+      - { action: write, ga: 7/1/2, value: true }
+
+  - name: Tasmota plug off to the KNX status object
+    when: { type: mqtt, topic: stat/coffee_plug/POWER, value: "OFF" }
+    then:
+      - { action: write, ga: 7/1/2, value: false }
+
+  # --- Home Assistant / anything that can publish MQTT ---
+
+  - name: MQTT switches the garden light (true / false payload)
+    when: { type: mqtt, topic: home/garden/light/set }
+    then:
+      - { action: write, ga: 1/1/2, value: "{{value}}" }

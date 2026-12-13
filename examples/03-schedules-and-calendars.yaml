@@ -1,0 +1,79 @@
+# Time-based rules: fixed times, sun times, intervals, workdays, holidays, calendars.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/03-schedules-and-calendars.yaml
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+holidays: { country: DE, region: DE-BY, school: true }  # public holidays + school holidays (if.holiday / if.schoolHoliday)
+
+calendars:                                              # any ICS link: Nextcloud, Google, a waste collection calendar, ...
+  bins: { url: "https://example-town.de/waste/12345.ics", every: 6h }
+
+groupAddresses:
+  1/1/2: { name: Garden light,        dpt: "1.001" }
+  2/1/9: { name: Outdoor temperature, dpt: "9.001" }
+  4/1/1: { name: Bedroom dimmer,      dpt: "5.001" }
+  5/2/1: { name: Christmas lights,    dpt: "1.001" }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+
+rules:
+
+  - name: Garden light on at sunset, off at 23:30
+    when: { type: schedule, at: sunset }                # also sunrise, dawn, dusk; sunset-30m, sunrise+1h
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Garden light off at 23:30
+    when: { type: schedule, at: "23:30" }
+    then:
+      - { action: write, ga: 1/1/2, value: false }
+
+  - name: Wake-up light on workdays only
+    when: { type: schedule, at: "06:30" }
+    if:
+      days: [mon, tue, wed, thu, fri]
+      holiday: false                                    # not on public holidays
+      schoolHoliday: false                              # not in school holidays
+    then:
+      - { action: write, ga: 4/1/1, value: 30 }         # 30 % brightness
+
+  - name: Wake-up light on the weekend, later
+    when: { type: schedule, at: "08:30" }
+    if: { days: [sat, sun] }
+    then:
+      - { action: write, ga: 4/1/1, value: 20 }
+
+  - name: Christmas lights from 1 December to 6 January
+    when: { type: schedule, at: "17:00" }
+    if: { date: ["12-01", "01-06"] }                    # month-days; the range wraps New Year
+    then:
+      - { action: write, ga: 5/2/1, value: true }
+
+  - name: Christmas lights off at 23:00
+    when: { type: schedule, at: "23:00" }
+    if: { date: ["12-01", "01-06"] }
+    then:
+      - { action: write, ga: 5/2/1, value: false }
+
+  - name: Read the outdoor temperature every 15 minutes
+    when: { type: schedule, every: 15m }                # counted from midnight: 00:00, 00:15, ...
+    then:
+      - { action: read, ga: 2/1/9 }
+
+  - name: Summer only - sprinkler reminder on Saturday morning
+    when: { type: schedule, at: "09:00" }
+    if: { seasons: [summer], days: [sat] }              # meteorological seasons (flipped for the southern hemisphere)
+    then:
+      - { action: webhook, url: *ntfy, body: "Check the garden irrigation" }
+
+  - name: Bin goes out tomorrow - reminder at 19:00
+    when: { type: calendar, calendar: bins, offset: "-5h" }   # all-day events start at 00:00: -5h = 19:00 the day before
+    then:
+      - { action: webhook, url: *ntfy, body: "Tomorrow: {{summary}}" }

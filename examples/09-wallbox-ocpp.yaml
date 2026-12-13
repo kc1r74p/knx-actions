@@ -1,0 +1,54 @@
+# Wallbox over OCPP 1.6J: follow the PV surplus, push when the car is charged, back to normal when unplugged.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/09-wallbox-ocpp.yaml
+#
+# Point the wallbox's "OCPP backend URL" to ws://<this host>:9000/ocpp/CP001 (plain ws: LAN only).
+# SAFETY: see docs/recipes.md "Safety with heavy loads". Stay within your allowed power; wallboxes above 11 kW
+# usually need your grid operator's approval. Never override a grid operator's limit (§14a).
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+ocpp:
+  port: 9000
+  chargers:
+    garage:
+      id: CP001                                         # charge point id as set in the box
+      password: "${OCPP_PASSWORD}"                      # optional Basic auth, at least 8 characters
+
+variables:
+  mode: { values: [home, away, vacation], default: home }
+
+groupAddresses:
+  1/1/2: { name: Garden light, dpt: "1.001" }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+
+rules:
+
+  - name: Wallbox follows the PV surplus                # every minute: own power + export - reserve, in A; below 6 A it pauses
+    when: { type: modbus, host: 192.168.1.72, unit: 240, sunspec: meter.W, every: 1m }   # W at the grid: + import, - export
+    if: { ocpp: { garage: [Charging, SuspendedEVSE, SuspendedEV] }, variable: { mode: home } }
+    then:
+      - { action: ocpp, charger: garage, command: limit, gridPower: "{{value}}", reserve: 200, max: 16 }   # an unchanged limit isn't sent again
+
+  - name: Car plugged in - garden light at night
+    when: { type: ocpp, charger: garage, event: connected }
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Car charged - push with the session energy
+    when: { type: ocpp, charger: garage, event: stop }
+    then:
+      - { action: webhook, url: *ntfy, body: "Car charged: {{sessionEnergy}} Wh ({{reason}})" }
+
+  - name: Charging session ended - drop the limits again
+    when: { type: ocpp, charger: garage, event: stop }
+    then:
+      - { action: ocpp, charger: garage, command: clear }   # removes the limits set by "command: limit"

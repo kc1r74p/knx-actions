@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, parseConfig, substituteEnv, validate } from "./config";
+import { checkConfig } from "./check";
+import { loadConfig, parseConfig, substituteEnv, unknownFields, validate } from "./config";
 
 const dir = mkdtempSync(join(tmpdir(), "knx-config-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -70,6 +71,23 @@ describe("shipped examples", () => {
     expect(() => validate(cfg)).not.toThrow();
     const types = new Set(cfg.rules.map((r) => r.when.type));
     expect([...types].sort()).toEqual(["aggregate", "aircraft", "anomaly", "appliance", "busload", "calendar", "call", "departure", "earthquake", "grid", "http", "mail", "modbus", "moon", "mqtt", "notify", "ocpp", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook", "zone"]);
+  });
+});
+
+describe("examples/", () => {
+  const dir = join(import.meta.dir, "../../examples");
+  const files = readdirSync(dir).filter((f) => f.endsWith(".yaml")).sort();
+  test("there are examples", () => expect(files.length).toBeGreaterThan(10));
+  for (const f of files) {
+    test(`${f} is valid and has no unknown fields`, () => {
+      const r = checkConfig(readFileSync(join(dir, f), "utf8"), f, {}, { allowMissingEnv: true });
+      expect(r.errors).toEqual([]);
+      expect(unknownFields(parseConfig(readFileSync(join(dir, f), "utf8")))).toEqual([]);
+    });
+  }
+  test("README.md lists every example", () => {
+    const readme = readFileSync(join(dir, "README.md"), "utf8");
+    for (const f of files) expect(readme).toContain(`(${f})`);
   });
 });
 
