@@ -1,6 +1,6 @@
 # knx-actions configuration
 #
-# Copy to config/config.yaml and adapt. Full reference: README.md ("Config").
+# Copy to config/config.yaml and adapt. Full reference: docs/config.md.
 #
 # YAML tips:
 #   - Placeholders MUST be quoted:  value: "{{value}}"   (unquoted {{...}} is YAML syntax, not text)
@@ -12,7 +12,7 @@ timezone: Europe/Berlin                       # schedules and "between" use this
 location: { latitude: 52.52, longitude: 13.405 }  # needed for sunrise/sunset/dawn/dusk
 
 # Circadian light: {{circadian.kelvin}}, {{circadian.brightness}} (%), {{circadian.mired}}, {{circadian.color}}
-# ("#rrggbb") follow the sun for "location" (README "Circadian light"). Optional, these are the defaults:
+# ("#rrggbb") follow the sun for "location" (docs/triggers.md "Circadian light"). Optional, these are the defaults:
 # circadian:
 #   minKelvin: 2200          # while the sun is down
 #   maxKelvin: 5500          # at solar noon
@@ -28,7 +28,7 @@ http:
 # updates: { check: false }   # daily check for a newer release (github.com tags feed): /status "release", metric, log
 # dryRun: true    # try a config on the real bus: changing actions are only logged (see /trace, POST /simulate)
 
-# MCP server for AI assistants at POST /mcp (README "AI assistants (MCP)"): read-only tools to look at
+# MCP server for AI assistants at POST /mcp (docs/operations.md "AI assistants (MCP)"): read-only tools to look at
 # values, rules and their trace, and to check and simulate draft rules. Off without this section.
 # mcp:
 #   token: "${MCP_TOKEN}"   # bearer token, at least 16 characters (openssl rand -hex 32)
@@ -44,7 +44,7 @@ vars:
 # KNX/IP interfaces to listen to and send through.
 # One interface covers all lines of an installation (indoor and outdoor lines behind line couplers) if it sits on
 # the main line or is an IP router: couplers only pass the group addresses in their filter tables, so an interface
-# on an indoor line misses outdoor GAs that no device on its own line uses. README: "Lines, couplers and more than
+# on an indoor line misses outdoor GAs that no device on its own line uses. docs/operations.md: "Lines, couplers and more than
 # one interface".
 interfaces:
   - name: house

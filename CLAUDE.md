@@ -1,7 +1,7 @@
 # knx-actions
 
 KNX automation rules server: Bun + TypeScript, `knxultimate` is the only runtime dependency.
-Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → `then` (actions). User docs: README.md.
+Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → `then` (actions). User docs: README.md (overview, quick start, contents) + `docs/*.md` (config, triggers, conditions, actions, integrations, feeds, monitors, recipes, operations).
 
 ## Commands
 
@@ -188,8 +188,9 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - Keep it minimal: no new runtime deps without a strong reason; hand-written validation, no schema libs.
 - US English in all docs, comments, log and error messages (behavior, color, canceled, analyzer, fulfill). Existing identifiers like the metric `knx_actions_rule_cancelled_total` keep their names.
 - The project is MIT: new dependencies must be permissively licensed (MIT/ISC/BSD/Apache-2.0/...). No GPL/LGPL/AGPL/SSPL. Check with `bun run licenses`.
-- New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in README, update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
-- New config fields must be validated in `validate()` and documented in the README tables; run `bun run config-keys` (an unknown field is a config error, so a field missing from the types is refused).
+- New action type: add to the `Action` union in `config.ts`, validate it in `validate()`, add a `case` in `runAction()`, document it in the matching `docs/` page (`docs/actions.md`, `docs/integrations.md`, ...), update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
+- New features are documented in the matching `docs/` page (and in the README documentation table when you add a page); keep `bun run docs:links` green.
+- New config fields must be validated in `validate()` and documented in the tables of the matching `docs/` page; run `bun run config-keys` (an unknown field is a config error, so a field missing from the types is refused).
 - Rule engine and actions must stay testable without KNX: inject behavior via `ActionContext`; test with stubs/fakes (see `src/core/verify.test.ts`).
 - Config is YAML, maintained by humans: keep `config.example.yaml` commented. Docs/examples use YAML; quote `{{placeholders}}`, `${VAR}` inside `{ }`, colors (`"#ff0000"`) and DPTs (`"1.001"`). `parseConfig()` rejects unquoted `{{...}}` (YAML turns it into a `[object Object]` key).
 - `${VAR}` in any config string is replaced from the environment at load (`substituteEnv`). Never put real secrets in examples; use `${VAR}`.
@@ -214,7 +215,7 @@ Full notes: `node_modules/knxultimate/AGENTS.md`. The important ones:
 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for every commit and PR title (history before the switch isn't rewritten):
 
 - Format: `<type>(<scope>): <subject>`, scope optional. Subject: imperative, lower case, no period, ≤ 72 chars. Body: what and why, wrapped at 72.
-- Types: `feat` (new behavior/config), `fix` (bug), `docs` (README, CLAUDE.md, comments only), `refactor`, `perf`, `test`, `build` (Dockerfile, deps, package.json), `ci` (workflows, Dependabot), `chore` (anything else), `revert`.
+- Types: `feat` (new behavior/config), `fix` (bug), `docs` (README, `docs/`, CLAUDE.md, comments only), `refactor`, `perf`, `test`, `build` (Dockerfile, deps, package.json), `ci` (workflows, Dependabot), `chore` (anything else), `revert`.
 - Scopes: the area touched, e.g. `rules`, `config`, `actions`, `knx`, `mqtt`, `poll`, `modbus`, `sunspec`, `grid`, `presence`, `hue`, `wled`, `wol`, `metrics`, `cli`, `helm`, `docker`, `deps`. One scope; leave it out when a change spans many.
 - Breaking changes (config field renamed/removed, changed defaults, renamed metrics, changed rule behavior): `!` after the type/scope **and** a `BREAKING CHANGE: <what to do>` footer.
 - Trailers (`Co-Authored-By: ...`) go in the footer, after a blank line.

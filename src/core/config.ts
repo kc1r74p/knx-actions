@@ -3251,7 +3251,7 @@ export function unknownFields(cfg: unknown): string[] {
         ? `did you mean ${near.map((a) => `"${a}"`).join(" or ")}?`
         : allowed.length <= 15
           ? `allowed here: ${allowed.join(", ")}`
-          : "see README for the fields";
+          : "see docs/ for the fields";
       const where = [label, path].filter(Boolean).join(": ") || "top level";
       errs.push(`${where}: unknown field "${k}" (${hint})`);
     }
