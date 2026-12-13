@@ -23,6 +23,14 @@ reference; the rule for a new feature, in this order: (1) can it be a **recipe**
 could use? core; (3) a client with its own logic for a device, protocol or data source? one optional file under `integrations/`, `feeds/` or `monitors/`;
 (4) a long-running server or client unrelated to rules? ask first, it may be a sidecar (like `tts/`). Say in the PR why a recipe wasn't enough.
 
+### Layers
+
+`operators/` is pure (no IO). `core/` is the engine, config, actions and the wiring (`runtime.ts`, `config-validate.ts`, `index.ts`). `integrations/`, `feeds/` and
+`monitors/` are the extras: they talk to the outside world, report through callbacks, and may use only the core's shared vocabulary (`config`, `events`,
+`log`, `metrics`, `template`), never the engine, actions or runtime. `src/boundaries.test.ts` enforces this as a ratchet: the allowed cross-layer imports are
+listed there, a new one fails until it is added on purpose (or, better, the shared code moves down a layer, like `topicMatches` moved to `operators/match.ts`),
+and an entry whose import is gone fails too, so the lists only shrink. New pure matching logic goes to `operators/`, not into the integration file it belongs to.
+
 ## Layout
 
 One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/index.ts` is the entry point.

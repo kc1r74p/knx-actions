@@ -6,28 +6,10 @@ import type { KnxTelegram, MqttMessage } from "../core/events";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
 import { discoveryOptions } from "./ha-discovery";
+import { parsePayload, topicMatches } from "../operators/match";
 
-/** MQTT topic filter match with + (one level) and # (rest). */
-export function topicMatches(filter: string, topic: string): boolean {
-  const f = filter.split("/");
-  const t = topic.split("/");
-  for (let i = 0; i < f.length; i++) {
-    if (f[i] === "#") return true;
-    if (i >= t.length) return false;
-    if (f[i] !== "+" && f[i] !== t[i]) return false;
-  }
-  return f.length === t.length;
-}
-
-/** JSON if it parses ("true", "21.5", '{"a":1}'), else the plain string. */
-export function parsePayload(buf: Buffer | string): unknown {
-  const s = buf.toString();
-  try {
-    return JSON.parse(s);
-  } catch {
-    return s;
-  }
-}
+// pure helpers live in operators/match.ts (the engine must not depend on this file); re-exported for existing imports
+export { parsePayload, topicMatches } from "../operators/match";
 
 export interface PublishOptions {
   retain?: boolean;
