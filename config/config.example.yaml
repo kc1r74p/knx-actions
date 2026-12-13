@@ -32,6 +32,10 @@ http:
 # values, rules and their trace, and to check and simulate draft rules. Off without this section.
 # mcp:
 #   token: "${MCP_TOKEN}"   # bearer token, at least 16 characters (openssl rand -hex 32)
+# Listen mode: `bun run listen` (or GET /telegrams) shows bus telegrams with names and values, for commissioning
+# (docs/operations.md "Listen mode"). Off without a token.
+# listen:
+#   token: "${LISTEN_TOKEN}"   # at least 16 characters
 # The file is watched: saved changes apply within a second (knxInterfaces, mqtt and http need a restart).
 
 # Ignored by the server: a place to define reusable values with YAML anchors.

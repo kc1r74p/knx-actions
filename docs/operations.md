@@ -1,6 +1,7 @@
 # Operations
 
 - [Dry run and trace](#dry-run-and-trace)
+- [Listen mode](#listen-mode)
 - [AI assistants (MCP)](#ai-assistants-mcp)
 - [Config reload](#config-reload)
 - [HTTP](#http)
@@ -67,6 +68,38 @@ fire?". It holds the last 20 decisions per rule:
 - an action failed, or a run was canceled
 
 The trace lives in memory and survives a [config reload](#config-reload).
+
+## Listen mode
+
+Commissioning question: "which address does this switch send?" Listen mode shows the telegrams on the bus as they
+come, with the name from `groupAddresses`, the decoded value and the sender. Off without a token (telegrams show what
+happens in the house):
+
+```yaml
+listen:
+  token: "${LISTEN_TOKEN}"   # at least 16 characters (openssl rand -hex 32)
+  keep: 200                  # telegrams kept in memory (10-1000, default 200)
+```
+
+```sh
+export LISTEN_TOKEN=...
+bun run listen http://localhost:8080          # live view, Ctrl+C to stop
+bun run listen --ga 1/1                       # only addresses starting with 1/1
+bun run listen --first                        # press the switch now: print the first telegram and stop
+```
+
+```
+21:04:11  1/1/5    Garden light                 write    true  (from 1.1.20, 1.001)
+```
+
+`--first` also prints a rule to start from. An address that is not in `groupAddresses` shows `(not in
+groupAddresses)` and the raw hex value: add it with its DPT and the value is decoded from then on.
+
+Without Bun: `GET /telegrams` (`Authorization: Bearer <token>` or `?token=`) returns the recent telegrams as JSON
+(`?since=<id>` for the newer ones), `GET /telegrams?follow=1` is a live stream (server-sent events, e.g.
+`curl -N -H "Authorization: Bearer $LISTEN_TOKEN" "http://host:8080/telegrams?follow=1"`).
+Only telegrams from the bus (not the ones knx-actions writes itself), in memory, gone at restart. Don't expose the
+port to the internet.
 
 ## AI assistants (MCP)
 
@@ -153,6 +186,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /history` – recorded keys and row count; `?key=ga:1/2/3&window=24h&bucket=1h`: statistics and averages per bucket ([history](conditions.md#history-recorded-values))
+- `GET /telegrams` (`?follow=1`) � recent bus telegrams, or live; needs `listen.token` ([listen mode](#listen-mode))
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](integrations.md#incoming-webhooks))
 - `POST /owntracks` – OwnTracks HTTP mode, Basic auth; 404 without `presence.owntracks.http` ([OwnTracks](monitors.md#owntracks-geofencing))

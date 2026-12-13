@@ -1290,6 +1290,12 @@ export interface VariableConfig {
   default?: string | number | boolean; // until the first set (and when the saved value isn't allowed anymore)
 }
 
+/** Listen mode: GET /telegrams (recent bus telegrams, or live with follow=1) and `bun run listen`. */
+export interface ListenConfig {
+  token: string; // required: telegrams show what happens in the house (Bearer or ?token=)
+  keep?: number; // telegrams kept in memory, default 200 (10-1000)
+}
+
 /** History store (SQLite next to STATE_PATH): which values to record and how long to keep them. */
 export interface HistoryConfig {
   record: HistorySource[]; // e.g. [{ ga: 1/2/3 }, { weather: temperature }, { poll: PV power }]
@@ -1415,6 +1421,7 @@ export interface Config {
   variables?: Record<string, VariableConfig>;
   powerLimit?: PowerLimitConfig;
   history?: HistoryConfig;
+  listen?: ListenConfig; // live telegram view while commissioning
   appliances?: Record<string, ApplianceConfig>;
   /** Counters of running time and starts that say when something is due for service. */
   maintenance?: Record<string, MaintenanceItemConfig>;
