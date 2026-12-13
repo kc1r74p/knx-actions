@@ -1,0 +1,15 @@
+# Included by config.yaml (include: rules/*.yaml): the hallway.
+
+rules:
+  - name: Hallway button switches the garden light at night
+    when: { type: telegram, ga: Hallway button, value: true }
+    if: { between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: Garden light, value: true, verify: { ga: Garden light status } }
+
+  - name: Staircase light for 3 minutes
+    when: { type: telegram, ga: Staircase button, value: true }
+    then:
+      - { action: write, ga: Staircase light, value: true }
+      - { action: delay, for: 3m }
+      - { action: write, ga: Staircase light, value: false }

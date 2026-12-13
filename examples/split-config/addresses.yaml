@@ -1,0 +1,13 @@
+# Included by config.yaml: the project's group addresses and the groups made of them.
+
+groupAddresses:
+  1/1/1:  { name: Hallway button,     dpt: "1.001" }
+  1/1/2:  { name: Garden light,       dpt: "1.001" }
+  1/1/12: { name: Garden light status, dpt: "1.001" }
+  1/2/1:  { name: Staircase button,   dpt: "1.001" }
+  1/2/2:  { name: Staircase light,    dpt: "1.001" }
+  1/4/2:  { name: Living room light,  dpt: "1.001" }
+  3/1/1:  { name: Living room blinds, dpt: "1.008" }
+
+groups:
+  all-lights: [Garden light, Staircase light, Living room light]

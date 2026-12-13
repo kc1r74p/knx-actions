@@ -128,7 +128,7 @@ claude mcp add --transport http knx http://knx-actions.local:8080/mcp --header "
 
 ## Config reload
 
-The config file is watched: save it and the change is live in about a second. `kill -HUP <pid>` reloads too.
+The config file is watched (with `include`, the whole config folder, subfolders too: saving any [included file](config.md#splitting-the-config-into-files) reloads): save it and the change is live in about a second. `kill -HUP <pid>` reloads too.
 An **invalid file changes nothing**: the error is logged, the running config stays in use, and
 `knx_actions_config_reloads_total{result="error"}` counts it.
 

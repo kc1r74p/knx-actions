@@ -45,6 +45,8 @@ if one stops being valid.
 | [21-voice-shortcuts-and-webhooks.yaml](21-voice-shortcuts-and-webhooks.yaml) | Siri Shortcuts, Alexa through fauxmo, Google through IFTTT, announcements on assistant speakers |
 | [22-floor-heating.yaml](22-floor-heating.yaml) | hydronic floor heating: HVAC mode on away / vacation / open window / workdays, summer lockout, frost, PV and cheap-hour boost, watchdogs |
 
+One config in several files (the main file, the addresses and a rules file per room): [split-config/](split-config/config.yaml), see [Splitting the config](../docs/config.md#splitting-the-config-into-files).
+
 Reference for every field: [docs/](../docs/) (triggers, conditions, actions, integrations, feeds, monitors).
 More snippets for specific devices (heat pumps, intercoms, Sonos, ...): [docs/recipes.md](../docs/recipes.md).
 The full commented reference config: [config/config.example.yaml](../config/config.example.yaml).

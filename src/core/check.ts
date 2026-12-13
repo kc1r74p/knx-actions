@@ -1,7 +1,8 @@
 // Config check without starting anything: `bun run check [file]` (check-cli.ts). Same steps as loadConfig()
 // (YAML, ${VAR} substitution, defaults, validate()), but returns all problems instead of throwing.
 
-import { parseConfig, substituteEnv, validate, type Config } from "./config";
+import { dirname, relative, resolve } from "node:path";
+import { applyIncludes, parseConfig, substituteEnv, validate, type Config } from "./config";
 
 export interface CheckResult {
   ok: boolean;
@@ -14,9 +15,11 @@ export interface CheckResult {
 
 export function checkConfig(text: string, path: string, env: Record<string, string | undefined>, opts: { allowMissingEnv?: boolean } = {}): CheckResult {
   let cfg: Config;
+  let included: string[] = [];
   const missing = new Set<string>();
   try {
-    const raw = parseConfig(text, path);
+    const { config: raw, files } = applyIncludes(parseConfig(text, path), path);
+    included = files.slice(1).map((f) => relative(dirname(resolve(path)), f).replaceAll("\\", "/"));
     substituteEnv(raw, env, missing);
     // allowed missing variables become "<NAME>" (padded to 32: token length rules), not "", so required fields still pass
     const filled = opts.allowMissingEnv ? { ...env, ...Object.fromEntries([...missing].map((n) => [n, `<${n}>`.padEnd(32, ".")])) } : env;
@@ -34,7 +37,7 @@ export function checkConfig(text: string, path: string, env: Record<string, stri
     const msg = (e as Error).message;
     errors.push(...(msg.startsWith("Invalid config:\n") ? msg.split("\n  - ").slice(1) : [msg]));
   }
-  return { ok: errors.length === 0, errors, missingEnv, summary: summarize(cfg) };
+  return { ok: errors.length === 0, errors, missingEnv, summary: [...summarize(cfg), ...(included.length ? [`included: ${included.length} file(s): ${included.join(", ")}`] : [])] };
 }
 
 function summarize(cfg: Config): string[] {

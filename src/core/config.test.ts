@@ -91,6 +91,11 @@ describe("examples/", () => {
       expect(unknownFields(parseConfig(readFileSync(join(dir, f), "utf8")))).toEqual([]);
     });
   }
+  test("split-config/ is valid and its files are read", () => {
+    const r = checkConfig(readFileSync(join(dir, "split-config/config.yaml"), "utf8"), join(dir, "split-config/config.yaml"), {});
+    expect(r.errors).toEqual([]);
+    expect(r.summary!.at(-1)).toBe("included: 3 file(s): addresses.yaml, rules/10-hallway.yaml, rules/20-living-room.yaml");
+  });
   test("README.md lists every example", () => {
     const readme = readFileSync(join(dir, "README.md"), "utf8");
     for (const f of files) expect(readme).toContain(`(${f})`);

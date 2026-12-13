@@ -1,6 +1,6 @@
 import { watch } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { loadConfig, parseDuration, type Config } from "./core/config";
+import { loadConfig, parseDuration, readRaw, type Config } from "./core/config";
 import { KnxHub } from "./integrations/knx";
 import { startScheduler } from "./core/engine";
 import { MqttBridge } from "./integrations/mqtt";
@@ -28,7 +28,7 @@ const configPath = process.env.CONFIG_PATH ?? "./config/config.yaml";
 
 /** DRY_RUN=true turns dry run on without touching the file (e.g. for a first test run). */
 async function load(): Promise<{ cfg: Config; text: string }> {
-  const text = await Bun.file(configPath).text();
+  const { text } = await readRaw(configPath); // the main file, or the merged config when it includes others
   const cfg = await loadConfig(configPath);
   if (/^(1|true|yes)$/i.test(process.env.DRY_RUN ?? "")) cfg.dryRun = true;
   return { cfg, text };
@@ -190,7 +190,7 @@ const ticker = startScheduler((now) => void rt.engine.onTick(now));
  */
 async function reload(why: string) {
   try {
-    if (why === "file change" && (await Bun.file(configPath).text()) === lastText) return; // touched, not changed
+    if (why === "file change" && (await readRaw(configPath)).text === lastText) return; // touched, not changed
     const { cfg, text } = await load();
     lastText = text;
     const kept = restartNeeded(config, cfg);
@@ -227,8 +227,10 @@ if (!/^(0|false|no)$/i.test(process.env.CONFIG_WATCH ?? "")) {
   const base = basename(configPath);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    watcher = watch(dirname(resolve(configPath)), (_ev, file) => {
-      if (file && file !== base && !String(file).startsWith("..")) return;
+    // recursive: included files may sit in subfolders (include: [rules/*.yaml])
+    watcher = watch(dirname(resolve(configPath)), { recursive: true }, (_ev, file) => {
+      const f = String(file ?? "").replaceAll("\\", "/");
+      if (file && f !== base && !f.startsWith("..") && !(rt.config.include?.length && /\.(ya?ml|json)$/i.test(f))) return;
       clearTimeout(timer);
       timer = setTimeout(() => queueReload("file change"), 500);
     });
