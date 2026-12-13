@@ -74,6 +74,7 @@ export const metrics = {
   dryRunActions: reg(new Counter(`${P}_dry_run_actions_total`, "Actions only logged because dryRun is on, by type.")),
   speechSynth: reg(new Counter(`${P}_speech_synth_total`, "Text-to-speech engine requests by result (ok|cached|error).")),
   speeches: reg(new Counter(`${P}_speeches_total`, "say announcements by speaker and result (ok|error).")),
+  maintenanceDue: reg(new Counter(`${P}_maintenance_due_total`, "Maintenance counters that became due (or were reminded), by item.")),
   priceFetches: reg(new Counter(`${P}_price_fetches_total`, "Electricity price fetches by result (ok|error).")),
   weatherFetches: reg(new Counter(`${P}_weather_fetches_total`, "Open-Meteo weather fetches by result (ok|error).")),
   monitorChecks: reg(new Counter(`${P}_monitor_checks_total`, "Reachability monitor rounds by monitor and result (ok|fail).")),

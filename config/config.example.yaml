@@ -177,6 +177,11 @@ ups:
 #   ga: 0/7/5                 # relay contact on a binary input (add it to groupAddresses); or mqtt: { topic, path, limitPath }
 #   limit: 4200               # W while limited; timeout: 10m = failsafe when the signal stops
 
+# Optional: counters of running time and starts: a `maintenance` trigger fires when something is due (docs/monitors.md "Maintenance counters").
+# `serviced` in a rule starts a counter over. Saved to maintenance.json next to the state file.
+maintenance:
+  heating-rod: { name: Heating rod, ga: Heating rod status, runtime: 2000h, remind: 7d }   # a status address: true while it runs
+
 # Optional: appliances watched by their power draw (washer, dryer, dishwasher) for "appliance" triggers / if.appliance.
 # idle -> running (above start for startAfter) -> done (below finish for finishAfter) -> idle (reset or standby).
 appliances:

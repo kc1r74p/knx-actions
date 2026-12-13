@@ -1198,6 +1198,32 @@ export function validate(cfg: Config): Config {
       errs.push(`${at}: samples ${samples} can't be reached: learn ${a.learn ?? ANOMALY_DEFAULTS.learn} has ${most}${a.weekend ? " weekend" : ""} days (learn longer or lower samples)`);
   };
 
+  const maintenanceNames = new Set<string>();
+  if (cfg.maintenance !== undefined) {
+    if (!isMap(cfg.maintenance) || !Object.keys(cfg.maintenance).length)
+      errs.push("maintenance needs at least one item, like { filter: { ga: Ventilation fan, runtime: 500h } }");
+    else {
+      if (!knx) errs.push(`maintenance: ${needsKnx("a maintenance counter")}`);
+      for (const [id, m] of Object.entries(cfg.maintenance)) {
+        maintenanceNames.add(id);
+        const where = `maintenance.${id}`;
+        if (!/^[\w-]+$/.test(id)) errs.push(`${where}: the id may only use letters, digits, _ and -`);
+        if (!isMap(m)) {
+          errs.push(`${where} must be a mapping like { ga: Ventilation fan, runtime: 500h }`);
+          continue;
+        }
+        if (typeof m.ga !== "string" || !GROUP_ADDR.test(m.ga)) errs.push(`${where}.ga must be a group address (or its name)`);
+        else if (!cfg.groupAddresses?.[m.ga]) errs.push(`${where}: ${m.ga} must be listed in groupAddresses (its DPT decodes the value)`);
+        if (m.interface !== undefined && !names.has(m.interface)) errs.push(`${where}: unknown interface "${m.interface}"`);
+        if (m.name !== undefined && !(typeof m.name === "string" && m.name.trim())) errs.push(`${where}.name must be text`);
+        if (m.above !== undefined && !(typeof m.above === "number" && Number.isFinite(m.above))) errs.push(`${where}.above must be a number`);
+        if (m.runtime === undefined && m.cycles === undefined) errs.push(`${where}: give runtime (like "500h"), cycles (like 200) or both`);
+        if (m.runtime !== undefined && !(((typeof m.runtime === "string" ? parseDuration(m.runtime) : null) ?? 0) >= 60_000)) errs.push(`${where}.runtime must be a duration of at least 1m, like "500h"`);
+        if (m.cycles !== undefined && !(Number.isInteger(m.cycles) && m.cycles >= 1)) errs.push(`${where}.cycles must be a whole number from 1`);
+        if (m.remind !== undefined && !(((typeof m.remind === "string" ? parseDuration(m.remind) : null) ?? 0) >= 3_600_000)) errs.push(`${where}.remind must be a duration of at least 1h, like "7d"`);
+      }
+    }
+  }
   const applianceNames = new Set<string>();
   if (cfg.appliances !== undefined) {
     if (!isMap(cfg.appliances) || !Object.keys(cfg.appliances).length)
@@ -1305,6 +1331,7 @@ export function validate(cfg: Config): Config {
     if ((a.action === "write" || a.action === "read" || a.action === "fade") && a.interface && !names.has(a.interface))
       errs.push(`${where}: unknown interface "${a.interface}"`);
     if (a.action === "fade") checkFade(a, cfg, (m) => errs.push(`${where}: ${m}`));
+    if (a.action === "serviced" && !maintenanceNames.has(a.item)) errs.push(`${where}: serviced: unknown maintenance item "${a.item}" (not in maintenance)`);
     if (a.action === "write" && !a.dpt && !cfg.groupAddresses?.[a.ga])
       errs.push(`${where}: write to ${a.ga} needs a dpt (inline or in groupAddresses)`);
     if (a.action === "write" && a.verify) {
@@ -1892,6 +1919,10 @@ export function validate(cfg: Config): Config {
         if (!parseDuration(w.for)) err('for must be a duration like "10m"');
         if (w.value === undefined && w.above === undefined && w.below === undefined) err("for needs value, above or below");
       }
+    }
+    if (r.when?.type === "maintenance") {
+      if (!cfg.maintenance) errs.push(`${where}: maintenance trigger needs the top-level "maintenance" config`);
+      else if (r.when.item !== undefined && !maintenanceNames.has(r.when.item)) errs.push(`${where}: unknown maintenance item "${r.when.item}" (not in maintenance)`);
     }
     if (r.when?.type === "appliance") {
       if (!cfg.appliances) errs.push(`${where}: appliance trigger needs the top-level "appliances" config`);

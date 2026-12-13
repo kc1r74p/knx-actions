@@ -288,6 +288,7 @@ a package (REST integration, polled every 30 s) and a dashboard made of core car
 | `KNX_LOGLEVEL` | `error` | knxultimate internal logs |
 | `DRY_RUN` | | `true`: [dry run](#dry-run-and-trace) regardless of the config |
 | `STATE_PATH` | `./data/state.json` (image: `/data/state.json`) | where [variables](conditions.md#house-mode-variables) are saved; empty: memory only |
+| (next to `STATE_PATH`) | `maintenance.json` | the [maintenance counters](monitors.md#maintenance-counters); memory only when `STATE_PATH` is empty |
 | `HISTORY_PATH` | `history.db` next to `STATE_PATH` | the [history](conditions.md#history-recorded-values) database; memory only when `STATE_PATH` is empty |
 | `CONFIG_WATCH` | `true` | `false`: don't watch the config file ([reload](#config-reload) with `SIGHUP` only) |
 

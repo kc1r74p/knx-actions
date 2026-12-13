@@ -212,6 +212,9 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   `RuleEngine.anomalyHits()` in `onTick` (first check = baseline, `for`, start/end, `anomalies_total`).
 - `src/monitors/powerlimit.ts` – `PowerLimit` (§14a): relay GA or MQTT bridge, `timeout` failsafe; index.ts feeds it telegrams/MQTT
   before the engine; `RuleEngine.onLimit()` (start/end cancel each other), `if.limited`. No EEBus (SHIP needs client certs).
+- `src/monitors/maintenance.ts` – `Maintenance` (top-level `maintenance`): per item the time an on/off or power GA was on (`above`) and its starts, from telegrams; `tick()` every minute (due without a telegram, `remind`, save every 10 min);
+  due -> `MaintenanceEvent` -> `RuleEngine.onMaintenance()` (`maintenance` trigger, per item or any); `serviced` action resets (`ctx.serviced`). Owned by index.ts (outlives reloads, `Shared.maintenance`), saved to `maintenance.json`
+  next to `STATE_PATH` (the run going on is saved as run time; downtime isn't counted; `configure()` forgets removed items). GAs in `readOnConnectFor()`. Gauges in index.ts.
 - `src/monitors/appliance.ts` – `Appliances` (top-level `appliances`): washer/dryer/dishwasher from power draw (ga, mqtt, modbus/http
   polled), idle → running (`start` for `startAfter`) → done (`finish` for `finishAfter`) → idle (`reset.ga`/`after`, `standby` after done).
   Readings held, energy integrated; first reading above start = resumed run (no start event). index.ts feeds telegrams/MQTT;

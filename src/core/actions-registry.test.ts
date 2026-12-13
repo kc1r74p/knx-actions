@@ -16,7 +16,7 @@ describe("the action registry", () => {
   });
 
   test("the types are what the config knows", () => {
-    expect([...ACTION_TYPES].sort()).toEqual(["ack", "delay", "email", "fade", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "set", "sound", "webhook", "wled", "wol", "write"]);
+    expect([...ACTION_TYPES].sort()).toEqual(["ack", "delay", "email", "fade", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "serviced", "set", "sound", "webhook", "wled", "wol", "write"]);
   });
 
   // an action that changes something has a one-line description; log, read, delay and repeat have none and run even in a dry run
@@ -32,6 +32,7 @@ describe("the action registry", () => {
     [{ action: "rule", rule: "R", enabled: false }, 'rule "R" pause'],
     [{ action: "set", variable: "mode", value: "away" }, 'set mode = "away"'],
     [{ action: "ack", rule: "Leak" }, 'ack alert of rule "Leak"'],
+    [{ action: "serviced", item: "filter" }, "serviced filter"],
     [{ action: "notify", to: "phone", message: "hi" }, 'notify phone: "hi"'],
     [{ action: "email", to: "a@x.org", subject: "S" }, "email to a@x.org: S"],
     [{ action: "hue", bridge: "10.0.0.2", key: "SECRET", light: "Kitchen", on: true }, 'hue 10.0.0.2 {"light":"Kitchen","on":true}'],

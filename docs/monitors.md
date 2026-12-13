@@ -6,6 +6,7 @@
 - [UPS (NUT)](#ups-nut)
 - [Power limit (§14a)](#power-limit-14a)
 - [Appliances (washer, dryer, dishwasher)](#appliances-washer-dryer-dishwasher)
+- [Maintenance counters](#maintenance-counters)
 - [Reachability (internet, servers)](#reachability-internet-servers)
 
 ## Presence (who is home)
@@ -585,6 +586,57 @@ rules:
 - `/status` shows `appliances` (state, since when, the last reading, the current or last run). Metrics
   `knx_actions_appliance_runs_total`, `knx_actions_appliance_power_watts`, `knx_actions_appliance_running`.
   Simulate: `curl -s localhost:8080/simulate -d '{"appliance": "washer", "event": "done"}'`.
+
+## Maintenance counters
+
+"Change the ventilation filter after 500 hours", "descale the coffee machine after 200 cycles", "service the pump after 1000 hours": a counter
+for any on/off or power address that tells you when something is due.
+
+```yaml
+maintenance:
+  ventilation-filter:
+    name: Ventilation filter
+    ga: Ventilation fan            # on/off (true = running), or a power value
+    runtime: 500h                  # due after 500 hours of running ...
+    remind: 7d                     # ... and again every week while it is still due (optional)
+  washer-descale:
+    name: Washing machine
+    ga: Washing machine power      # a power value in W: running while above `above`
+    above: 10
+    cycles: 200                    # due after 200 starts
+
+rules:
+  - name: Maintenance due
+    when: { type: maintenance }                       # any item; item: ventilation-filter for one
+    then:
+      - action: notify
+        to: phone
+        title: "{{name}}"
+        message: "Service due: {{reason}} ({{runtime}}, {{cycles}} cycles)"
+        ack: { within: 24h }
+
+  - name: Maintenance done
+    when: { type: notify, rule: Maintenance due, event: ack }          # the Acknowledge button of the push
+    then:
+      - { action: serviced, item: ventilation-filter }       # or from a button, a webhook, a rule ...
+```
+
+| Field | |
+| --- | --- |
+| `ga` | the address: `true` or a number above `above` (default 0) means running. A **start** is off to on |
+| `runtime` | due after this much running time, e.g. `500h` (at least `1m`), the run going on now included |
+| `cycles` | due after this many starts. Give `runtime`, `cycles` or both: the first one reached counts |
+| `remind` | while it is still due, fire again this often (at least `1h`). Without it the trigger fires once |
+| `name`, `interface` | shown in messages (default the id), and the interface of the address |
+
+- **The `maintenance` trigger** fires when an item becomes due. Placeholders: `{{item}}`, `{{name}}`, `{{runtime}}` (`512 h`), `{{runtimeHours}}`, `{{cycles}}`, `{{reason}}` (`runtime 500h reached`),
+  `{{overdue}}` (reminders: how long it has been due). With `item:` only that item's rules fire.
+- **The `serviced` action** starts an item over (`{ action: serviced, item: ventilation-filter }`): from the acknowledge of the push as above, a button on the bus, a webhook from your phone.
+- **Where it is kept:** `maintenance.json` next to the state file (`STATE_PATH`, in Docker `/data`), saved when something changes and every 10 minutes while a run goes on, so a restart keeps it.
+  **Time while knx-actions is not running is not counted**: after a start the first value only says whether the address is on now. Removing an item from the config forgets its counter.
+- `/status` shows `maintenance` (hours, cycles, running, due, when it was last serviced); the gauges `knx_actions_maintenance_runtime_hours`, `_cycles` and `_due` per item, and the counter `knx_actions_maintenance_due_total`.
+- The addresses are read from the bus on connect, so an item that is on at the start counts from then on.
+- Only a counter of what the bus sees: a fan that is also switched by hand or by a sensor counts the same, as long as its status reaches the bus. Use the **status** address of the actuator, not the command address.
 
 ## Reachability (internet, servers)
 

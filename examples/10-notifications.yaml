@@ -30,9 +30,16 @@ mail:                                                   # only for the "email" a
     smtp: { host: smtp.example.com, port: 465 }
 
 groupAddresses:
+  7/1/1: { name: Ventilation fan,      dpt: "1.001" }   # status: true while it runs
+  7/5/3: { name: Washing machine power, dpt: "14.056" }
   1/0/0: { name: All lights (central), dpt: "1.001" }
   8/0/3: { name: Water leak basement,  dpt: "1.005" }
   8/0/4: { name: Basement door contact, dpt: "1.019" }
+
+# Counters of running time and starts: a push when something is due for service. Tap Acknowledge on the push when you did it.
+maintenance:
+  ventilation-filter: { name: Ventilation filter, ga: Ventilation fan, runtime: 500h, remind: 7d }
+  washer-descale: { name: Washing machine, ga: Washing machine power, above: 10, cycles: 200 }      # a power value in W: running above 10 W
 
 rules:
 
@@ -72,3 +79,17 @@ rules:
     when: { type: notify, rule: Water leak, event: timeout }
     then:
       - { action: email, to: [owner@example.org], subject: "Water leak not acknowledged", body: "Nobody reacted in time. Rule: {{rule}}" }
+
+  - name: Maintenance due
+    when: { type: maintenance }                       # any item; item: ventilation-filter for one
+    then:
+      - action: notify
+        to: phone
+        title: "{{name}}"
+        message: "Service due: {{reason}} ({{runtime}}, {{cycles}} cycles)"
+        ack: { within: 24h }
+
+  - name: Maintenance done
+    when: { type: notify, rule: Maintenance due, event: ack }       # the Acknowledge button of the push
+    then:
+      - { action: serviced, item: ventilation-filter }             # the counter starts over (the same for washer-descale with its own rule)
