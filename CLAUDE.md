@@ -114,6 +114,14 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   then `timeout`. Ack via `/ack/<id>?token=` (`handleAck()`: POST acks, GET only shows a confirm page), Pushover
   receipt, or the `ack` action; events → `RuleEngine.onNotify()` (`notify` trigger). `reconcile()` on reload drops
   alerts of changed rules; lost on restart.
+- `src/integrations/speech.ts` + `sonos.ts` – `say` action (top-level `speech`: `engine`, `baseUrl`, `speakers`). `Speech` (kept across reloads when
+  `speech` is unchanged; one in-order queue per speaker, max 5 waiting): `sonos` speakers get audio, `mqtt`/`http` speakers get the text
+  (`{{text}}`, `{{volume}}`, `{{speaker}}`). Engine: `synthesize()` → Piper's `POST <url>/synthesize` (default, WAV, `speed` → `length_scale`)
+  or an OpenAI-compatible `/v1/audio/speech`. `AudioStore` (owned by index.ts, `Shared.audio`): random-id clips for 10 min, served at
+  `/tts/<id>.<ext>` (GET/HEAD/Range); same text+voice made once. `sonosAnnounce()`: UPnP SOAP on port 1400 (snapshot volume, URI, track, position →
+  SetAVTransportURI(clip) + Play → poll until it stops → restore volume, queue + seek or radio); a group member (`x-rincon:`) is refused.
+  Tests run against a fake Sonos and fake engine (`sonos.test.ts`, `speech.test.ts`). `tts/` = optional Piper container (GPL-3.0, built from
+  PyPI by the user, compose profile `tts`); never bundle Piper in the image, it only talks HTTP. Voices have their own licenses (docs say so).
 - `src/integrations/onvif.ts` – `OnvifFeed` (top-level `onvif`): per device GetSystemDateAndTime (clock offset for the
   WS-UsernameToken digest) → GetCapabilities → CreatePullPointSubscription → PullMessages long poll, Renew every 60 s
   (a refused Renew = rely on pulls), HTTP Digest on 401, backoff 5 s → 60 s. Device-reported URLs keep only path+query

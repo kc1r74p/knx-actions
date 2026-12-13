@@ -219,7 +219,7 @@ In detail:
 - [Wallboxes](docs/recipes.md#recipes-wallboxes): OCPP, evcc, go-e, Modbus status registers, car plugged in / charging done
 - [Shelly, Zigbee2MQTT, Tasmota](docs/recipes.md#recipes-shelly-zigbee2mqtt-tasmota)
 - [Push and chat messages](docs/recipes.md#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp (ntfy, Pushover, Telegram, Gotify also via [notify](docs/integrations.md#push-messages-and-acknowledgment))
-- [Sonos](docs/recipes.md#recipes-sonos): volume, play and pause over the local network
+- [Sonos](docs/recipes.md#recipes-sonos): volume, play and pause over the local network (announcements: the [`say` action](docs/integrations.md#speech-text-to-speech))
 - [Air conditioning](docs/recipes.md#recipes-air-conditioning): KNX/Modbus gateways, Tasmota IR dongle, compressor safety
 
 **KNX**

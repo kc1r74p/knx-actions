@@ -713,6 +713,7 @@ export type Action =
   | { action: "rule"; rule: string; enabled: boolean | string } // pause (false) / resume (true) a rule until restart; may be a {{placeholder}}
   | { action: "set"; variable: string; value: unknown } // set a variable (top-level `variables`); value may be a {{placeholder}}
   | { action: "ack"; rule: string } // acknowledge the pending notify alert(s) of a rule: stops their escalation
+  | SayAction
   | NotifyAction
   | EmailAction
   | WledAction
@@ -868,6 +869,44 @@ export interface WledAction {
   segment?: number | string; // segment id, default: WLED's main segment
   transition?: string | number; // "2s" or seconds (0.5) -> tt
   state?: Record<string, unknown>; // raw /json/state fields
+}
+
+/** Speak a text on one or more speakers of the top-level `speech` section. Fields may hold {{placeholders}}. */
+export interface SayAction {
+  action: "say";
+  text: string; // at most 600 characters
+  speaker: string | string[]; // names in speech.speakers
+  volume?: number | string; // 0-100 %; sonos: the old volume comes back afterwards
+  voice?: string; // overrides the engine's voice (piper: voice name, openai: voice)
+}
+
+/**
+ * The text-to-speech engine: Piper's HTTP server (type piper, the default: url = the server's base URL, WAV audio)
+ * or an OpenAI-compatible /v1/audio/speech endpoint (type openai: url = the full endpoint).
+ */
+export interface SpeechEngineConfig {
+  type?: "piper" | "openai";
+  url: string;
+  voice?: string;
+  speaker?: string | number; // piper: speaker name or id of multi-speaker voices
+  speed?: number; // 1 = normal, 1.25 = faster
+  model?: string; // openai: default tts-1
+  format?: "mp3" | "wav"; // openai: default mp3 (piper always answers wav)
+  apiKey?: string; // sent as a Bearer token; use ${VAR}
+  timeout?: string; // default "30s"
+}
+
+/** Where an announcement comes out: a Sonos (plays the engine's audio), or MQTT / HTTP (get the text). */
+export type SpeakerConfig =
+  | { type: "sonos"; host: string; volume?: number; resume?: boolean } // resume: put the music back (default true)
+  | { type: "mqtt"; topic: string; payload?: unknown; retain?: boolean } // payload default: the text; {{text}}, {{volume}}, {{speaker}}
+  | { type: "http"; url: string; method?: string; headers?: Record<string, string>; body?: unknown; timeout?: string }; // body default { text }
+
+/** Text to speech for the say action. */
+export interface SpeechConfig {
+  engine?: SpeechEngineConfig; // needed by sonos speakers
+  baseUrl?: string; // public URL of this server as the speakers see it (they fetch /tts/<id>.<ext> there); needed by sonos speakers
+  speakers: Record<string, SpeakerConfig>;
 }
 
 export interface MqttConfig {
@@ -1274,6 +1313,8 @@ export interface Config {
   updates?: UpdatesConfig;
   /** Push messages (ntfy, Pushover, Telegram, Gotify): named targets for the notify action. */
   notify?: NotifyConfig;
+  /** Text to speech: speakers and an engine for the say action. */
+  speech?: SpeechConfig;
   rules: Rule[];
 }
 
@@ -1398,6 +1439,62 @@ function checkCircadian(cfg: Config, err: (m: string) => void) {
 }
 
 const isPlaceholder = (v: unknown) => typeof v === "string" && /\{\{.+\}\}/.test(v);
+
+/** speech.* : the engine and the speakers. */
+function checkSpeech(cfg: Config, err: (m: string) => void) {
+  const sp = cfg.speech as unknown;
+  if (!isMapping(sp)) return err("speech must be a mapping with speakers, like { speakers: { kitchen: { type: sonos, host: 192.168.1.60 } } }");
+  const c = sp as unknown as SpeechConfig;
+  const httpUrl = (v: unknown) => typeof v === "string" && /^https?:\/\/[^\s/]+/.test(v);
+  const e = c.engine;
+  if (e !== undefined) {
+    if (!isMapping(e)) err("speech.engine must be a mapping like { url: http://tts:5000 }");
+    else {
+      if (e.type !== undefined && e.type !== "piper" && e.type !== "openai") err('speech.engine.type must be "piper" (default) or "openai"');
+      if (!httpUrl(e.url)) err('speech.engine.url must be an http(s) URL, like http://tts:5000 (piper) or http://tts:8000/v1/audio/speech (openai)');
+      if (e.speed !== undefined && !(typeof e.speed === "number" && e.speed >= 0.25 && e.speed <= 4)) err("speech.engine.speed must be a number 0.25-4 (1 = normal)");
+      if (e.format !== undefined && e.format !== "mp3" && e.format !== "wav") err('speech.engine.format must be "mp3" or "wav"');
+      if (e.timeout !== undefined && !parseDuration(e.timeout)) err('speech.engine.timeout must be a duration like "30s"');
+      for (const f of ["voice", "model", "apiKey"] as const) if (e[f] !== undefined && typeof e[f] !== "string") err(`speech.engine.${f} must be text`);
+    }
+  }
+  if (c.baseUrl !== undefined && !httpUrl(c.baseUrl)) err("speech.baseUrl must be an http(s) URL of this server as the speakers reach it, like http://192.168.1.5:8080");
+  if (!isMapping(c.speakers) || !Object.keys(c.speakers).length) return err("speech.speakers needs at least one speaker, like { kitchen: { type: sonos, host: 192.168.1.60 } }");
+  for (const [name, s] of Object.entries(c.speakers)) {
+    const at = `speech.speakers.${name}`;
+    if (!isMapping(s)) {
+      err(`${at} must be a mapping with type: sonos | mqtt | http`);
+      continue;
+    }
+    const sk = s as SpeakerConfig;
+    if (sk.type === "sonos") {
+      if (typeof sk.host !== "string" || !sk.host.trim() || /\s/.test(sk.host)) err(`${at}: sonos needs "host" (the speaker's IP, e.g. 192.168.1.60)`);
+      if (sk.volume !== undefined && !(typeof sk.volume === "number" && sk.volume >= 0 && sk.volume <= 100)) err(`${at}: volume must be 0-100`);
+      if (sk.resume !== undefined && typeof sk.resume !== "boolean") err(`${at}: resume must be true or false`);
+      if (!c.engine) err(`${at}: a sonos speaker plays audio, so speech.engine is needed (Piper's HTTP server or an OpenAI-compatible one)`);
+      if (!c.baseUrl) err(`${at}: a sonos speaker fetches the audio from this server, so speech.baseUrl is needed (e.g. http://192.168.1.5:8080)`);
+    } else if (sk.type === "mqtt") {
+      if (typeof sk.topic !== "string" || !sk.topic.trim()) err(`${at}: mqtt needs "topic"`);
+      if (!cfg.mqtt) err(`${at}: an mqtt speaker needs the top-level "mqtt" section`);
+    } else if (sk.type === "http") {
+      if (typeof sk.url !== "string" || !sk.url.trim()) err(`${at}: http needs "url"`);
+      if (sk.timeout !== undefined && !parseDuration(sk.timeout)) err(`${at}: timeout must be a duration like "10s"`);
+      if (sk.headers !== undefined && !isMapping(sk.headers)) err(`${at}: headers must be a mapping`);
+    } else err(`${at}: type must be sonos, mqtt or http`);
+  }
+}
+
+function checkSay(a: SayAction, cfg: Config, err: (m: string) => void) {
+  const speakers = isMapping(cfg.speech?.speakers) ? Object.keys(cfg.speech!.speakers) : [];
+  if (!cfg.speech) err('say action needs the top-level "speech" section (speakers and, for Sonos, a TTS engine)');
+  if (typeof a.text !== "string" || !a.text.trim()) err('say action needs "text"');
+  else if (!isPlaceholder(a.text) && a.text.length > 600) err(`say text is ${a.text.length} characters, the limit is 600`);
+  const names = Array.isArray(a.speaker) ? a.speaker : [a.speaker];
+  if (!names.length || !names.every((n) => typeof n === "string" && n.trim())) err('say action needs "speaker", a name from speech.speakers or a list of them');
+  else if (cfg.speech) for (const n of names) if (!speakers.includes(n)) err(`say: unknown speaker "${n}" (speech.speakers has: ${speakers.join(", ") || "none"})`);
+  if (a.volume !== undefined && !isPlaceholder(a.volume) && !(typeof a.volume === "number" && a.volume >= 0 && a.volume <= 100)) err("say volume must be 0-100 (%)");
+  if (a.voice !== undefined && typeof a.voice !== "string") err("say voice must be text");
+}
 
 function checkWled(a: WledAction, err: (m: string) => void) {
   if (typeof a.host !== "string" || !a.host.trim()) err('wled action needs "host" (e.g. "192.168.1.50")');
@@ -1998,6 +2095,7 @@ export function validate(cfg: Config): Config {
       else if (!ok.includes(account)) errs.push(`${where}: mail account "${account}" has no ${kind} section`);
     } else if (ok.length !== 1) errs.push(`${where}: ${what} needs "account": ${ok.length ? `one of ${ok.join(", ")}` : `no mail account has ${kind}`}`);
   };
+  if (cfg.speech !== undefined) checkSpeech(cfg, (m) => errs.push(m));
   if (cfg.callMonitor !== undefined) {
     const c = cfg.callMonitor;
     if (!isMap(c)) errs.push("callMonitor must be a mapping like { host: 192.168.178.1 }");
@@ -2426,6 +2524,7 @@ export function validate(cfg: Config): Config {
       if (typeof a.subject !== "string" || !a.subject.trim()) errs.push(`${where}: email needs "subject"`);
       if (a.body !== undefined && typeof a.body !== "string") errs.push(`${where}: email body must be text (use | for several lines)`);
     }
+    if (a.action === "say") checkSay(a, cfg, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "wol") {

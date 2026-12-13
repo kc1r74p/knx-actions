@@ -4,3 +4,4 @@ config/config.yaml
 helm
 *.md
 cli
+tts
