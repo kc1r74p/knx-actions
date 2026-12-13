@@ -130,5 +130,6 @@ export function resolveNames(cfg: Config): string[] {
   n.field(cfg.powerLimit, "ga", "powerLimit");
   if (isObj(cfg.history) && Array.isArray(cfg.history.record)) cfg.history.record.forEach((s, i) => n.field(s, "ga", `history.record[${i}]`));
   for (const [id, e] of Object.entries(isObj(cfg.entities) ? cfg.entities : {})) entity(n, e, `entities.${id}`);
+  for (const name of Object.keys(isObj(cfg.groups) ? cfg.groups : {})) n.list(cfg.groups, name, "groups"); // the members of a group
   return n.errors;
 }

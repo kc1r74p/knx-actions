@@ -1,4 +1,5 @@
 import { resolveNames } from "./config-names";
+import { expandGroups } from "./config-groups";
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location } from "../operators/sun";
@@ -595,6 +596,7 @@ function checkNumbers(v: unknown): boolean {
 export function validate(cfg: Config): Config {
   const errs: string[] = unknownFields(cfg);
   errs.push(...resolveNames(cfg)); // group address names -> addresses, everything below sees addresses
+  errs.push(...expandGroups(cfg)); // groups -> single addresses (writes, state conditions) or gas lists
   if ((cfg as unknown as Record<string, unknown>).interfaces !== undefined) errs.push('"interfaces" was renamed to "knxInterfaces": rename the top-level key');
   if (cfg.dryRun !== undefined && typeof cfg.dryRun !== "boolean") errs.push("dryRun must be true or false");
   if (cfg.timezone !== undefined) {
@@ -1721,6 +1723,10 @@ export function validate(cfg: Config): Config {
     if (r.when && isValueTrigger(r.when) && r.when.since !== undefined && !knx) errs.push(`${where}: ${needsKnx("since")}`);
     if (r.when?.type === "telegram" && r.when.interface && !names.has(r.when.interface))
       errs.push(`${where}: unknown interface "${r.when.interface}"`);
+    if (r.when?.type === "telegram" && r.when.gas !== undefined) {
+      if (r.when.ga !== undefined) errs.push(`${where}: give ga or gas, not both`);
+      if (!Array.isArray(r.when.gas) || r.when.gas.length < 2 || !r.when.gas.every((g) => typeof g === "string" && GROUP_ADDR.test(g))) errs.push(`${where}: gas must be a list of at least two group addresses`);
+    }
     if (r.when?.type === "mqtt") {
       if (!cfg.mqtt) errs.push(`${where}: mqtt trigger needs the top-level "mqtt" config`);
       if (!r.when.topic) errs.push(`${where}: mqtt trigger needs a topic`);

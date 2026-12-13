@@ -55,11 +55,12 @@ export function seenMatches(s: SeenCondition, ev: { telegram?: KnxTelegram; mqtt
 }
 
 /** Same event type, interface and GA (value not checked). */
-export function telegramSource(t: { event?: TelegramEvent | TelegramEvent[]; interface?: string; ga?: string }, msg: KnxTelegram): boolean {
+export function telegramSource(t: { event?: TelegramEvent | TelegramEvent[]; interface?: string; ga?: string; gas?: string[] }, msg: KnxTelegram): boolean {
   const events = [t.event ?? "write"].flat();
   if (!events.includes(msg.event)) return false;
   if (t.interface && t.interface !== msg.interface) return false;
   if (t.ga && t.ga !== msg.ga) return false;
+  if (t.gas && !t.gas.includes(msg.ga)) return false; // any of a group
   return true;
 }
 
