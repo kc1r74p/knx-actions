@@ -6,6 +6,7 @@
 - [Recipes: door intercoms and cameras](#recipes-door-intercoms-and-cameras)
 - [Recipes: push and chat messages](#recipes-push-and-chat-messages)
 - [Recipes: Sonos](#recipes-sonos)
+- [Recipes: air conditioning](#recipes-air-conditioning)
 
 ## Recipes: heat pumps and PV
 
@@ -604,3 +605,69 @@ A play/pause switch on one GA is two rules: `value: true` with Play, `value: fal
   can do. For that, run a Sonos HTTP bridge such as
   [node-sonos-http-api](https://github.com/jishi/node-sonos-http-api) next to knx-actions and call its
   endpoints with `method: GET`, or use Home Assistant ([Home Assistant](integrations.md#home-assistant)).
+
+## Recipes: air conditioning
+
+There is no common standard for air conditioners, so the way in depends on the unit. Easiest first:
+
+1. **A KNX HVAC gateway** (Intesis, MDT, Zennio, ekinex, ...), if one exists for your unit: then it's plain group
+   addresses (on/off, setpoint, mode, fan) and `write`/`telegram` work as they do for any other device. Objects and
+   data point types differ per gateway: use the ones from its manual.
+2. **A Modbus gateway or module**: the `modbus` action, with the register list from the vendor.
+3. **An IR dongle**, for any unit with a remote. An ESP32 or ESP8266 with an IR LED next to the indoor unit, running
+   [Tasmota](https://tasmota.github.io/docs/Tasmota-IR/) (`IRHVAC`) or ESPHome (`climate_ir`), about 5-10 EUR. Both know
+   100+ AC makes (IRremoteESP8266), run locally and take their commands over MQTT, which knx-actions already speaks.
+   One dongle per room, with line of sight to the unit. Raw-code blasters (Broadlink, Zmote) also work, but one learned
+   code per temperature and mode is clumsy.
+4. **The unit's own local API** (e.g. Daikin's HTTP interface) through the `webhook` action. Cloud-only apps
+   (MELCloud, ...) are not an option here.
+
+There is no dedicated AC action yet: everything below uses the generic `mqtt`, `webhook` and `write` actions.
+[`examples/18-air-conditioning.yaml`](../examples/18-air-conditioning.yaml) has a complete set of rules (thermostat,
+PV surplus, pre-cooling, cheap prices, open window, away, night, maximum runtime).
+
+### Safety with air conditioners
+
+knx-actions does not protect the compressor, and an IR command can't be confirmed. Keep the unit's own protection
+(minimum run and pause times) and its remote as the authority, and add:
+
+- **Stable signal and hysteresis:** `for: 5m` on the trigger, and an off threshold 1-2 degrees away from the on threshold.
+- **Pause between switchings:** `cooldown` of at least 10-15 minutes on every rule that switches the unit on or off.
+  Don't send a new setpoint on every temperature change: change it on events (PV surplus, price block), with a `cooldown`.
+- **Always an off rule and a maximum runtime.**
+- **Windows:** switch off when a window is open (`for: 2m`), cooling an open room wastes energy and can cause condensation.
+- **Stay within your circuit's allowed power;** split systems often need their own fuse.
+
+### Tasmota IR dongle
+
+`IRHVAC` takes the whole state as JSON each time (`Vendor`, `Model`, `Power`, `Mode`, `Temp`, `FanSpeed`, `SwingV`, `Quiet`,
+`Econo`, ...), because an IR frame carries all of it at once. Find your `Vendor` and `Model` in the Tasmota IR documentation.
+
+```yaml
+- name: AC living room - cool to 24
+  when: { type: telegram, ga: 2/1/1, above: 26, for: 5m }
+  if: { variable: { ac: off }, state: [{ ga: 2/3/2, value: false }] }    # not running, window closed
+  cooldown: 15m                                                         # compressor pause
+  then:
+    - action: mqtt
+      topic: cmnd/ir-living/IRHVAC
+      payload: { Vendor: DAIKIN, Model: 1, Power: "On", Mode: Cool, Temp: 24, FanSpeed: Auto }
+    - { action: set, variable: ac, value: cool }
+```
+
+**IR is one way.** The unit can't report back, so a lost frame or someone using the remote leaves knx-actions with the
+wrong picture. Keep the intended state in a [variable](conditions.md#house-mode-variables) (`ac: off | cool | ...`),
+use it in `if.variable`, and send the state again every hour while it should be running. If the room has a power
+meter or a temperature sensor, it tells you whether the unit really runs.
+
+### KNX HVAC gateway
+
+```yaml
+- name: AC living room - cool to 24 (KNX gateway)
+  when: { type: telegram, ga: 2/1/1, above: 26, for: 5m }
+  cooldown: 15m
+  then:
+    - { action: write, ga: 2/4/3, value: 3 }               # mode: cool (DPT 20.105 standard table; many gateways differ)
+    - { action: write, ga: 2/4/2, value: 24 }              # setpoint, DPT 9.001
+    - { action: write, ga: 2/4/1, value: true, verify: { ga: 2/4/11 } }   # power on, confirmed by the status object
+```
