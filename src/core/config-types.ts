@@ -89,6 +89,8 @@ export interface TelegramTrigger extends Tracking {
   type: "telegram";
   interface?: string;
   ga?: string;
+  gas?: string[]; // any of these group addresses (not with ga, increase, for, since, rise, drop)
+  group?: string; // a name in top-level groups: becomes gas
   event?: TelegramEvent | TelegramEvent[]; // default: write
   value?: unknown; // exact match (deep for objects)
   above?: number;
@@ -553,6 +555,8 @@ export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http"
 /** Last known value of a group address (from the bus, our own writes, or a read at connect). */
 export interface StateCondition {
   ga: string; // must be in groupAddresses
+  group?: string; // instead of ga: a name in groups; every member must match, or with match: any one of them
+  match?: "all" | "any"; // group only, default all
   interface?: string; // default: the first interface
   value?: unknown;
   above?: number;
@@ -688,8 +692,8 @@ export interface ModbusVerify {
 }
 
 export type Action =
-  | { action: "write"; interface?: string; ga: string; value: unknown; dpt?: string; verify?: Verify }
-  | { action: "read"; interface?: string; ga: string }
+  | { action: "write"; interface?: string; ga: string; group?: string; value: unknown; dpt?: string; verify?: Verify } // group (a name in groups) instead of ga: one write per member
+  | { action: "read"; interface?: string; ga: string; group?: string }
   | { action: "log"; message: string }
   | {
       action: "webhook";
@@ -1382,5 +1386,7 @@ export interface Config {
   speech?: SpeechConfig;
   /** Lights, covers, sensors and scenes for Home Assistant MQTT discovery (needs mqtt.discovery). */
   entities?: Record<string, EntityConfig>;
+  /** Names for lists of group addresses (or names of groupAddresses entries): `group: all-lights` in write, read, telegram triggers, aggregates and if.state. */
+  groups?: Record<string, string[]>;
   rules: Rule[];
 }

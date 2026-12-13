@@ -318,6 +318,11 @@ aircraft:
   center: { latitude: 52.5201, longitude: 13.4049 }   # e.g. a drone landing pad; default: location
   # lostAfter: 30s     # a position older than this = gone
 
+# Optional: names for lists of group addresses (names from groupAddresses or numbers), used as `group: name` in write / read,
+# telegram triggers (any member), aggregates and if.state (all members, or match: any). docs/config.md "Groups".
+groups:
+  garden-and-staircase: [Garden light, Staircase light]
+
 # Datapoint types per group address (from your ETS project). Needed to decode values and to write.
 groupAddresses:
   0/7/1:  { name: Grid relay (binary input),  dpt: "1.001" }
@@ -450,6 +455,11 @@ rules:
     if: { state: [{ ga: 1/1/12, value: true }] }        # on -> switch off
     then:
       - { action: write, ga: 1/1/2, value: false }
+
+  - name: Garden and staircase light off at midnight (a group, one write per member)
+    when: { type: schedule, at: "00:00" }
+    then:
+      - { action: write, group: garden-and-staircase, value: false }
 
   - name: Garden light off at 23:30 on weekdays
     when: { type: schedule, at: "23:30" }

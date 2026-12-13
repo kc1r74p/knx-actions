@@ -6,6 +6,7 @@ export type AggregateFn = (typeof AGGREGATE_FNS)[number];
 
 export interface AggregateSpec {
   gas: string[];
+  group?: string; // instead of gas: a name in groups
   interface?: string;
   fn: AggregateFn;
   match?: unknown; // count: the value that counts (default: true / non-zero)

@@ -18,6 +18,11 @@ groupAddresses:                                         # from your ETS project:
   1/2/2:  { name: Staircase light,       dpt: "1.001" }
   1/3/1:  { name: Doorbell,              dpt: "1.001" }
   1/0/0:  { name: All lights (central),  dpt: "1.001" }
+  1/4/2:  { name: Living room light,     dpt: "1.001" }
+  1/5/1:  { name: Bedroom light,         dpt: "1.001" }
+
+groups:                                                 # a name for a list of group addresses (names or numbers)
+  garden-and-bedroom: [Garden light, Bedroom light]
 
 vars:
   ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic   # push to your phone: install the ntfy app, subscribe to the topic
@@ -86,3 +91,15 @@ rules:
     when: { type: schedule, at: "02:00" }
     then:
       - { action: write, ga: 1/0/0, value: false }
+
+  # A group: one write per member. Also usable in a telegram trigger (any member), in if.state (all or any) and in aggregates.
+  - name: Garden and bedroom light off at midnight (a group)
+    when: { type: schedule, at: "00:00" }
+    then:
+      - { action: write, group: garden-and-bedroom, value: false }
+
+  - name: A garden or bedroom light came on after midnight - log it
+    when: { type: telegram, group: garden-and-bedroom, value: true }
+    if: { between: ["00:00", "05:00"] }
+    then:
+      - { action: log, message: "{{ga}} was switched on at night" }
