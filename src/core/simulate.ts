@@ -3,7 +3,7 @@
 
 import type { RuleEngine } from "./engine";
 import type { TraceEntry } from "./trace";
-import { parsePayload } from "../integrations/mqtt";
+import { parsePayload } from "../operators/match";
 import type { AircraftFeed } from "../feeds/aircraft";
 import type { Rule } from "./config";
 

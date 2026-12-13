@@ -27,7 +27,7 @@ import {
   type WeatherTrigger,
   type Tracking,
 } from "./config";
-import { topicMatches } from "../integrations/mqtt";
+import { topicMatches } from "../operators/match";
 import { lookup } from "./template";
 import { metrics } from "./metrics";
 import { runAction, type ActionContext } from "./actions";

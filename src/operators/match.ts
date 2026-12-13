@@ -11,9 +11,30 @@ import {
   type TelegramTrigger,
   type WeatherTrigger,
 } from "../core/config";
-import { topicMatches } from "../integrations/mqtt";
 import { lookup } from "../core/template";
 import type { KnxTelegram, MqttMessage } from "../core/events";
+
+/** MQTT topic filter match with + (one level) and # (rest). */
+export function topicMatches(filter: string, topic: string): boolean {
+  const f = filter.split("/");
+  const t = topic.split("/");
+  for (let i = 0; i < f.length; i++) {
+    if (f[i] === "#") return true;
+    if (i >= t.length) return false;
+    if (f[i] !== "+" && f[i] !== t[i]) return false;
+  }
+  return f.length === t.length;
+}
+
+/** JSON if it parses ("true", "21.5", '{"a":1}'), else the plain string. */
+export function parsePayload(buf: Buffer | string): unknown {
+  const s = buf.toString();
+  try {
+    return JSON.parse(s);
+  } catch {
+    return s;
+  }
+}
 
 export const hhmm = (d: Date) =>
   `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;

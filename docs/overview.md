@@ -74,6 +74,13 @@ The project grew from two triggers to 35. These questions keep it from growing w
 
 A feature also needs its **off switch** (unconfigured means it does nothing), an entry in the validation, and a counter if it can fail.
 
+## How the code is layered
+
+`operators/` is pure logic (matching, conditions, time). `core/` is the engine, the config, the actions and the wiring. The extras (`integrations/`, `feeds/`, `monitors/`)
+talk to the outside world and report through callbacks; they use only the core's shared vocabulary and never the engine. A test
+([`src/boundaries.test.ts`](../src/boundaries.test.ts)) keeps it that way: it lists the few cross-layer imports that exist, fails on a new one, and fails when a listed
+one is gone, so the list only shrinks. The one-line version for contributors is in [CLAUDE.md](../CLAUDE.md).
+
 ## What it deliberately is not
 
 - **Not a safety system.** The actuators and their hardware limits keep the safety functions. [Recipes](recipes.md) say this wherever a rule switches
