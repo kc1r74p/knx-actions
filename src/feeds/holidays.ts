@@ -3,7 +3,7 @@
 
 import { parseDuration, type HolidaysConfig } from "../core/config";
 import { metrics } from "../core/metrics";
-import { log } from "../core/log";
+import { Failures, getJson, PeriodicFeed } from "./feed-base";
 
 export interface SchoolHoliday {
   start: string; // YYYY-MM-DD, inclusive
@@ -44,25 +44,21 @@ export interface HolidayIO {
 }
 
 const defaultIO: HolidayIO = {
-  async fetch(url) {
-    const res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`${new URL(url).host} -> HTTP ${res.status}`);
-    return res.json();
-  },
+  fetch: (url) => getJson(url, { timeoutMs: 20_000, headers: { accept: "application/json" }, name: "host" }),
 };
 
-export class HolidayFeed {
+export class HolidayFeed extends PeriodicFeed {
   publicDays?: Map<string, string>; // undefined until the first successful fetch
   school?: SchoolHoliday[];
-  private error?: string;
+  private failures = new Failures();
   private at?: string;
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
 
   constructor(
     readonly cfg: HolidaysConfig,
     private io: HolidayIO = defaultIO,
-  ) {}
+  ) {
+    super();
+  }
 
   async refresh(now = new Date()) {
     const cc = this.cfg.country.toUpperCase();
@@ -77,12 +73,10 @@ export class HolidayFeed {
         this.school = parseOpenHolidays(await this.io.fetch(url), this.cfg.region);
       }
       this.at = now.toISOString();
-      this.error = undefined;
+      this.failures.ok();
       metrics.holidayFetches.inc({ result: "ok" });
     } catch (e) {
-      const msg = (e as Error).message;
-      if (msg !== this.error) log.warn(`holidays: fetch failed: ${msg}`);
-      this.error = msg;
+      this.failures.fail("", e, (m) => `holidays: fetch failed: ${m}`);
       metrics.holidayFetches.inc({ result: "error" });
     }
   }
@@ -96,26 +90,17 @@ export class HolidayFeed {
     return this.school ? (this.school.find((h) => h.start <= day && day <= h.end)?.name ?? "") : undefined;
   }
 
-  start() {
+  protected delay() {
     const every = parseDuration(this.cfg.every ?? "1d")!;
-    const tick = async () => {
-      await this.refresh();
-      // retry sooner after a failure: a missing list makes if.holiday fail
-      if (!this.stopped) this.timer = setTimeout(tick, this.error ? Math.min(every, 15 * 60_000) : every);
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+    // retry sooner after a failure: a missing list makes if.holiday fail
+    return this.failures.get() ? Math.min(every, 15 * 60_000) : every;
   }
 
   status(now = new Date()) {
     const day = localDay(now);
     return {
       at: this.at,
-      ...(this.error && { error: this.error }),
+      ...(this.failures.get() && { error: this.failures.get() }),
       today: { public: this.publicHoliday(day) || undefined, school: this.schoolHoliday(day) || undefined },
       nextPublic: [...(this.publicDays ?? [])].filter(([d]) => d >= day).slice(0, 3).map(([date, name]) => ({ date, name })),
     };

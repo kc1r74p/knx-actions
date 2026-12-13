@@ -3,7 +3,7 @@
 
 import { parseDuration, type WaterConfig, type WaterGauge } from "../core/config";
 import { metrics } from "../core/metrics";
-import { log } from "../core/log";
+import { Failures, getJson, PeriodicFeed } from "./feed-base";
 
 export interface GaugeReading {
   level: number; // cm
@@ -55,58 +55,42 @@ export interface WaterIO {
 }
 
 const defaultIO: WaterIO = {
-  async fetch(url) {
-    const res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  },
+  fetch: (url) => getJson(url, { timeoutMs: 20_000, headers: { accept: "application/json" } }),
 };
 
 /** Polls all gauges every `every`; hands each fresh reading to `onUpdate` (RuleEngine.onSource). */
-export class WaterFeed {
+export class WaterFeed extends PeriodicFeed {
   readonly readings = new Map<string, GaugeReading>();
-  private errors = new Map<string, string>();
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
+  private failures = new Failures();
 
   constructor(
     readonly cfg: WaterConfig,
     private onUpdate: (gauge: string, values: Record<string, unknown>) => void,
     private io: WaterIO = defaultIO,
-  ) {}
+  ) {
+    super();
+  }
 
   async refresh() {
     for (const [name, g] of Object.entries(this.cfg.gauges)) {
       try {
         const r = PARSERS[g.source](await this.io.fetch(gaugeUrl(g)));
         this.readings.set(name, r);
-        this.errors.delete(name);
+        this.failures.ok(name);
         metrics.waterFetches.inc({ gauge: name, result: "ok" });
         this.onUpdate(name, { ...r });
       } catch (e) {
-        const msg = (e as Error).message;
-        if (this.errors.get(name) !== msg) log.warn(`water gauge ${name}: ${msg}`);
-        this.errors.set(name, msg);
+        this.failures.fail(name, e, (m) => `water gauge ${name}: ${m}`);
         metrics.waterFetches.inc({ gauge: name, result: "error" });
       }
     }
   }
 
-  start() {
-    const every = parseDuration(this.cfg.every ?? "15m")!;
-    const tick = async () => {
-      await this.refresh();
-      if (!this.stopped) this.timer = setTimeout(tick, every);
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+  protected delay() {
+    return parseDuration(this.cfg.every ?? "15m")!;
   }
 
   status() {
-    return Object.fromEntries(Object.keys(this.cfg.gauges).map((n) => [n, { ...this.readings.get(n), ...(this.errors.has(n) && { error: this.errors.get(n) }) }]));
+    return Object.fromEntries(Object.keys(this.cfg.gauges).map((n) => [n, { ...this.readings.get(n), ...(this.failures.get(n) !== undefined && { error: this.failures.get(n) }) }]));
   }
 }

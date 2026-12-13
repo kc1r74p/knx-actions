@@ -3,7 +3,7 @@
 
 import { parseDuration, type StocksConfig } from "../core/config";
 import { metrics } from "../core/metrics";
-import { log } from "../core/log";
+import { Failures, getJson, PeriodicFeed } from "./feed-base";
 
 export interface Quote {
   price: number;
@@ -41,59 +41,43 @@ export interface StockIO {
 }
 
 const defaultIO: StockIO = {
-  async fetch(url) {
-    // Yahoo answers 429 to clients without a browser-like User-Agent
-    const res = await fetch(url, { headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; knx-actions)" }, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  },
+  // Yahoo answers 429 to clients without a browser-like User-Agent
+  fetch: (url) => getJson(url, { timeoutMs: 20_000, headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; knx-actions)" } }),
 };
 
 /** Polls all symbols every `every`; hands each quote to `onUpdate` (RuleEngine.onSource). */
-export class StockFeed {
+export class StockFeed extends PeriodicFeed {
   readonly quotes = new Map<string, Quote>();
-  private errors = new Map<string, string>();
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
+  private failures = new Failures();
 
   constructor(
     readonly cfg: StocksConfig,
     private onUpdate: (name: string, values: Record<string, unknown>) => void,
     private io: StockIO = defaultIO,
-  ) {}
+  ) {
+    super();
+  }
 
   async refresh() {
     for (const [name, symbol] of Object.entries(this.cfg.symbols)) {
       try {
         const q = parseYahoo(await this.io.fetch(quoteUrl(symbol)));
         this.quotes.set(name, q);
-        this.errors.delete(name);
+        this.failures.ok(name);
         metrics.stockFetches.inc({ symbol: name, result: "ok" });
         this.onUpdate(name, { ...q, symbol });
       } catch (e) {
-        const msg = (e as Error).message;
-        if (this.errors.get(name) !== msg) log.warn(`stock ${name} (${symbol}): ${msg}`);
-        this.errors.set(name, msg);
+        this.failures.fail(name, e, (m) => `stock ${name} (${symbol}): ${m}`);
         metrics.stockFetches.inc({ symbol: name, result: "error" });
       }
     }
   }
 
-  start() {
-    const every = parseDuration(this.cfg.every ?? "5m")!;
-    const tick = async () => {
-      await this.refresh();
-      if (!this.stopped) this.timer = setTimeout(tick, every);
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+  protected delay() {
+    return parseDuration(this.cfg.every ?? "5m")!;
   }
 
   status() {
-    return Object.fromEntries(Object.keys(this.cfg.symbols).map((n) => [n, { symbol: this.cfg.symbols[n], ...this.quotes.get(n), ...(this.errors.has(n) && { error: this.errors.get(n) }) }]));
+    return Object.fromEntries(Object.keys(this.cfg.symbols).map((n) => [n, { symbol: this.cfg.symbols[n], ...this.quotes.get(n), ...(this.failures.get(n) !== undefined && { error: this.failures.get(n) }) }]));
   }
 }

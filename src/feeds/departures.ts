@@ -5,7 +5,7 @@
 
 import { parseDuration, type DeparturesConfig, type DepartureWatch } from "../core/config";
 import { metrics } from "../core/metrics";
-import { log } from "../core/log";
+import { Failures, getJson, PeriodicFeed } from "./feed-base";
 
 export interface Departure {
   line: string;
@@ -121,30 +121,23 @@ export interface DepartureIO {
 
 const version = process.env.APP_VERSION ?? "dev";
 const defaultIO: DepartureIO = {
-  async fetch(url) {
-    // Transitous asks every client for a User-Agent with name, version and a contact: the project page, never user data
-    const res = await fetch(url, {
-      headers: { accept: "application/json", "user-agent": `knx-actions/${version} (+https://github.com/kc1r74p/knx-actions)` },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  },
+  // Transitous asks every client for a User-Agent with name, version and a contact: the project page, never user data
+  fetch: (url) => getJson(url, { timeoutMs: 20_000, headers: { accept: "application/json", "user-agent": `knx-actions/${version} (+https://github.com/kc1r74p/knx-actions)` } }),
   now: () => Date.now(),
 };
 
 /** Polls every watched stop (one request per stop id); hands each watch's next departure to `onUpdate` (RuleEngine.onSource). */
-export class DepartureFeed {
+export class DepartureFeed extends PeriodicFeed {
   readonly next = new Map<string, Record<string, unknown>>(); // by watch name
-  private errors = new Map<string, string>(); // by stop id
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
+  private failures = new Failures(); // by stop id
 
   constructor(
     readonly cfg: DeparturesConfig,
     private onUpdate: (watch: string, values: Record<string, unknown>) => void,
     private io: DepartureIO = defaultIO,
-  ) {}
+  ) {
+    super();
+  }
 
   async refresh() {
     const watches = Object.entries(this.cfg.stops);
@@ -164,34 +157,22 @@ export class DepartureFeed {
           this.next.set(name, values);
           this.onUpdate(name, values);
         }
-        this.errors.delete(stop);
+        this.failures.ok(stop);
         metrics.departureFetches.inc({ result: "ok" });
       } catch (e) {
-        const msg = (e as Error).message;
-        if (this.errors.get(stop) !== msg) log.warn(`departures ${stop}: ${msg}`);
-        this.errors.set(stop, msg);
+        this.failures.fail(stop, e, (m) => `departures ${stop}: ${m}`);
         metrics.departureFetches.inc({ result: "error" });
       }
     }
   }
 
-  start() {
-    const every = parseDuration(this.cfg.every ?? "2m")!;
-    const tick = async () => {
-      await this.refresh();
-      if (!this.stopped) this.timer = setTimeout(tick, every);
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+  protected delay() {
+    return parseDuration(this.cfg.every ?? "2m")!;
   }
 
   status() {
     return Object.fromEntries(
-      Object.entries(this.cfg.stops).map(([n, w]) => [n, { stop: w.stop, ...(this.next.get(n) ?? { next: "none in the next 2 h" }), ...(this.errors.has(w.stop) && { error: this.errors.get(w.stop) }) }]),
+      Object.entries(this.cfg.stops).map(([n, w]) => [n, { stop: w.stop, ...(this.next.get(n) ?? { next: "none in the next 2 h" }), ...(this.failures.get(w.stop) !== undefined && { error: this.failures.get(w.stop) }) }]),
     );
   }
 }

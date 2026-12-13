@@ -7,7 +7,7 @@ import { parseDuration, type SpaceConfig } from "../core/config";
 import { sunPosition, type Location } from "../operators/sun";
 import { distanceM } from "./aircraft";
 import { metrics } from "../core/metrics";
-import { log } from "../core/log";
+import { Failures, getJson, PeriodicFeed } from "./feed-base";
 
 export const SPACE_FIELDS = [
   "kp", // planetary K index, 0-9 (estimated, updated every minute)
@@ -50,30 +50,26 @@ export interface SpaceIO {
 }
 
 const defaultIO: SpaceIO = {
-  async fetch(url) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) throw new Error(`${new URL(url).host} -> HTTP ${res.status}`);
-    return res.json();
-  },
+  fetch: (url) => getJson(url, { timeoutMs: 10_000, name: "host" }),
 };
 
 const KP_URL = "https://services.swpc.noaa.gov/json/planetary_k_index_1m.json";
 const ISS_URL = "https://api.wheretheiss.at/v1/satellites/25544";
 
 /** Polls Kp and the ISS every `every`; hands each fresh set of values to `onUpdate` (space triggers). */
-export class SpaceFeed {
+export class SpaceFeed extends PeriodicFeed {
   values: Record<string, number> = {};
   private at?: string;
-  private error?: string;
-  private timer?: ReturnType<typeof setTimeout>;
-  private stopped = false;
+  private failures = new Failures();
 
   constructor(
     readonly cfg: SpaceConfig,
     private loc: Location,
     private onUpdate: (values: Record<string, number>) => void,
     private io: SpaceIO = defaultIO,
-  ) {}
+  ) {
+    super();
+  }
 
   async refresh() {
     const [kp, iss] = await Promise.allSettled([this.io.fetch(KP_URL), this.io.fetch(ISS_URL)]);
@@ -86,8 +82,8 @@ export class SpaceFeed {
     if (iss.status === "fulfilled") Object.assign(values, parseIss(iss.value, this.loc));
     else errors.push(`iss: ${(iss.reason as Error).message}`);
     const error = errors.join("; ") || undefined;
-    if (error && error !== this.error) log.warn(`space: ${error}`);
-    this.error = error;
+    if (error) this.failures.fail("", new Error(error), (m) => `space: ${m}`);
+    else this.failures.ok();
     metrics.spaceFetches.inc({ result: error ? "error" : "ok" });
     if (errors.length === 2) return;
     this.values = values;
@@ -95,21 +91,12 @@ export class SpaceFeed {
     this.onUpdate(values);
   }
 
-  start() {
-    const every = parseDuration(this.cfg.every ?? "1m")!;
-    const tick = async () => {
-      await this.refresh();
-      if (!this.stopped) this.timer = setTimeout(tick, every);
-    };
-    void tick();
-  }
-
-  stop() {
-    this.stopped = true;
-    clearTimeout(this.timer);
+  protected delay() {
+    return parseDuration(this.cfg.every ?? "1m")!;
   }
 
   status() {
-    return { at: this.at, ...(this.error && { error: this.error }), values: this.values };
+    const error = this.failures.get();
+    return { at: this.at, ...(error && { error }), values: this.values };
   }
 }
