@@ -708,6 +708,7 @@ export type Action =
   | { action: "set"; variable: string; value: unknown } // set a variable (top-level `variables`); value may be a {{placeholder}}
   | { action: "ack"; rule: string } // acknowledge the pending notify alert(s) of a rule: stops their escalation
   | SayAction
+  | SoundAction
   | NotifyAction
   | EmailAction
   | WledAction
@@ -872,6 +873,24 @@ export interface SayAction {
   speaker: string | string[]; // names in speech.speakers
   volume?: number | string; // 0-100 %; sonos: the old volume comes back afterwards
   voice?: string; // overrides the engine's voice (piper: voice name, openai: voice)
+}
+
+export const BUILTIN_SOUNDS = ["chime", "doorbell", "beep", "alarm", "success"] as const;
+export type BuiltinSound = (typeof BUILTIN_SOUNDS)[number];
+/** File types a speaker can play (by extension). */
+export const SOUND_FILE_TYPES = ["mp3", "wav", "flac", "ogg", "m4a", "aac"] as const;
+
+/**
+ * Play a sound on Sonos speakers of the top-level `speech` section: one of the built-in sounds, a `file` (served by this server),
+ * or a `url` the speaker fetches itself. Exactly one of the three. The old volume and music come back afterwards.
+ */
+export interface SoundAction {
+  action: "sound";
+  speaker: string | string[]; // names in speech.speakers (type sonos)
+  sound?: string; // chime | doorbell | beep | alarm | success (may be a {{placeholder}})
+  file?: string; // absolute path of an mp3, wav, flac, ogg, m4a or aac file, at most 10 MB (no placeholders)
+  url?: string; // http(s) URL of a clip on your network
+  volume?: number | string; // 0-100 %
 }
 
 /**

@@ -89,6 +89,8 @@ export interface ActionContext {
   sendMail?(account: string | undefined, m: { to: { name?: string; address: string }[]; subject: string; text: string }): Promise<void>;
   /** Speak a text on named speakers (say action); throws when speech isn't configured or a speaker failed. */
   say?(speakers: string[], text: string, opts: { volume?: number; voice?: string }, signal?: AbortSignal): Promise<void>;
+  /** Play a sound on named Sonos speakers (sound action); throws when speech isn't configured or a speaker failed. */
+  sound?(speakers: string[], spec: { sound?: string; file?: string; url?: string }, opts: { volume?: number }, signal?: AbortSignal): Promise<void>;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -134,6 +136,10 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
     case "say": {
       const s = say(a, trigger);
       return `say ${s.speakers.join(", ")}${s.opts.volume !== undefined ? ` at ${s.opts.volume} %` : ""}: ${j(s.text)}`;
+    }
+    case "sound": {
+      const s = sound(a, trigger);
+      return `sound ${s.speakers.join(", ")}: ${s.spec.sound ?? s.spec.file ?? s.spec.url}${s.opts.volume !== undefined ? ` at ${s.opts.volume} %` : ""}`;
     }
     case "ack":
       return `ack alert of rule "${a.rule}"`;
@@ -247,6 +253,11 @@ export async function runAction(
       const s = say(a, trigger);
       return ctx.say(s.speakers, s.text, s.opts, signal);
     }
+    case "sound": {
+      if (!ctx.sound) throw new Error("speech not configured");
+      const s = sound(a, trigger);
+      return ctx.sound(s.speakers, s.spec, s.opts, signal);
+    }
     case "ack": {
       if (!ctx.acknowledge) throw new Error("notify not configured");
       if (!ctx.acknowledge(a.rule, ctx.rule ?? "rule")) log.info(`ack: no open alert of rule "${a.rule}"`);
@@ -313,6 +324,17 @@ function say(a: Extract<Action, { action: "say" }>, trigger?: TriggerEvent | { e
     text: renderString(a.text, trigger),
     speakers: [a.speaker].flat().map((n) => renderString(n, trigger)),
     opts: { ...(volume !== undefined && { volume }), ...(a.voice !== undefined && { voice: renderString(a.voice, trigger) }) },
+  };
+}
+
+/** The sound action with its {{placeholders}} filled in (a file path never has any). */
+function sound(a: Extract<Action, { action: "sound" }>, trigger?: TriggerEvent | { error: string }) {
+  const volume = a.volume === undefined ? undefined : Number(render(a.volume, trigger));
+  if (volume !== undefined && !(volume >= 0 && volume <= 100)) throw new Error(`sound: volume ${j(render(a.volume, trigger))} is not a number 0-100`);
+  return {
+    speakers: [a.speaker].flat().map((n) => renderString(n, trigger)),
+    spec: { ...(a.sound !== undefined && { sound: renderString(a.sound, trigger) }), ...(a.file !== undefined && { file: a.file }), ...(a.url !== undefined && { url: renderString(a.url, trigger) }) },
+    opts: { ...(volume !== undefined && { volume }) },
   };
 }
 

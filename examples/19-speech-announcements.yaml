@@ -57,9 +57,10 @@ rules:
     then:
       - { action: say, speaker: [kitchen, living], text: "The washing machine is done. It ran {{minutes}} minutes." }
 
-  - name: Doorbell - everywhere, a bit louder
+  - name: Doorbell - a chime on the Sonos speakers, then the words everywhere
     when: { type: telegram, ga: 1/3/1, value: true }
     then:
+      - { action: sound, speaker: [kitchen, living], sound: doorbell, volume: 50 }     # built in: chime, doorbell, beep, alarm, success
       - { action: say, speaker: [kitchen, living, hall], text: "Someone is at the front door", volume: 50 }
 
   - name: Garage door open for 10 minutes - remind
@@ -79,7 +80,14 @@ rules:
   - name: Water leak - loud, in all rooms
     when: { type: telegram, ga: 8/0/3, value: true }
     then:
+      - { action: sound, speaker: [kitchen, living, bedroom], sound: alarm, volume: 70 }
       - { action: say, speaker: [kitchen, living, bedroom], text: "Water leak in the basement", volume: 70 }
+
+  # Your own sound: an absolute path (in Docker ./config is mounted at /config), mp3 / wav / flac / ogg / m4a / aac, up to 10 MB.
+  - name: Garage door left open - own sound file in the kitchen
+    when: { type: telegram, ga: 8/0/5, value: true, for: 30m }
+    then:
+      - { action: sound, speaker: kitchen, file: /config/sounds/garage-warning.mp3, volume: 30 }
 
   - name: Bedtime reminder on weekdays
     when: { type: schedule, at: "22:15" }

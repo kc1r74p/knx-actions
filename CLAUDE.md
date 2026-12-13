@@ -123,7 +123,9 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   or an OpenAI-compatible `/v1/audio/speech`. `AudioStore` (owned by index.ts, `Shared.audio`): random-id clips for 10 min, served at
   `/tts/<id>.<ext>` (GET/HEAD/Range); same text+voice made once. `sonosAnnounce()`: UPnP SOAP on port 1400 (snapshot volume, URI, track, position →
   SetAVTransportURI(clip) + Play → poll until it stops → restore volume, queue + seek or radio); a group member (`x-rincon:`) is refused.
-  Tests run against a fake Sonos and fake engine (`sonos.test.ts`, `speech.test.ts`). `tts/` = optional Piper container (GPL-3.0, built from
+  `sound` action (`Speech.sound()`, `SoundSpec`): sonos only; a built-in sound (`sounds.ts`: generated sine tones as WAV, made once), a `file` (read once per mtime+size, up to 10 MB;
+  never a placeholder in the path: an incoming message must not pick a file) or a `url`, served/played like speech audio. `say` and `sound` share `onSpeakers()` (queue per speaker, one aggregated error); `say` needs `speech.engine`, `sound` doesn't.
+  Tests run against a fake Sonos and fake engine (`sonos.test.ts`, `speech.test.ts`, `sounds.test.ts`). `tts/` = optional Piper container (GPL-3.0, built from
   PyPI by the user, compose profile `tts`); never bundle Piper in the image, it only talks HTTP. Voices have their own licenses (docs say so).
 - `src/integrations/ha-discovery.ts` – top-level `entities` + `mqtt.discovery`: Home Assistant MQTT discovery (light, switch, cover, sensor,
   binary_sensor, scene). Pure `buildEntities()` → discovery payloads (one HA device per entity, `name: null`, so assistants hear the plain

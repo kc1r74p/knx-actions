@@ -17,7 +17,7 @@ import { parseTarget } from "../monitors/reachability";
 import { parseDistance } from "../feeds/aircraft";
 import { patternError } from "../operators/match";
 import { DEFS, ROOT, type KeyNode } from "./config-keys";
-import { APPLIANCE_STATES, type Action, CALL_EVENTS, type Conditions, type Config, ENTITY_TYPES, type EntityConfig, type HueAction, type ImapServerConfig, type InterfaceConfig, type ModbusFormat, type ModbusKind, type ModbusSource, type ModbusTarget, NOTIFY_PRIORITIES, type NotifyEscalation, type NotifyTargetConfig, OCPP_COMMANDS, OCPP_EVENTS, OCPP_FIELDS, OCPP_STATUSES, ONVIF_DETECTS, type OcppCommand, type OwnTracksZone, ROUTER_TYPES, type RouterConfig, type RouterType, type SayAction, type SpeakerConfig, type SpeechConfig, type Tracking, type ValueTrigger, type VariableConfig, type WeatherCondition, type WledAction, caFileError, isPollTrigger, isRate, isValueTrigger, parseDuration, parseOffset } from "./config-types";
+import { APPLIANCE_STATES, type Action, CALL_EVENTS, type Conditions, type Config, ENTITY_TYPES, type EntityConfig, type HueAction, type ImapServerConfig, type InterfaceConfig, type ModbusFormat, type ModbusKind, type ModbusSource, type ModbusTarget, NOTIFY_PRIORITIES, type NotifyEscalation, type NotifyTargetConfig, OCPP_COMMANDS, OCPP_EVENTS, OCPP_FIELDS, OCPP_STATUSES, ONVIF_DETECTS, type OcppCommand, type OwnTracksZone, ROUTER_TYPES, type RouterConfig, type RouterType, type SayAction, type SpeakerConfig, type SpeechConfig, type Tracking, type ValueTrigger, type VariableConfig, type WeatherCondition, type WledAction, caFileError, isPollTrigger, isRate, isValueTrigger, parseDuration, parseOffset, BUILTIN_SOUNDS, SOUND_FILE_TYPES, type SoundAction } from "./config-types";
 
 // Config validation: validate() (every startup error comes from here), its checkers, and unknownFields().
 // Types and helpers: config-types.ts. Re-exported by config.ts.
@@ -260,7 +260,6 @@ function checkSpeech(cfg: Config, err: (m: string) => void) {
       if (typeof sk.host !== "string" || !sk.host.trim() || /\s/.test(sk.host)) err(`${at}: sonos needs "host" (the speaker's IP, e.g. 192.168.1.60)`);
       if (sk.volume !== undefined && !(typeof sk.volume === "number" && sk.volume >= 0 && sk.volume <= 100)) err(`${at}: volume must be 0-100`);
       if (sk.resume !== undefined && typeof sk.resume !== "boolean") err(`${at}: resume must be true or false`);
-      if (!c.engine) err(`${at}: a sonos speaker plays audio, so speech.engine is needed (Piper's HTTP server or an OpenAI-compatible one)`);
       if (!c.baseUrl) err(`${at}: a sonos speaker fetches the audio from this server, so speech.baseUrl is needed (e.g. http://192.168.1.5:8080)`);
     } else if (sk.type === "mqtt") {
       if (typeof sk.topic !== "string" || !sk.topic.trim()) err(`${at}: mqtt needs "topic"`);
@@ -283,6 +282,31 @@ function checkSay(a: SayAction, cfg: Config, err: (m: string) => void) {
   else if (cfg.speech) for (const n of names) if (!speakers.includes(n)) err(`say: unknown speaker "${n}" (speech.speakers has: ${speakers.join(", ") || "none"})`);
   if (a.volume !== undefined && !isPlaceholder(a.volume) && !(typeof a.volume === "number" && a.volume >= 0 && a.volume <= 100)) err("say volume must be 0-100 (%)");
   if (a.voice !== undefined && typeof a.voice !== "string") err("say voice must be text");
+  // a sonos speaker gets audio made by the engine
+  if (cfg.speech && !cfg.speech.engine && isMapping(cfg.speech.speakers) && names.some((n) => typeof n === "string" && (cfg.speech!.speakers as Record<string, { type?: string }>)[n]?.type === "sonos"))
+    err("say on a sonos speaker needs speech.engine (Piper's HTTP server or an OpenAI-compatible one)");
+}
+
+function checkSound(a: SoundAction, cfg: Config, err: (m: string) => void) {
+  if (!cfg.speech) err('sound action needs the top-level "speech" section (a sonos speaker and speech.baseUrl)');
+  const names = Array.isArray(a.speaker) ? a.speaker : [a.speaker];
+  if (!names.length || !names.every((n) => typeof n === "string" && n.trim())) err('sound action needs "speaker", a name from speech.speakers or a list of them');
+  else if (isMapping(cfg.speech?.speakers))
+    for (const n of names) {
+      const sp = (cfg.speech!.speakers as Record<string, { type?: string }>)[n];
+      if (!sp) err(`sound: unknown speaker "${n}" (speech.speakers has: ${Object.keys(cfg.speech!.speakers).join(", ")})`);
+      else if (sp.type !== "sonos") err(`sound: speaker "${n}" is of type ${sp.type}: only sonos speakers play sounds`);
+    }
+  const given = (["sound", "file", "url"] as const).filter((f) => a[f] !== undefined);
+  if (given.length !== 1) err(`sound action needs exactly one of: sound (${BUILTIN_SOUNDS.join(", ")}), file, url${given.length ? ` (got ${given.join(", ")})` : ""}`);
+  if (a.sound !== undefined && !isPlaceholder(a.sound) && !(BUILTIN_SOUNDS as readonly string[]).includes(a.sound)) err(`sound "${a.sound}" is not one of: ${BUILTIN_SOUNDS.join(", ")}`);
+  if (a.file !== undefined) {
+    if (typeof a.file !== "string" || isPlaceholder(a.file)) err("sound file must be a fixed path (placeholders would let an incoming message pick any file)");
+    else if (!/^(\/|[a-z]:[\\/])/i.test(a.file)) err(`sound file "${a.file}" must be an absolute path, like /config/sounds/doorbell.mp3`);
+    else if (!new RegExp(`\\.(${SOUND_FILE_TYPES.join("|")})$`, "i").test(a.file)) err(`sound file must be one of: ${SOUND_FILE_TYPES.join(", ")}`);
+  }
+  if (a.url !== undefined && !(typeof a.url === "string" && /^https?:\/\/[^\s/]+/.test(a.url))) err("sound url must be an http(s) URL");
+  if (a.volume !== undefined && !isPlaceholder(a.volume) && !(typeof a.volume === "number" && a.volume >= 0 && a.volume <= 100)) err("sound volume must be 0-100 (%)");
 }
 
 function checkWled(a: WledAction, err: (m: string) => void) {
@@ -1315,6 +1339,7 @@ export function validate(cfg: Config): Config {
       if (a.body !== undefined && typeof a.body !== "string") errs.push(`${where}: email body must be text (use | for several lines)`);
     }
     if (a.action === "say") checkSay(a, cfg, (m) => errs.push(`${where}: ${m}`));
+    if (a.action === "sound") checkSound(a, cfg, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "wol") {
