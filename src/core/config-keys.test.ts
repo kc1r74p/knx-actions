@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { buildSchema, OUT, render } from "../../scripts/gen-config-keys";
 import { parseConfig, unknownFields, validate, type Config } from "./config";
 
-const rule = (r: object) => ({ interfaces: [], rules: [{ name: "r", then: [{ action: "log", message: "x" }], ...r }] });
+const rule = (r: object) => ({ knxInterfaces: [], rules: [{ name: "r", then: [{ action: "log", message: "x" }], ...r }] });
 
 describe("config-keys", () => {
   test("generated file is up to date (run `bun run config-keys`)", async () => {
@@ -57,13 +57,13 @@ describe("unknownFields", () => {
 
   test("top level, sections and free-key mappings", () => {
     const errs = unknownFields({
-      interfaces: [{ name: "a", host: "h", prot: "TunnelUDP" }],
+      knxInterfaces: [{ name: "a", host: "h", prot: "TunnelUDP" }],
       groupAddresses: { "1/1/1": { name: "x", dpt: "1.001", dtp: 1 } },
       timezon: "Europe/Berlin",
       rules: [],
     });
     expect(errs).toEqual([
-      expect.stringContaining('interfaces[0]: unknown field "prot"'),
+      expect.stringContaining('knxInterfaces[0]: unknown field "prot"'),
       expect.stringContaining('groupAddresses.1/1/1: unknown field "dtp" (did you mean "dpt"?)'),
       'top level: unknown field "timezon" (did you mean "timezone"?)',
     ]);

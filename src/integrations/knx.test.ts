@@ -9,14 +9,14 @@ test("resolveHost: IP passes through, hostname resolves to IPv4", async () => {
 });
 
 test("validate: port range and localAddress", () => {
-  const cfg = (i: object) => ({ interfaces: [{ name: "a", host: "knx.example.com", ...i }], rules: [] });
+  const cfg = (i: object) => ({ knxInterfaces: [{ name: "a", host: "knx.example.com", ...i }], rules: [] });
   expect(() => validate(cfg({ port: 13671, localAddress: "10.8.0.2" }))).not.toThrow();
   expect(() => validate(cfg({ port: 70000 }))).toThrow(/port/);
   expect(() => validate(cfg({ localAddress: "eth0" }))).toThrow(/localAddress/);
 });
 
-test("no interfaces: the hub starts and stops quietly, KNX actions fail with a clear error", async () => {
-  const hub = new KnxHub({ interfaces: [], rules: [] }, () => {});
+test("no knxInterfaces: the hub starts and stops quietly, KNX actions fail with a clear error", async () => {
+  const hub = new KnxHub({ knxInterfaces: [], rules: [] }, () => {});
   hub.start();
   expect(hub.defaultInterface).toBe("");
   expect(hub.status()).toEqual([]);

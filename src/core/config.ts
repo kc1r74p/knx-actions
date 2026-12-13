@@ -1241,8 +1241,8 @@ export interface Config {
   http?: { port?: number };
   /** MCP endpoint (POST /mcp) for AI assistants, read-only; on when a token is set. */
   mcp?: McpConfig;
-  /** KNX/IP interfaces. Empty or left out: no KNX, the other triggers and actions still work. */
-  interfaces: InterfaceConfig[];
+  /** KNX/IP interfaces (key `knxInterfaces`). Empty or left out: no KNX, the other triggers and actions still work. */
+  knxInterfaces: InterfaceConfig[];
   groupAddresses?: Record<string, GroupAddressConfig>;
   mqtt?: MqttConfig;
   presence?: PresenceConfig;
@@ -1670,6 +1670,7 @@ function checkNumbers(v: unknown): boolean {
 
 export function validate(cfg: Config): Config {
   const errs: string[] = unknownFields(cfg);
+  if ((cfg as unknown as Record<string, unknown>).interfaces !== undefined) errs.push('"interfaces" was renamed to "knxInterfaces": rename the top-level key');
   if (cfg.dryRun !== undefined && typeof cfg.dryRun !== "boolean") errs.push("dryRun must be true or false");
   if (cfg.timezone !== undefined) {
     try {
@@ -1694,12 +1695,12 @@ export function validate(cfg: Config): Config {
       if (typeof cfg.mcp.token !== "string" || cfg.mcp.token.length < 16) errs.push('mcp.token must be a string of at least 16 characters (e.g. token: "${MCP_TOKEN}", generate one with: openssl rand -hex 32)');
     }
   }
-  if (cfg.interfaces !== undefined && !Array.isArray(cfg.interfaces)) errs.push("interfaces must be a list (leave it out to run without KNX)");
+  if (cfg.knxInterfaces !== undefined && !Array.isArray(cfg.knxInterfaces)) errs.push("knxInterfaces must be a list (leave it out to run without KNX)");
   // without interfaces knx-actions runs as a plain rule engine (MQTT, HTTP, Modbus, schedules, ...)
-  const knx = Array.isArray(cfg.interfaces) && cfg.interfaces.length > 0;
-  const needsKnx = (what: string) => `${what} needs a KNX interface (top-level "interfaces")`;
+  const knx = Array.isArray(cfg.knxInterfaces) && cfg.knxInterfaces.length > 0;
+  const needsKnx = (what: string) => `${what} needs a KNX interface (top-level "knxInterfaces")`;
   const names = new Set<string>();
-  for (const i of Array.isArray(cfg.interfaces) ? cfg.interfaces : []) {
+  for (const i of Array.isArray(cfg.knxInterfaces) ? cfg.knxInterfaces : []) {
     if (!i.name || !i.host) errs.push(`interface ${JSON.stringify(i)}: name and host required`);
     if (names.has(i.name)) errs.push(`interface "${i.name}": duplicate name`);
     names.add(i.name);
@@ -3179,7 +3180,7 @@ export async function loadConfig(path: string): Promise<Config> {
   const cfg = substituteEnv(parseConfig(await Bun.file(path).text(), path), process.env, missing);
   if (missing.size) throw new Error(`Invalid config: environment variable(s) not set: ${[...missing].join(", ")}`);
   cfg.rules ??= [];
-  cfg.interfaces ??= []; // no KNX: everything else still runs
+  cfg.knxInterfaces ??= []; // no KNX: everything else still runs
   validate(cfg);
   // Bun re-reads TZ at runtime, so all Date local-time getters follow the config from here on.
   if (cfg.timezone) process.env.TZ = cfg.timezone;

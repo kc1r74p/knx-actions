@@ -192,7 +192,7 @@ describe("appliance rules", () => {
   });
 
   test("validation, subscription, read on connect, runtime", () => {
-    const base = { interfaces: [{ name: "house", host: "1.2.3.4" }], groupAddresses: { "4/1/10": { dpt: "14.056" }, "4/1/11": { dpt: "1.019" } }, mqtt: { url: "mqtt://b" } };
+    const base = { knxInterfaces: [{ name: "house", host: "1.2.3.4" }], groupAddresses: { "4/1/10": { dpt: "14.056" }, "4/1/11": { dpt: "1.019" } }, mqtt: { url: "mqtt://b" } };
     const cfg = (appliances: unknown, rule: object = {}) =>
       ({ ...base, appliances, rules: [{ name: "r", when: { type: "appliance", appliance: "washer" }, then: [], ...rule }] }) as unknown as Config;
     const ok = { ga: "4/1/10", start: 10, finish: 5, standby: 0.5, reset: { ga: "4/1/11", after: "3h" } };

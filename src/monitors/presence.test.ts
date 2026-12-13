@@ -269,7 +269,7 @@ describe("if.home / if.away", () => {
 
 describe("validate presence", () => {
   const base = (extra: Partial<Config>, cond: object = { away: ["anna"] }): Config => ({
-    interfaces: [{ name: "a", host: "1.2.3.4" }],
+    knxInterfaces: [{ name: "a", host: "1.2.3.4" }],
     rules: [{ name: "r", when: { type: "telegram", ga: "1/1/1" }, if: cond, then: [{ action: "log", message: "x" }] }],
     ...extra,
   });

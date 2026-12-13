@@ -59,7 +59,7 @@ describe("nut", () => {
   });
 
   test("validation", () => {
-    const cfg = (rule: object, ups: object = { main: { host: "192.168.1.5", ups: "apc" } }) => ({ interfaces: [], ups, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
+    const cfg = (rule: object, ups: object = { main: { host: "192.168.1.5", ups: "apc" } }) => ({ knxInterfaces: [], ups, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ when: { type: "ups", ups: "main", field: "onBattery", value: true, for: "30s" } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "ups", ups: "x", field: "onBattery", value: true } }))).toThrow(/unknown ups "x"/);
     expect(() => validate(cfg({ when: { type: "ups", ups: "main" } }))).toThrow(/needs "field"/);

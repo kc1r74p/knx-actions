@@ -41,7 +41,7 @@ rest:
         device_class: connectivity
         value_template: "{{ value_json.version is defined }}"
 
-      - name: knx-actions KNX connected            # all interfaces; off without interfaces (non-KNX mode)
+      - name: knx-actions KNX connected            # all interfaces; off without knxInterfaces (non-KNX mode)
         unique_id: knx_actions_knx_connected
         device_class: connectivity
         value_template: >-

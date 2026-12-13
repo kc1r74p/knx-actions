@@ -68,7 +68,7 @@ describe("call trigger", () => {
 
   test("validate", () => {
     const base = (when: object, extra: Partial<Config> = { callMonitor: { host: "192.168.178.1" } }): Config => ({
-      interfaces: [],
+      knxInterfaces: [],
       rules: [{ name: "r", when: when as never, then: [{ action: "log", message: "x" }] }],
       ...extra,
     });

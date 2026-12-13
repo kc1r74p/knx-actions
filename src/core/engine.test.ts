@@ -61,7 +61,7 @@ describe("RuleEngine", () => {
 });
 
 describe("timezone config", () => {
-  const base = { interfaces: [{ name: "a", host: "h" }], rules: [] };
+  const base = { knxInterfaces: [{ name: "a", host: "h" }], rules: [] };
   test("accepts IANA zone, rejects garbage", () => {
     expect(() => validate({ ...base, timezone: "America/New_York" })).not.toThrow();
     expect(() => validate({ ...base, timezone: "Mars/Olympus" })).toThrow(/unknown IANA zone/);
@@ -91,7 +91,7 @@ describe("cooldown", () => {
     expect(n).toBe(2);
   });
   test("invalid cooldown rejected by validate", () => {
-    const cfg = { interfaces: [{ name: "a", host: "h" }], rules: [{ name: "r", cooldown: "soon", when: { type: "schedule" as const, at: "10:00" }, then: [] }] };
+    const cfg = { knxInterfaces: [{ name: "a", host: "h" }], rules: [{ name: "r", cooldown: "soon", when: { type: "schedule" as const, at: "10:00" }, then: [] }] };
     expect(() => validate(cfg)).toThrow(/cooldown/);
   });
 });

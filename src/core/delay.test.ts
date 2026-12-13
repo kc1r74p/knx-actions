@@ -56,7 +56,7 @@ describe("if.state", () => {
   test("validation", () => {
     const cfg = (state: unknown): Config =>
       ({
-        interfaces: [{ name: "house", host: "1.2.3.4" }],
+        knxInterfaces: [{ name: "house", host: "1.2.3.4" }],
         groupAddresses: { "2/1/1": { dpt: "1.019" } },
         rules: [{ name: "r", when: { type: "telegram" }, if: { state }, then: [] }],
       }) as Config;
@@ -111,7 +111,7 @@ describe("delay and mode", () => {
 
   test("validation", () => {
     const cfg = (then: unknown, mode?: string): Config =>
-      ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", mode, when: { type: "telegram" }, then }] }) as Config;
+      ({ knxInterfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", mode, when: { type: "telegram" }, then }] }) as Config;
     expect(() => validate(cfg([{ action: "delay", for: "5m" }]))).not.toThrow();
     expect(() => validate(cfg([{ action: "delay" }]))).toThrow(/delay needs "for"/);
     expect(() => validate(cfg([{ action: "delay", for: "soon" }]))).toThrow(/delay needs "for"/);

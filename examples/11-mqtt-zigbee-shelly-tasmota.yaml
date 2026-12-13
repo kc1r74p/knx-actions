@@ -5,7 +5,7 @@
 #
 # Many devices publish JSON: match one field with "path" and use {{value.<field>}} in actions.
 
-interfaces:
+knxInterfaces:
   - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
 
 mqtt:

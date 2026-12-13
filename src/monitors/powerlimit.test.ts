@@ -64,7 +64,7 @@ describe("power limit (§14a)", () => {
   });
 
   test("validation, subscription, read on connect", () => {
-    const base = { interfaces: [{ name: "house", host: "1.2.3.4" }], groupAddresses: { "0/7/5": { dpt: "1.001" } }, mqtt: { url: "mqtt://b" } };
+    const base = { knxInterfaces: [{ name: "house", host: "1.2.3.4" }], groupAddresses: { "0/7/5": { dpt: "1.001" } }, mqtt: { url: "mqtt://b" } };
     const cfg = (powerLimit: unknown, rule: object = {}) => ({ ...base, powerLimit, rules: [{ name: "r", when: { type: "limit" }, then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ ga: "0/7/5", timeout: "2m" }, { if: { limited: true } }))).not.toThrow();
     expect(readOnConnectFor(cfg({ ga: "0/7/5" }))).toEqual({ house: ["0/7/5"] });

@@ -132,7 +132,7 @@ describe("departure feed and trigger", () => {
 
   test("validation", () => {
     const departures = { stops: { work: { stop: "de:11000:900003201", line: "S5", walk: "5m" } } };
-    const cfg = (rule: object, d: object = departures) => ({ interfaces: [], departures: d, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
+    const cfg = (rule: object, d: object = departures) => ({ knxInterfaces: [], departures: d, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ when: { type: "departure", stop: "work", above: 5, for: "4m" } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "departure", stop: "work", field: "cancelled", value: true } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "departure", stop: "home", above: 5 } }))).toThrow(/unknown stop "home"/);

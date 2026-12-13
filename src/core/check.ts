@@ -27,7 +27,7 @@ export function checkConfig(text: string, path: string, env: Record<string, stri
   const missingEnv = [...missing].sort();
   const errors = missingEnv.length && !opts.allowMissingEnv ? [`environment variable(s) not set: ${missingEnv.join(", ")} (--allow-missing-env to check anyway)`] : [];
   cfg.rules ??= [];
-  cfg.interfaces ??= [];
+  cfg.knxInterfaces ??= [];
   try {
     validate(cfg);
   } catch (e) {
@@ -43,9 +43,9 @@ function summarize(cfg: Config): string[] {
   const byTrigger = new Map<string, number>();
   for (const r of enabled) byTrigger.set(String(r?.when?.type), (byTrigger.get(String(r?.when?.type)) ?? 0) + 1);
   const triggers = [...byTrigger].sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} ${n}`);
-  const skip = new Set(["rules", "interfaces", "vars", "groupAddresses"]);
+  const skip = new Set(["rules", "knxInterfaces", "vars", "groupAddresses"]);
   const sections = Object.keys(cfg).filter((k) => !skip.has(k));
-  const ifaces = Array.isArray(cfg.interfaces) ? cfg.interfaces.length : 0;
+  const ifaces = Array.isArray(cfg.knxInterfaces) ? cfg.knxInterfaces.length : 0;
   return [
     `rules: ${enabled.length} enabled${rules.length > enabled.length ? `, ${rules.length - enabled.length} disabled` : ""}${triggers.length ? ` (${triggers.join(", ")})` : ""}`,
     `KNX: ${ifaces ? `${ifaces} interface(s), ${Object.keys(cfg.groupAddresses ?? {}).length} group addresses` : "off (no interfaces)"}`,

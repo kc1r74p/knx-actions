@@ -27,7 +27,7 @@ describe("moon", () => {
   });
 
   test("validation", () => {
-    const cfg = (rule: object) => ({ interfaces: [], rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
+    const cfg = (rule: object) => ({ knxInterfaces: [], rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ when: { type: "moon", phase: "full" }, if: { moon: { waxing: true } } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "moon", phase: "blue" } }))).toThrow(/moon phase must be one of/);
     expect(() => validate(cfg({ when: { type: "moon", phase: "new" }, if: { moon: { illumination: { above: 120 } } } }))).toThrow(/0-100/);

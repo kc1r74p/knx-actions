@@ -228,7 +228,7 @@ describe("zone trigger, if.zone, if.distance", () => {
 describe("validate presence.owntracks", () => {
   const base = (owntracks: unknown, extra: Partial<Config> = {}, rules: Rule[] = []): Config =>
     ({
-      interfaces: [],
+      knxInterfaces: [],
       location: HOME,
       mqtt: { url: "mqtt://broker" },
       presence: { people: { anna: [], ben: ["aa:bb:cc:dd:ee:03"] }, owntracks },
@@ -267,13 +267,13 @@ describe("validate presence.owntracks", () => {
     expect(() => validate(base(ot, {}, r({ type: "schedule", at: "08:00" }, { distance: { anna: {} } })))).toThrow(/needs above or below/);
     // people without MACs only with owntracks; arp: false is fine with owntracks
     expect(() => validate(base(undefined as never))).toThrow(/must be a list of MAC/);
-    expect(() => validate({ interfaces: [], rules: r({ type: "zone", zone: "home" }) } as Config)).toThrow(/needs presence.owntracks/);
+    expect(() => validate({ knxInterfaces: [], rules: r({ type: "zone", zone: "home" }) } as Config)).toThrow(/needs presence.owntracks/);
   });
 });
 
 describe("runtime", () => {
   const config = (owntracks: OwnTracksConfig, location = HOME): Config =>
-    ({ interfaces: [], location, mqtt: { url: "mqtt://broker" }, presence: { people: { anna: [] }, owntracks }, rules: [] }) as Config;
+    ({ knxInterfaces: [], location, mqtt: { url: "mqtt://broker" }, presence: { people: { anna: [] }, owntracks }, rules: [] }) as Config;
   const shared = { hub: { defaultInterface: "x" }, paused: new Set<string>(), current: () => undefined } as unknown as Shared;
 
   test("subscribes <topic>/# and keeps its payloads out of the log", () => {

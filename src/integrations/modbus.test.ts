@@ -140,7 +140,7 @@ describe("modbus verify (read back)", () => {
 
 describe("validation", () => {
   const cfg = (when: unknown, then: unknown[] = []): Config =>
-    ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then }] }) as Config;
+    ({ knxInterfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then }] }) as Config;
   const tg = { type: "telegram" };
   test("trigger and action", () => {
     expect(() => validate(cfg({ type: "modbus", host: "10.0.0.5", register: 30775, kind: "input", format: "int32", every: "30s", above: 1500 }))).not.toThrow();

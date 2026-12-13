@@ -33,7 +33,7 @@ describe("schedule every", () => {
   });
 
   test("validation: at or every, whole minutes from 1m to 24h", () => {
-    const cfg = (when: object) => ({ interfaces: [], rules: [{ name: "r", when: { type: "schedule", ...when }, then: [] }] }) as unknown as Config;
+    const cfg = (when: object) => ({ knxInterfaces: [], rules: [{ name: "r", when: { type: "schedule", ...when }, then: [] }] }) as unknown as Config;
     expect(() => validate(cfg({ every: "15m" }))).not.toThrow();
     expect(() => validate(cfg({ every: "1h30m" }))).not.toThrow();
     expect(() => validate(cfg({}))).toThrow(/needs at .* or every/);
@@ -89,7 +89,7 @@ describe("rule action (pause / resume until restart)", () => {
   test("dry run text; validation", () => {
     expect(dryRunText({ action: "rule", rule: "tick", enabled: false }, {} as ActionContext)).toBe('rule "tick" pause');
     const cfg = (a: object) =>
-      ({ interfaces: [], rules: [{ name: "tick", when: { type: "schedule", every: "1m" }, then: [] }, { name: "r", when: { type: "schedule", at: "07:00" }, then: [{ action: "rule", ...a }] }] }) as unknown as Config;
+      ({ knxInterfaces: [], rules: [{ name: "tick", when: { type: "schedule", every: "1m" }, then: [] }, { name: "r", when: { type: "schedule", at: "07:00" }, then: [{ action: "rule", ...a }] }] }) as unknown as Config;
     expect(() => validate(cfg({ rule: "tick", enabled: false }))).not.toThrow();
     expect(() => validate(cfg({ rule: "tick", enabled: "{{value}}" }))).not.toThrow();
     expect(() => validate(cfg({ rule: "nope", enabled: false }))).toThrow(/unknown rule "nope"/);

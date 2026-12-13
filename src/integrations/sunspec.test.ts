@@ -173,7 +173,7 @@ describe("sunspecRead against a fake device", () => {
 
 describe("validate sunspec", () => {
   const cfg = (when: Partial<ModbusTrigger>): Config => ({
-    interfaces: [{ name: "a", host: "1.2.3.4" }],
+    knxInterfaces: [{ name: "a", host: "1.2.3.4" }],
     rules: [{ name: "r", when: { type: "modbus", host: "192.168.1.70", every: "30s", ...when } as ModbusTrigger, then: [{ action: "log", message: "x" }] }],
   });
   test("ok without register", () => {
@@ -188,7 +188,7 @@ describe("validate sunspec", () => {
     expect(() => validate(cfg({}))).toThrow(/register must be an integer/);
   });
   test("modbus action with sunspec: only writable points", () => {
-    const act = (a: object): Config => ({ interfaces: [], rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, then: [{ action: "modbus", host: "192.168.1.70", unit: 1, value: 0, ...a }] }] }) as unknown as Config;
+    const act = (a: object): Config => ({ knxInterfaces: [], rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, then: [{ action: "modbus", host: "192.168.1.70", unit: 1, value: 0, ...a }] }] }) as unknown as Config;
     expect(() => validate(act({ sunspec: "storage.OutWRte", verify: true }))).not.toThrow();
     expect(() => validate(act({ sunspec: "storage.ChaState" }))).toThrow(/"storage.ChaState" is read-only; writable: WChaMax/);
     expect(() => validate(act({ sunspec: "W" }))).toThrow(/is read-only; writable: none in this model/);

@@ -165,7 +165,7 @@ describe("for", () => {
 });
 
 describe("validation", () => {
-  const cfg = (when: unknown): Config => ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then: [] }] }) as Config;
+  const cfg = (when: unknown): Config => ({ knxInterfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then: [] }] }) as Config;
   test("increase / since / for", () => {
     expect(() => validate(cfg({ type: "telegram", ga: "7/4/2", increase: 100, since: { ga: "7/4/1", value: true } }))).not.toThrow();
     expect(() => validate(cfg({ type: "telegram", ga: "7/5/3", below: 5, for: "3m" }))).not.toThrow();
@@ -214,7 +214,7 @@ describe("rise / drop", () => {
   });
 
   test("validation", () => {
-    const cfg = (when: unknown): Config => ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then: [] }] }) as Config;
+    const cfg = (when: unknown): Config => ({ knxInterfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when, then: [] }] }) as Config;
     expect(() => validate(cfg({ type: "telegram", ga: "2/1/5", drop: 2, within: "5m" }))).not.toThrow();
     expect(() => validate(cfg({ type: "telegram", ga: "2/1/5", drop: 2 }))).toThrow(/need "within"/);
     expect(() => validate(cfg({ type: "telegram", ga: "2/1/5", drop: 2, rise: 1, within: "5m" }))).toThrow(/rise or drop, not both/);

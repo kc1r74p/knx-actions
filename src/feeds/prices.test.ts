@@ -166,7 +166,7 @@ describe("PriceFeed", () => {
 
 describe("validation", () => {
   const base = (extra: Partial<Config>, rules: unknown[] = []) =>
-    ({ interfaces: [{ name: "house", host: "10.0.0.1" }], groupAddresses: { "1/1/1": { dpt: "1.001" } }, rules, ...extra }) as Config;
+    ({ knxInterfaces: [{ name: "house", host: "10.0.0.1" }], groupAddresses: { "1/1/1": { dpt: "1.001" } }, rules, ...extra }) as Config;
   const rule = (when: object, iff?: object) => ({ name: "r", when, ...(iff && { if: iff }), then: [{ action: "log", message: "x" }] });
   test("prices config", () => {
     expect(() => validate(base({ prices: { source: "energy-charts", zone: "DE-LU" } }))).not.toThrow();

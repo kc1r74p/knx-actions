@@ -68,7 +68,7 @@ export class KnxHub {
     /** GAs to read after each (re)connect, per interface: fills the state for if.state conditions. */
     private readOnConnect: Record<string, string[]> = {},
   ) {
-    this.defaultInterface = config.interfaces[0]?.name ?? ""; // "" = no KNX configured
+    this.defaultInterface = config.knxInterfaces[0]?.name ?? ""; // "" = no KNX configured
   }
 
   /** Last known value of a GA, or undefined. */
@@ -129,7 +129,7 @@ export class KnxHub {
   }
 
   start() {
-    for (const cfg of this.config.interfaces) {
+    for (const cfg of this.config.knxInterfaces) {
       const conn: Conn = { cfg, connected: false };
       this.conns.set(cfg.name, conn);
       void this.connect(conn);
@@ -205,7 +205,7 @@ export class KnxHub {
   }
 
   private conn(name?: string): Conn & { client: KNXClient } {
-    if (!this.config.interfaces.length) throw new Error('no KNX interface configured (top-level "interfaces")');
+    if (!this.config.knxInterfaces.length) throw new Error('no KNX interface configured (top-level "knxInterfaces")');
     const c = name ? this.conns.get(name) : this.conns.values().next().value;
     if (!c) throw new Error(`unknown interface "${name}"`);
     if (!c.connected || !c.client) throw new Error(`interface "${c.cfg.name}" not connected`);

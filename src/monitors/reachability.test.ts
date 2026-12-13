@@ -155,7 +155,7 @@ describe("reachable rules", () => {
 });
 
 describe("validation", () => {
-  const base = (extra: Partial<Config>, rules: unknown[] = []) => ({ interfaces: [{ name: "house", host: "10.0.0.1" }], rules, ...extra }) as Config;
+  const base = (extra: Partial<Config>, rules: unknown[] = []) => ({ knxInterfaces: [{ name: "house", host: "10.0.0.1" }], rules, ...extra }) as Config;
   const mon = { monitors: { internet: { targets: ["1.1.1.1:443", "https://example.com"] } } };
   const rule = (when: object, iff?: object) => ({ name: "r", when, ...(iff && { if: iff }), then: [{ action: "log", message: "x" }] });
   test("monitors config", () => {

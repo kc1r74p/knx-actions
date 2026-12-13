@@ -34,7 +34,7 @@ describe("any / not", () => {
   test("validation reaches into nested blocks; if.state inside them is read on connect", () => {
     const cfg = (cond: unknown) =>
       ({
-        interfaces: [{ name: "house", host: "1.2.3.4" }],
+        knxInterfaces: [{ name: "house", host: "1.2.3.4" }],
         groupAddresses: { "2/3/1": { dpt: "1.019" } },
         presence: { people: { anna: ["aa:bb:cc:dd:ee:01"] } },
         rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, if: cond, then: [] }],

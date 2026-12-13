@@ -200,7 +200,7 @@ describe("if.history", () => {
   test("validation", () => {
     const cfg = (history: unknown, cond?: unknown, extra: object = {}) =>
       ({
-        interfaces: [{ name: "h", host: "10.0.0.1" }],
+        knxInterfaces: [{ name: "h", host: "10.0.0.1" }],
         groupAddresses: gas,
         history,
         rules: [

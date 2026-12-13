@@ -57,7 +57,7 @@ describe("mqtt rules", () => {
     ]);
   });
   test("validate requires mqtt config and wildcard-free action topics", () => {
-    const base = { interfaces: [{ name: "house", host: "h" }] };
+    const base = { knxInterfaces: [{ name: "house", host: "h" }] };
     expect(() => validate({ ...base, rules })).toThrow(/needs the top-level "mqtt"/);
     expect(() => validate({ ...base, mqtt: { url: "mqtt://broker" }, rules })).not.toThrow();
     expect(() => validate({ ...base, mqtt: { url: "http://broker" }, rules: [] })).toThrow(/mqtt.url/);

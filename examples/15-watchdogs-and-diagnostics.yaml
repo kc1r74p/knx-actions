@@ -3,7 +3,7 @@
 # Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
 # Check it: bun run check examples/15-watchdogs-and-diagnostics.yaml
 
-interfaces:
+knxInterfaces:
   - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
 
 monitors:                                               # TCP connect / HTTP probes; down when NO target answers

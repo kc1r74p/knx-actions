@@ -64,7 +64,7 @@ describe("variables", () => {
   });
 
   test("validation", () => {
-    const cfg = (rule: object, variables: unknown = defs) => ({ interfaces: [], variables, rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, then: [], ...rule }] }) as unknown as Config;
+    const cfg = (rule: object, variables: unknown = defs) => ({ knxInterfaces: [], variables, rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ when: { type: "variable", name: "mode", value: "away" }, if: { variable: { mode: "home", guests: true } }, then: [{ action: "set", variable: "mode", value: "away" }] }))).not.toThrow();
     expect(() => validate(cfg({ then: [{ action: "set", variable: "mode", value: "party" }] }))).toThrow(/"party" is not one of variables.mode.values/);
     expect(() => validate(cfg({ then: [{ action: "set", variable: "x", value: 1 }] }))).toThrow(/unknown variable "x"/);

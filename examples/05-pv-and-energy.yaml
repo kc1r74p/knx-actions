@@ -10,7 +10,7 @@
 #
 # SunSpec meter.W: + = import from the grid, - = export. Point host/unit at your own inverter or meter.
 
-interfaces:
+knxInterfaces:
   - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
 
 groupAddresses:

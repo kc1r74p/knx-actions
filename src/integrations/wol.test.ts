@@ -33,7 +33,7 @@ describe("wol action", () => {
 
   test("validation", () => {
     const cfg = (a: object): Config =>
-      ({ interfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when: { type: "telegram" }, then: [{ action: "wol", ...a }] }] }) as Config;
+      ({ knxInterfaces: [{ name: "house", host: "1.2.3.4" }], rules: [{ name: "r", when: { type: "telegram" }, then: [{ action: "wol", ...a }] }] }) as Config;
     expect(() => validate(cfg({ mac: "aa:bb:cc:dd:ee:ff", address: "192.168.1.255", port: 7 }))).not.toThrow();
     expect(() => validate(cfg({ mac: "{{value}}" }))).not.toThrow();
     expect(() => validate(cfg({}))).toThrow(/wol needs "mac"/);

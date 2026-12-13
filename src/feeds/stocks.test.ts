@@ -54,7 +54,7 @@ describe("stocks", () => {
 
   test("validation", () => {
     const stocks = { symbols: { dax: "^GDAXI" } };
-    const cfg = (rule: object, s: object = stocks) => ({ interfaces: [], stocks: s, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
+    const cfg = (rule: object, s: object = stocks) => ({ knxInterfaces: [], stocks: s, rules: [{ name: "r", then: [], ...rule }] }) as unknown as Config;
     expect(() => validate(cfg({ when: { type: "stock", symbol: "dax", drop: "3%", within: "1d" }, if: { stock: [{ symbol: "dax", field: "change", below: -1 }] } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "stock", symbol: "dax", above: 26000, for: "15m" } }))).not.toThrow();
     expect(() => validate(cfg({ when: { type: "stock", symbol: "sap", above: 1 } }))).toThrow(/unknown symbol "sap"/);

@@ -10,7 +10,7 @@ const keyring = join(dir, "project.knxkeys");
 writeFileSync(keyring, "<Keyring/>"); // only existence is checked at validation
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const check = (i: Partial<InterfaceConfig>) => () => validate({ interfaces: [{ name: "h", host: "10.0.0.1", ...i }], rules: [] });
+const check = (i: Partial<InterfaceConfig>) => () => validate({ knxInterfaces: [{ name: "h", host: "10.0.0.1", ...i }], rules: [] });
 
 describe("secure validation", () => {
   test("valid setups", () => {

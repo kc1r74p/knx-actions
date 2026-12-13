@@ -30,7 +30,7 @@ describe("dates", () => {
     expect(conditionFailure({ months: ["nov..mar"] }, day(7, 1))).toBe("it's jul (want nov..mar)");
     expect(conditionFailure({ date: ["12-01", "01-06"] }, day(2, 1))).toBe("outside 12-01 to 01-06");
     expect(conditionFailure({ seasons: ["summer"] }, day(1, 10), { latitude: -33.9, longitude: 151.2 })).toBeNull();
-    const cfg = (cond: unknown) => ({ interfaces: [], rules: [{ name: "r", when: { type: "schedule", at: "17:00" }, if: cond, then: [] }] }) as unknown as Config;
+    const cfg = (cond: unknown) => ({ knxInterfaces: [], rules: [{ name: "r", when: { type: "schedule", at: "17:00" }, if: cond, then: [] }] }) as unknown as Config;
     expect(() => validate(cfg({ months: ["dec", "jan..feb"], date: ["12-01", "01-06"], seasons: ["winter"] }))).not.toThrow();
     expect(() => validate(cfg({ months: ["december"] }))).toThrow(/"december" is not a month/);
     expect(() => validate(cfg({ date: ["12-01"] }))).toThrow(/two month-days/);

@@ -222,7 +222,7 @@ describe("onvif trigger", () => {
   });
 
   test("validation", () => {
-    const cfg = (when: object, onvif: object | null = { front: { host: "192.168.1.50", user: "admin", password: "x" } }) => ({ interfaces: [], ...(onvif && { onvif }), rules: [{ name: "r", when, then: [] }] }) as unknown as Config;
+    const cfg = (when: object, onvif: object | null = { front: { host: "192.168.1.50", user: "admin", password: "x" } }) => ({ knxInterfaces: [], ...(onvif && { onvif }), rules: [{ name: "r", when, then: [] }] }) as unknown as Config;
     expect(() => validate(cfg({ type: "onvif", camera: "front", detect: "visitor", event: "end", source: "000", topic: "Visitor" }))).not.toThrow();
     expect(() => validate(cfg({ type: "onvif", camera: "back" }))).toThrow(/unknown onvif device "back"/);
     expect(() => validate(cfg({ type: "onvif", camera: "front", detect: "ghost" }))).toThrow(/detect must be one of/);

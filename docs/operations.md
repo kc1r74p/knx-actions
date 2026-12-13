@@ -133,7 +133,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 `knx_actions_config_reloads_total{result="error"}` counts it.
 
 - **Applied live:** rules, `groupAddresses`, `location`/`timezone`, `presence` (with `routers` and `owntracks`), `callMonitor`, `grid`, `prices`, `weather`, `dryRun`.
-- **Need a restart:** `interfaces`, `mqtt`, `http` and `ocpp.port` (adding or removing `ocpp` too). A reload logs that and keeps the old values; the rest of `ocpp` applies live, connected wallboxes stay connected.
+- **Need a restart:** `knxInterfaces`, `mqtt`, `http` and `ocpp.port` (adding or removing `ocpp` too). A reload logs that and keeps the old values; the rest of `ocpp` applies live, connected wallboxes stay connected.
 - **Kept:** the KNX and MQTT connections and the known bus values. Presence, the grid monitor and the
   price/weather feeds are kept when their section didn't change; a changed one starts fresh (grid assumed up,
   everyone home for `awayAfter`). Rules that didn't change keep their cooldown, `increase` starting point and
@@ -380,7 +380,7 @@ place:
   (its group telegram setting "route" / "transmit all" instead of "filter"; the name varies by vendor), or link the GA to an object of a device on that line so ETS puts it
   in the filter table. Writes from knx-actions to outdoor actuators pass, because the actuator's line uses the GA.
 - **A second interface** only makes sense for a **separate installation**: a garage, barn or second building with its
-  own bus and no coupling to the main one. Add it under `interfaces` and pick it with `interface:` in triggers,
+  own bus and no coupling to the main one. Add it under `knxInterfaces` and pick it with `interface:` in triggers,
   conditions and actions; telegram-triggered actions default to the interface the telegram came from, schedules
   and other triggers to the first one.
 - **Don't** put an extra interface on the outdoor line just to get around its coupler: that interface (and its
@@ -400,7 +400,7 @@ because knxultimate only accepts IP literals. If the name later points to a new 
 | Multicast routing | Proxies do not work; the server must be on the KNX IP network (or a multicast-capable VPN). |
 
 ```yaml
-interfaces:
+knxInterfaces:
   - { name: cabin, host: knx.cabin.example.com, port: 13671, protocol: TunnelTCP }
 ```
 
@@ -430,7 +430,7 @@ not tested**: there's no high availability, no multi-site setup, and no load tes
   A wrong keyring password is logged and retried every 5s (auto-reconnect); watch `knx_actions_interface_connected`.
 - Cooldowns, running delays, `if.state` values, presence, the grid state, poll baselines and `increase`/`for` state are kept in memory: a restart clears them
   (a light waiting in a `delay` to switch off stays on).
-- Config changes apply on save ([Config reload](#config-reload)); `interfaces`, `mqtt` and `http` need a restart.
+- Config changes apply on save ([Config reload](#config-reload)); `knxInterfaces`, `mqtt` and `http` need a restart.
 
 ## Maintenance
 

@@ -152,7 +152,7 @@ describe("holidays", () => {
 });
 
 describe("validation", () => {
-  const cfg = (extra: object, rule: object = {}) => ({ interfaces: [], rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, then: [], ...rule }], ...extra }) as unknown as Config;
+  const cfg = (extra: object, rule: object = {}) => ({ knxInterfaces: [], rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, then: [], ...rule }], ...extra }) as unknown as Config;
   test("calendars, holidays, trigger and conditions", () => {
     const cals = { calendars: { bins: { url: "webcal://example.com/bins.ics" } } };
     expect(() => validate(cfg(cals, { when: { type: "calendar", calendar: "bins", offset: "-12h" } }))).not.toThrow();

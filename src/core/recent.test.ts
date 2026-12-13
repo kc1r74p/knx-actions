@@ -56,7 +56,7 @@ describe("if.fired", () => {
   });
 
   test("validation; seen topics are subscribed", () => {
-    const base = { interfaces: [{ name: "house", host: "1.2.3.4" }], groupAddresses: { "8/1/1": { dpt: "1.001" } }, mqtt: { url: "mqtt://b" } };
+    const base = { knxInterfaces: [{ name: "house", host: "1.2.3.4" }], groupAddresses: { "8/1/1": { dpt: "1.001" } }, mqtt: { url: "mqtt://b" } };
     const cfg = (cond: unknown) => ({ ...base, rules: [{ name: "r", when: { type: "schedule", at: "07:00" }, if: cond, then: [] }] }) as unknown as Config;
     expect(() => validate(cfg({ fired: { rule: "r", within: "2h" }, seen: [{ ga: "8/1/1", value: true, within: "10m" }, { topic: "a/b", within: "1m" }] }))).not.toThrow();
     expect(mqttTopics(cfg({ any: [{ seen: [{ topic: "a/b", within: "1m" }] }, { days: ["sat"] }] }))).toEqual(["a/b"]);

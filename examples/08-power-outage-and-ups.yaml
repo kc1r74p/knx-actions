@@ -6,7 +6,7 @@
 # Run knx-actions, the network and the KNX interface on a UPS so it keeps working during an outage.
 # Grid monitor states: up (all checks normal for upAfter), unstable (a value out of range), down (a check fails).
 
-interfaces:
+knxInterfaces:
   - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
 
 grid:
