@@ -5,6 +5,7 @@ import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
 import { modbusRead, modbusWrite, sunspecRead, sunspecWrite } from "../integrations/modbus";
 import { sendWol } from "../integrations/wol";
+import { recipients } from "../integrations/mail";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./events";
 import { render, renderString } from "./template";
 import type { PublishOptions } from "../integrations/mqtt";
@@ -70,6 +71,8 @@ export interface ActionContext {
   paused?: ReadonlySet<string>;
   /** Pause (false) or resume (true) a rule until the next restart (rule action). */
   setRuleEnabled?(name: string, enabled: boolean): void;
+  /** Send an email through a mail account's smtp server (email action); throws when mail isn't configured. */
+  sendMail?(account: string | undefined, m: { to: { name?: string; address: string }[]; subject: string; text: string }): Promise<void>;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -99,6 +102,10 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
       return `modbus ${renderString(a.host, trigger)} unit ${a.unit ?? 1} ${a.sunspec !== undefined ? `sunspec ${a.sunspec}` : `${a.kind ?? "holding"} ${a.register}`} = ${j(render(a.value, trigger))}${a.verify ? " (verify)" : ""}`;
     case "wled":
       return `wled ${renderString(a.host, trigger)} ${j(wledState(a, trigger))}`;
+    case "email": {
+      const to = render(a.to, trigger);
+      return `email${a.account ? ` via ${a.account}` : ""} to ${(Array.isArray(to) ? to : [to]).join(", ")}: ${renderString(a.subject, trigger)}`;
+    }
     case "set":
       return `set ${a.variable} = ${j(render(a.value, trigger))}`;
     case "rule":
@@ -182,6 +189,11 @@ export async function runAction(
     case "rule": {
       if (!ctx.setRuleEnabled) throw new Error("rule action not available here");
       return ctx.setRuleEnabled(a.rule, truthy(render(a.enabled, trigger)));
+    }
+    case "email": {
+      if (!ctx.sendMail) throw new Error("mail not configured");
+      const to = recipients(render(a.to, trigger));
+      return ctx.sendMail(a.account, { to, subject: renderString(a.subject, trigger), text: renderString(a.body ?? "", trigger) });
     }
     case "set": {
       if (!ctx.setVariable) throw new Error("variables not configured");

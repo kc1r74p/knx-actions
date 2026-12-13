@@ -204,6 +204,16 @@ webhooks:
 onvif:
   frontdoor: { host: 192.168.1.50, port: 8000, user: knx, password: "${FRONTDOOR_PASSWORD}" }   # port: default 80 (Reolink: 8000)
 
+# Optional: mail accounts. smtp: for "email" actions; imap: for "mail" triggers (new messages, watched with IMAP
+# IDLE; the first connect after a start is the baseline, old mail never fires). Both, or just one of them.
+mail:
+  home:
+    user: alerts@example.com                 # login for smtp and imap (smtp/imap can set their own user/password)
+    password: "${MAIL_PASSWORD}"
+    from: "House <alerts@example.com>"        # default: user
+    # ca: /config/mail-ca.pem                 # PEM file of a private CA / self-signed certificate (also allowed in smtp/imap); certificates are always verified
+    smtp: { host: smtp.example.com, port: 465 }   # tls: implicit (465, default) | starttls (587) | none (local relay, no password)
+    imap: { host: imap.example.com }              # port 993; idle: false polls instead, every: 1m (default)
 # Optional: FRITZ!Box call monitor for "call" triggers (ring, call, connect, disconnect). Turn it on once by
 # dialing #96*5* from a phone on the box; knx-actions only listens on TCP port 1012.
 callMonitor:
@@ -728,6 +738,17 @@ rules:
     then:
       - { action: write, ga: 1/1/2, value: true }
 
+  - name: Parcel out for delivery - porch light         # from/subject/body: text (case-insensitive) or a /regex/
+    when: { type: mail, subject: "out for delivery", markSeen: true }   # account: needed with several imap accounts
+    if: { between: [sunset, "22:00"] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Alarm system mail - KNX alarm                   # mailbox: default INBOX; moveTo: "Archive" files it after
+    when: { type: mail, from: "alarm@example.org", subject: "/^ALARM zone \\d+/" }
+    then:
+      - { action: write, ga: 1/1/1, value: true }
+      - { action: email, to: [owner@example.org], subject: "Alarm: {{subject}}", body: "{{text}}\n\nReceived {{date}}" }
   - name: Missed call - push                           # event: ring (default), call, connect, disconnect
     when: { type: call, event: disconnect, answered: false }   # from/to: "0301234567", "0171*", anonymous
     then:

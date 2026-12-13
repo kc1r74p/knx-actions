@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location, type MoonPhase } from "../operators/sun";
 import { parseMonthDay, parseMonths, SEASONS, type Season } from "../operators/dates";
@@ -6,6 +6,7 @@ import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
 import { HISTORY_STATS, historyKey, resolveGa, type HistoryCondition, type HistorySource } from "../operators/history";
 import { ANOMALY_DEFAULTS, ANOMALY_DIRECTIONS, anomalySamples, type AnomalySpec } from "../operators/anomaly";
 import { isMac } from "../integrations/wol";
+import { parseAddress, recipients } from "../integrations/mail";
 import { FAMILIES, isWritable, parsePoint, pointNames, writableNames } from "../integrations/sunspec";
 import { regionNames, type GridLimits, type Region } from "../monitors/gridlimits";
 import { AIR_FIELDS, WEATHER_FIELDS } from "../feeds/weather";
@@ -13,6 +14,7 @@ import { SPACE_FIELDS } from "../feeds/space";
 import { SEVERITIES, type Severity } from "../feeds/warnings";
 import { parseTarget } from "../monitors/reachability";
 import { parseDistance } from "../feeds/aircraft";
+import { patternError } from "../operators/match";
 import { DEFS, ROOT, type KeyNode } from "./config-keys";
 
 // Config shape + loading. Kept dependency-free: light validation, fail fast on startup.
@@ -429,6 +431,18 @@ export interface OnvifTrigger {
   event?: "start" | "end"; // default start
 }
 
+/** A new message in a mailbox of a mail account (top-level `mail`, imap); the first connect is the baseline. */
+export interface MailTrigger {
+  type: "mail";
+  account?: string; // name in mail; may be left out when only one account has imap
+  mailbox?: string; // default INBOX
+  from?: string; // text in the sender ("Name <address>"), case-insensitive, or a /regex/
+  subject?: string; // text or /regex/
+  body?: string; // text or /regex/ in the decoded text (first 16 KB)
+  markSeen?: boolean; // mark the message as read after the rule fired; default false
+  moveTo?: string; // move the message to this folder after the rule fired, e.g. "Archive"
+}
+
 /**
  * OwnTracks (presence.owntracks): a person enters or leaves a zone (from the zones in the config, or a region
  * defined in the app), or their distance from home enters a range (edge, like value triggers).
@@ -472,6 +486,7 @@ export type Trigger =
   | CallTrigger
   | AnomalyTrigger
   | ApplianceTrigger
+  | MailTrigger
   | OnvifTrigger
   | WebhookTrigger
   | RssTrigger
@@ -663,8 +678,18 @@ export type Action =
   | ({ action: "modbus"; value: unknown; verify?: boolean | ModbusVerify } & ModbusSource) // register, or a writable sunspec point
   | { action: "rule"; rule: string; enabled: boolean | string } // pause (false) / resume (true) a rule until restart; may be a {{placeholder}}
   | { action: "set"; variable: string; value: unknown } // set a variable (top-level `variables`); value may be a {{placeholder}}
+  | EmailAction
   | WledAction
   | HueAction;
+
+/** Send an email through a mail account's smtp server (top-level `mail`). Fields may hold {{placeholders}}. */
+export interface EmailAction {
+  action: "email";
+  account?: string; // name in mail; may be left out when only one account has smtp
+  to: string | string[]; // "a@example.com", "Name <a@example.com>", a list, or comma-separated
+  subject: string;
+  body?: string; // plain text
+}
 
 /**
  * Philips Hue via the bridge's local v2 API. Target: light, room or zone (name or id), or a scene
@@ -915,6 +940,44 @@ export interface OnvifConfig {
   path?: string; // device service, default "/onvif/device_service"
 }
 
+/** Why a `ca` file can't be used (null = fine): must be a readable PEM file with a certificate. */
+export function caFileError(path: unknown): string | null {
+  if (typeof path !== "string" || !path.trim()) return "must be the path of a PEM file";
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    return `file "${path}" can't be read (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`;
+  }
+  return text.includes("-----BEGIN CERTIFICATE-----") ? null : `file "${path}" has no PEM certificate (-----BEGIN CERTIFICATE-----)`;
+}
+
+/** A mail server (smtp or imap section of a mail account). */
+export interface MailServerConfig {
+  host: string;
+  port?: number; // smtp: 465 (implicit) / 587 (starttls) / 25 (none); imap: 993 / 143
+  tls?: "implicit" | "starttls" | "none"; // default implicit on 465/993 or without a port, else starttls
+  user?: string; // instead of the account's user
+  password?: string; // use ${VAR}
+  timeout?: string; // per command, default "30s"
+  ca?: string; // PEM file of the CA that signed the server certificate (private CA / self-signed); instead of the account's ca
+}
+
+export interface ImapServerConfig extends MailServerConfig {
+  idle?: boolean; // wait with IMAP IDLE when the server can (default true); else poll
+  every?: string; // poll interval without IDLE, default "1m", at least "10s"
+}
+
+/** A mail account: smtp for the email action, imap for mail triggers (or both). */
+export interface MailAccountConfig {
+  user?: string; // login for smtp and imap, usually the address
+  password?: string; // use ${VAR}
+  from?: string; // sender, "KNX <alerts@example.com>"; default user
+  ca?: string; // PEM file of a private CA for smtp and imap; certificates are always verified
+  smtp?: MailServerConfig;
+  imap?: ImapServerConfig;
+}
+
 /** The FRITZ!Box call monitor (TCP 1012; turn it on by dialing #96*5* from a phone on the box). */
 export interface CallMonitorConfig {
   host: string; // IP or hostname of the FRITZ!Box
@@ -1035,6 +1098,7 @@ export interface Config {
   holidays?: HolidaysConfig;
   ups?: Record<string, UpsConfig>;
   onvif?: Record<string, OnvifConfig>;
+  mail?: Record<string, MailAccountConfig>;
   callMonitor?: CallMonitorConfig;
   water?: WaterConfig;
   stocks?: StocksConfig;
@@ -1617,6 +1681,67 @@ export function validate(cfg: Config): Config {
       }
   }
 
+  const mailWith = (kind: "smtp" | "imap") => Object.entries(isMap(cfg.mail) ? cfg.mail : {}).filter(([, a]) => isMap(a) && isMap(a[kind])).map(([n]) => n);
+  if (cfg.mail !== undefined) {
+    if (!isMap(cfg.mail) || !Object.keys(cfg.mail).length)
+      errs.push('mail needs at least one account, like { home: { user: alerts@example.com, password: "${MAIL_PASSWORD}", smtp: { host: smtp.example.com } } }');
+    else
+      for (const [name, a] of Object.entries(cfg.mail)) {
+        const where = `mail.${name}`;
+        if (!isMap(a)) {
+          errs.push(`${where} must be a mapping with smtp and/or imap`);
+          continue;
+        }
+        if (a.ca !== undefined) {
+          const e = caFileError(a.ca);
+          if (e) errs.push(`${where}.ca ${e}`);
+        }
+        if (!isMap(a.smtp) && !isMap(a.imap)) errs.push(`${where} needs smtp (for the email action) and/or imap (for mail triggers), like smtp: { host: smtp.example.com }`);
+        if (a.user !== undefined && typeof a.user !== "string") errs.push(`${where}.user must be text`);
+        if (a.password !== undefined && typeof a.password !== "string") errs.push(`${where}.password must be text; use "\${VAR}"`);
+        if (a.from !== undefined && !(typeof a.from === "string" && parseAddress(a.from))) errs.push(`${where}.from must be an address like "KNX <alerts@example.com>"`);
+        if (isMap(a.smtp) && a.from === undefined && !(typeof a.user === "string" && parseAddress(a.user)))
+          errs.push(`${where}: smtp needs a sender: from, or a user that is an email address`);
+        for (const kind of ["smtp", "imap"] as const) {
+          if (a[kind] === undefined) continue;
+          const at = `${where}.${kind}`;
+          if (!isMap(a[kind])) {
+            errs.push(`${at} must be a mapping like { host: ${kind}.example.com }`);
+            continue;
+          }
+          const sv = a[kind] as unknown as ImapServerConfig;
+          if (!(typeof sv.host === "string" && /^(\[[0-9a-f:.]+\]|[^\s:/\[\]]+|[0-9a-f:]+)$/i.test(sv.host))) errs.push(`${at}.host must be an IP address or hostname (port separately)`);
+          if (sv.port !== undefined && !(Number.isInteger(sv.port) && sv.port >= 1 && sv.port <= 65535)) errs.push(`${at}.port must be a port number like ${kind === "smtp" ? "465 or 587" : "993"}`);
+          if (sv.tls !== undefined && !["implicit", "starttls", "none"].includes(sv.tls)) errs.push(`${at}.tls must be implicit, starttls or none`);
+          if (sv.user !== undefined && typeof sv.user !== "string") errs.push(`${at}.user must be text`);
+          if (sv.password !== undefined && typeof sv.password !== "string") errs.push(`${at}.password must be text; use "\${VAR}"`);
+          if (sv.timeout !== undefined && !((parseDuration(sv.timeout) ?? 0) >= 1000)) errs.push(`${at}.timeout must be a duration like "30s"`);
+          if (sv.ca !== undefined) {
+            const e = caFileError(sv.ca);
+            if (e) errs.push(`${at}.ca ${e}`);
+          }
+          const password = sv.password ?? a.password;
+          const user = sv.user ?? a.user;
+          if (password !== undefined && user === undefined) errs.push(`${at}: password without user`);
+          if (kind === "imap" && user === undefined) errs.push(`${at} needs a login: user and password`);
+          if (sv.tls === "none" && password !== undefined) errs.push(`${at}: tls none would send the password unencrypted; use implicit or starttls`);
+          if (kind === "imap") {
+            const im = sv;
+            if (im.idle !== undefined && typeof im.idle !== "boolean") errs.push(`${at}.idle must be true or false`);
+            if (im.every !== undefined && !((parseDuration(im.every) ?? 0) >= 10_000)) errs.push(`${at}.every must be a duration of at least 10s, like "1m"`);
+          }
+        }
+      }
+  }
+  /** The account a mail trigger / email action uses: its own, else the only one with that server. */
+  const mailAccount = (account: unknown, kind: "smtp" | "imap", what: string, where: string) => {
+    if (!cfg.mail) return void errs.push(`${where}: ${what} needs the top-level "mail" config`);
+    const ok = mailWith(kind);
+    if (account !== undefined) {
+      if (typeof account !== "string" || !(account in (cfg.mail as object))) errs.push(`${where}: unknown mail account "${account}" (not in mail)`);
+      else if (!ok.includes(account)) errs.push(`${where}: mail account "${account}" has no ${kind} section`);
+    } else if (ok.length !== 1) errs.push(`${where}: ${what} needs "account": ${ok.length ? `one of ${ok.join(", ")}` : `no mail account has ${kind}`}`);
+  };
   if (cfg.callMonitor !== undefined) {
     const c = cfg.callMonitor;
     if (!isMap(c)) errs.push("callMonitor must be a mapping like { host: 192.168.178.1 }");
@@ -1923,6 +2048,21 @@ export function validate(cfg: Config): Config {
     if (a.action === "webhook") {
       if (!/^https?:\/\//.test(a.url ?? "")) errs.push(`${where}: webhook url must start with http:// or https://`);
       if (a.timeout !== undefined && !parseDuration(a.timeout)) errs.push(`${where}: webhook timeout must be a duration like "10s"`);
+    }
+    if (a.action === "email") {
+      mailAccount(a.account, "smtp", "email action", where);
+      const to = Array.isArray(a.to) ? a.to : [a.to];
+      if (!to.length || !to.every((t) => typeof t === "string" && t.trim())) errs.push(`${where}: email needs "to", an address or a list of them`);
+      else
+        for (const t of to)
+          if (!isPlaceholder(t))
+            try {
+              recipients(t);
+            } catch {
+              errs.push(`${where}: email to "${t}" is not an address like a@example.com or "Name <a@example.com>"`);
+            }
+      if (typeof a.subject !== "string" || !a.subject.trim()) errs.push(`${where}: email needs "subject"`);
+      if (a.body !== undefined && typeof a.body !== "string") errs.push(`${where}: email body must be text (use | for several lines)`);
     }
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
@@ -2435,6 +2575,18 @@ export function validate(cfg: Config): Config {
       if (w.topic !== undefined && !(typeof w.topic === "string" && w.topic.trim())) errs.push(`${where}: onvif topic must be text in the topic, like "PeopleDetect"`);
       if (w.source !== undefined && !(typeof w.source === "string" || typeof w.source === "number")) errs.push(`${where}: onvif source must be a source value, like "000"; quote it`);
       if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: onvif event must be start or end`);
+    }
+    if (r.when?.type === "mail") {
+      const w = r.when;
+      mailAccount(w.account, "imap", "mail trigger", where);
+      if (w.mailbox !== undefined && !(typeof w.mailbox === "string" && w.mailbox.trim())) errs.push(`${where}: mail mailbox must be a folder name like INBOX`);
+      for (const k of ["from", "subject", "body"] as const) {
+        const e = w[k] === undefined ? undefined : patternError(w[k]);
+        if (e) errs.push(`${where}: mail ${k} ${e}`);
+      }
+      if (w.markSeen !== undefined && typeof w.markSeen !== "boolean") errs.push(`${where}: mail markSeen must be true or false`);
+      if (w.moveTo !== undefined && !(typeof w.moveTo === "string" && w.moveTo.trim())) errs.push(`${where}: mail moveTo must be a folder name like "Archive"`);
+      if (w.moveTo !== undefined && w.moveTo === (w.mailbox ?? "INBOX")) errs.push(`${where}: mail moveTo is the watched mailbox itself`);
     }
     if (r.when?.type === "rss") {
       const w = r.when;

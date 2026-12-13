@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"updates":{"ref":"UpdatesConfig"},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"interfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"updates":{"ref":"UpdatesConfig"},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -298,6 +298,44 @@ export const DEFS: Record<string, KeyNode> = {
    "path": null
   }
  },
+ "MailAccountConfig": {
+  "keys": {
+   "user": null,
+   "password": null,
+   "from": null,
+   "ca": null,
+   "smtp": {
+    "ref": "MailServerConfig"
+   },
+   "imap": {
+    "ref": "ImapServerConfig"
+   }
+  }
+ },
+ "MailServerConfig": {
+  "keys": {
+   "host": null,
+   "port": null,
+   "tls": null,
+   "user": null,
+   "password": null,
+   "timeout": null,
+   "ca": null
+  }
+ },
+ "ImapServerConfig": {
+  "keys": {
+   "idle": null,
+   "every": null,
+   "host": null,
+   "port": null,
+   "tls": null,
+   "user": null,
+   "password": null,
+   "timeout": null,
+   "ca": null
+  }
+ },
  "CallMonitorConfig": {
   "keys": {
    "host": null,
@@ -489,6 +527,9 @@ export const DEFS: Record<string, KeyNode> = {
    "appliance": {
     "ref": "ApplianceTrigger"
    },
+   "mail": {
+    "ref": "MailTrigger"
+   },
    "onvif": {
     "ref": "OnvifTrigger"
    },
@@ -637,6 +678,18 @@ export const DEFS: Record<string, KeyNode> = {
    "type": null,
    "appliance": null,
    "event": null
+  }
+ },
+ "MailTrigger": {
+  "keys": {
+   "type": null,
+   "account": null,
+   "mailbox": null,
+   "from": null,
+   "subject": null,
+   "body": null,
+   "markSeen": null,
+   "moveTo": null
   }
  },
  "OnvifTrigger": {
@@ -1418,6 +1471,9 @@ export const DEFS: Record<string, KeyNode> = {
      "value": null
     }
    },
+   "email": {
+    "ref": "EmailAction"
+   },
    "wled": {
     "ref": "WledAction"
    },
@@ -1450,6 +1506,17 @@ export const DEFS: Record<string, KeyNode> = {
      "ref": "Action"
     }
    }
+  }
+ },
+ "EmailAction": {
+  "keys": {
+   "action": null,
+   "account": null,
+   "to": {
+    "items": null
+   },
+   "subject": null,
+   "body": null
   }
  },
  "WledAction": {

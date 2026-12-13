@@ -24,6 +24,8 @@ import { StockFeed } from "../feeds/stocks";
 import { RssFeed } from "../feeds/rss";
 import { DepartureFeed } from "../feeds/departures";
 import { OnvifFeed } from "../integrations/onvif";
+import { MailFeed } from "../integrations/imap";
+import { sendMail } from "../integrations/smtp";
 import { CallMonitor } from "../integrations/callmonitor";
 import { OwnTracks } from "../integrations/owntracks";
 import type { Variables } from "./variables";
@@ -58,6 +60,7 @@ export interface Runtime {
   rss?: RssFeed;
   departures?: DepartureFeed;
   onvif?: OnvifFeed;
+  mail?: MailFeed;
   callMonitor?: CallMonitor;
   powerLimit?: PowerLimit;
   /** Learned usual values for anomaly rules (relearned daily from the history): kept across reloads. */
@@ -216,6 +219,9 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
 
   const onvif = keepOrMake(prev?.onvif, !!cfg.onvif, same("onvif"), () => new OnvifFeed(cfg.onvif!, (ev) => void shared.current().onOnvif(ev)));
 
+  // one connection per watched account + mailbox: kept while accounts and watched mailboxes stay the same
+  const mailFeed = cfg.mail ? new MailFeed(cfg.mail, cfg.rules, (m) => shared.current().onMail(m)) : undefined;
+  const mail = keepOrMake(prev?.mail, !!mailFeed?.watches.length, prev?.mail?.key === mailFeed?.key, () => mailFeed!);
   const callMonitor = keepOrMake(prev?.callMonitor, !!cfg.callMonitor, same("callMonitor"), () => new CallMonitor(cfg.callMonitor!, (ev) => void shared.current().onCall(ev)));
 
   const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));

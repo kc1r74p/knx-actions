@@ -158,6 +158,19 @@ export interface OnvifEvent {
   data: Record<string, string>;
 }
 
+/** A mail trigger fired: a new message in a watched mailbox. */
+export interface MailEvent {
+  kind: "mail";
+  account: string;
+  mailbox: string;
+  uid: number;
+  from: string; // "Name <address>" or the address
+  address: string;
+  subject: string;
+  date: string; // ISO
+  text: string; // snippet of the decoded text, at most 500 characters
+}
+
 /** A call trigger fired: a FRITZ!Box call monitor event. */
 export interface CallEvent {
   kind: "call";
@@ -237,6 +250,6 @@ export interface AnomalyEvent {
   days: number; // days learned for this hour
 }
 
-export type TriggerEvent = (AnomalyEvent | ApplianceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | ZoneEvent | CallEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (AnomalyEvent | ApplianceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | MailEvent | ZoneEvent | CallEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

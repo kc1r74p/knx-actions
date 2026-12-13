@@ -110,6 +110,14 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   (`local()`). Edges per topic+source (`messageState()`); `Initialized` = baseline on the first subscription, compared
   after a reconnect; stateless events start each time. `DETECTS`/`onvifMatches()` → `RuleEngine.onOnvif()`. Hand-written
   SOAP; tests run against a fake device (`onvif.test.ts`).
+- Mail (top-level `mail`: accounts with `smtp` and/or `imap`): `src/integrations/mail.ts` (socket `Reader` with
+  lines/literals + timeouts, `openSocket`/`startTls`, MIME: encoded words, QP, base64, charsets, `bodyText()`),
+  `smtp.ts` (`email` action via `ctx.sendMail`: EHLO with address literal, STARTTLS, AUTH PLAIN/LOGIN, dot-stuffing,
+  `buildMessage()`), `imap.ts` (`MailFeed`: one connection per account+mailbox from enabled rules, kept on reload by
+  `key`; baseline = UIDNEXT-1, IDLE re-sent every 10 min or NOOP polling, BODY.PEEK so mail stays unread).
+  `RuleEngine.onMail()` returns at once what fired rules want (`markSeen`/`moveTo`, nothing in a dry run) + `done`.
+  Filters: `textPattern()` in `operators/match.ts` (substring or `/regex/`). Tests use fake servers on port 0;
+  TLS paths aren't in the tests (no private key in the repo; Bun has no server-side STARTTLS).
 - `src/core/updates.ts` – `UpdateCheck`: daily GET of the repo's `tags.atom` (parsed with `feeds/rss.ts`), newest semver vs
   `APP_VERSION` → `/status.release` (not `update`: a dict method in Jinja/HA templates), gauge `update_available`. Owned by
   index.ts; `updates` is a restart field. Dev builds don't check.
