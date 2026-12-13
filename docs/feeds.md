@@ -35,7 +35,7 @@ rules:
   - name: Vacation starts -> heating to away mode
     when: { type: calendar, calendar: family, match: vacation }
     then:
-      - { action: write, ga: 2/0/1, value: 3 }                    # HVAC mode: building protection
+      - { action: write, ga: 2/0/1, value: 4 }                    # HVAC mode (DPT 20.102): 4 = building protection (3 = economy)
 
   - name: Wake-up light on workdays only
     when: { type: schedule, at: "06:30" }
