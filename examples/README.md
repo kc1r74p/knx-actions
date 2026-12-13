@@ -42,6 +42,7 @@ if one stops being valid.
 | [19-speech-announcements.yaml](19-speech-announcements.yaml) | the house talks: Sonos, MQTT and HTTP speakers, washer done, doorbell, garage door, water leak, quiet hours; local Piper engine |
 | [20-voice-assistants.yaml](20-voice-assistants.yaml) | lights, blinds, sensors and scenes as devices in Home Assistant, Alexa, Google Home and Apple Home (`entities`) |
 | [21-voice-shortcuts-and-webhooks.yaml](21-voice-shortcuts-and-webhooks.yaml) | Siri Shortcuts, Alexa through fauxmo, Google through IFTTT, announcements on assistant speakers |
+| [22-floor-heating.yaml](22-floor-heating.yaml) | hydronic floor heating: HVAC mode on away / vacation / open window / workdays, summer lockout, frost, PV and cheap-hour boost, watchdogs |
 
 Reference for every field: [docs/](../docs/) (triggers, conditions, actions, integrations, feeds, monitors).
 More snippets for specific devices (heat pumps, intercoms, Sonos, ...): [docs/recipes.md](../docs/recipes.md).

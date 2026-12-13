@@ -1,0 +1,239 @@
+# Hydronic floor heating: room thermostats drive a heating actuator (6-12 channels, thermal valves). knx-actions sits on top.
+#
+# The thermostats keep doing the control (they read the room, the actuator opens the valves). These rules only change the
+# thermostats' HVAC mode, or the central enable, when something happens in the house: away, vacation, an open window, a holiday,
+# summer, PV surplus, cheap electricity. Copy the rules you want into the "rules:" list of config/config.yaml (plus their group addresses).
+# Check it: bun run check examples/22-floor-heating.yaml --allow-missing-env
+#
+# HVAC mode (DPT 20.102):  0 = Auto (the thermostat's own schedule)  1 = Comfort  2 = Standby  3 = Economy  4 = Building protection (frost).
+# Heating enable (DPT 1.003): true = enabled, false = disabled. Your thermostat's objects may be named or typed differently:
+# check its application manual and change the DPTs below. A central "all rooms" HVAC mode object (one GA that every thermostat listens
+# to) is the usual way; per-room GAs are for exceptions like a window.
+#
+# FLOOR HEATING IS SLOW. A screed floor needs hours to warm and to cool. So: no setbacks of a few degrees for a few hours (they
+# save nothing and the room is cold again), start heating 2-3 hours before you want it warm, keep changes few (cooldown), and don't
+# chase short signals (for:). Valve protection (the monthly purge against stuck valves) belongs in the actuator's own settings.
+#
+# SAFETY: frost protection must stay. Never leave the heating disabled when it freezes (the frost rule below turns it back on), and keep
+# the hardware limits (the thermostat's floor temperature limit, the manifold's high-limit thermostat, the boiler / heat pump's own
+# protections). knx-actions is convenience, not a safety device.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+weather: {}                                             # forecast: tomorrow.tempMin (frost), today.pv
+
+holidays: { country: DE, region: DE-BY }                # public holidays: "workday" rules below
+
+history:                                                # the summer lockout uses the average outdoor temperature of the last days
+  record:
+    - { ga: Outdoor temperature }
+  retention: 30d
+
+prices:                                                 # cheap hours (a heat pump or district heating on a dynamic tariff)
+  source: energy-charts
+  zone: DE-LU
+
+presence:
+  people:
+    anna: ["aa:bb:cc:dd:ee:01"]                         # phone
+    ben:  ["aa:bb:cc:dd:ee:03"]
+
+variables:
+  mode: { values: [home, away, vacation, sleep], default: home }
+  season: { values: [heating, summer], default: heating }   # the summer lockout (the enable object can't be read back after a restart)
+
+groupAddresses:
+  # central objects (all thermostats listen to them)
+  2/2/0:  { name: All rooms HVAC mode,          dpt: "20.102" }
+  2/2/9:  { name: Heating enable (central),     dpt: "1.003" }
+  # per room: HVAC mode in, room temperature and window contact out
+  2/2/1:  { name: Living room HVAC mode,        dpt: "20.102" }
+  2/2/2:  { name: Bedroom HVAC mode,            dpt: "20.102" }
+  2/2/4:  { name: Bathroom HVAC mode,           dpt: "20.102" }
+  2/2/21: { name: Living room temperature,      dpt: "9.001" }
+  2/2/22: { name: Bedroom temperature,          dpt: "9.001" }
+  2/2/24: { name: Bathroom temperature,         dpt: "9.001" }
+  2/2/34: { name: Bathroom floor temperature,   dpt: "9.001" }   # the thermostat's floor sensor
+  2/3/2:  { name: Bedroom window,               dpt: "1.019" }   # true = open
+  2/3/4:  { name: Bathroom window,              dpt: "1.019" }
+  # heating actuator: its fault object (short circuit / valve fault), if it has one
+  2/2/50: { name: Heating actuator fault,       dpt: "1.001" }
+  2/1/9:  { name: Outdoor temperature,          dpt: "9.001" }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+  meter: &meter { host: 192.168.1.72, unit: 240 }       # SunSpec meter: + import, - export
+
+rules:
+
+  # --- 1. House mode: away, vacation, back home ----------------------------------------------------------
+
+  - name: Everyone left - mode away
+    when: { type: schedule, every: 5m }
+    if: { away: [anna, ben], variable: { mode: home } }
+    then:
+      - { action: set, variable: mode, value: away }
+
+  - name: Someone came home - mode home
+    when: { type: schedule, every: 1m }
+    if: { home: [anna, ben], variable: { mode: away } }
+    then:
+      - { action: set, variable: mode, value: home }
+
+  - name: Away for 3 hours - economy mode in all rooms        # floor heating cools slowly: short trips change nothing
+    # (a mode set by another rule or a shortcut, not by "Everyone left", counts as 3 hours already)
+    when: { type: schedule, every: 15m }
+    if:
+      variable: { mode: away }
+      not: { fired: { rule: Everyone left - mode away, within: 3h } }
+    cooldown: 6h
+    then:
+      - { action: write, ga: 2/2/0, value: 3 }
+
+  - name: Vacation - building protection (frost only)
+    when: { type: variable, name: mode, value: vacation }
+    then:
+      - { action: write, ga: 2/2/0, value: 4 }
+
+  - name: Back home or mode home - the thermostats' own schedule again
+    when: { type: variable, name: mode, value: home }
+    then:
+      - { action: write, ga: 2/2/0, value: 0 }
+
+  # --- 2. Open window: that room only ---------------------------------------------------------------------
+
+  - name: Bedroom window open for 3 minutes - building protection
+    when: { type: telegram, ga: 2/3/2, value: true, for: 3m }
+    then:
+      - { action: write, ga: 2/2/2, value: 4 }
+
+  - name: Bedroom window closed - the thermostat's own schedule
+    when: { type: telegram, ga: 2/3/2, value: false }
+    if: { variable: { mode: home } }                      # not while away or on vacation: those modes stay
+    then:
+      - { action: write, ga: 2/2/2, value: 0 }
+
+  - name: Bathroom window open for 3 minutes - building protection
+    when: { type: telegram, ga: 2/3/4, value: true, for: 3m }
+    then:
+      - { action: write, ga: 2/2/4, value: 4 }
+
+  - name: Bathroom window closed - the thermostat's own schedule
+    when: { type: telegram, ga: 2/3/4, value: false }
+    if: { variable: { mode: home } }
+    then:
+      - { action: write, ga: 2/2/4, value: 0 }
+
+  # --- 3. Workdays and holidays: warm bathroom floor before the alarm ---------------------------------------
+
+  - name: Workday - bathroom floor warm at 05:00
+    when: { type: schedule, at: "05:00" }                 # a floor needs 2-3 hours: start early, not at the alarm
+    if: { days: [mon, tue, wed, thu, fri], holiday: false, variable: { mode: home } }
+    then:
+      - { action: write, ga: 2/2/4, value: 1 }
+
+  - name: Workday - bathroom back to its schedule at 08:30
+    when: { type: schedule, at: "08:30" }
+    if: { days: [mon, tue, wed, thu, fri], holiday: false, variable: { mode: home } }
+    then:
+      - { action: write, ga: 2/2/4, value: 0 }
+
+  # --- 4. Pre-heat before arriving (needs OwnTracks: docs/monitors.md) -----------------------------------------
+  # A floor needs hours: tell it when someone is on the way home from far away.
+  #
+  # presence:
+  #   owntracks: { users: { anna: anna }, zones: { home: { radius: 150 } } }
+  # - name: Anna is 30 km away and coming - comfort mode
+  #   when: { type: zone, person: anna, distance: { below: 30000 } }
+  #   if: { variable: { mode: away } }
+  #   then:
+  #     - { action: set, variable: mode, value: home }
+
+  # --- 5. Summer lockout and the frost rule ------------------------------------------------------------------
+
+  - name: Warm for two days - heating off (summer lockout)
+    when: { type: schedule, at: "15:00" }
+    if: { history: [{ ga: Outdoor temperature, window: 48h, stat: avg, above: 18 }] }
+    cooldown: 12h
+    then:
+      - { action: write, ga: 2/2/9, value: false }
+      - { action: set, variable: season, value: summer }
+      - { action: log, message: "average outdoor temperature above 18 degrees for 48 h: floor heating disabled" }
+
+  - name: Cooler again - heating on
+    when: { type: schedule, at: "15:05" }
+    if: { history: [{ ga: Outdoor temperature, window: 24h, stat: avg, below: 14 }] }
+    cooldown: 12h
+    then:
+      - { action: write, ga: 2/2/9, value: true }
+      - { action: set, variable: season, value: heating }
+
+  - name: Frost tomorrow - heating on whatever the season
+    when: { type: schedule, at: "18:00" }
+    if: { weather: [{ field: tomorrow.tempMin, below: 2 }] }
+    then:
+      - { action: write, ga: 2/2/9, value: true }
+      - { action: set, variable: season, value: heating }
+      - { action: webhook, url: *ntfy, body: "Frost expected, floor heating enabled again" }
+
+  # --- 6. PV surplus and cheap electricity: heat the floor like a battery ------------------------------------
+  # Only if the heat comes from a heat pump (or electricity): the extra heat is stored in the screed. Comfort mode,
+  # not a new setpoint: no thermostat memory is written. A cooldown keeps it from flipping, and a safety net ends it.
+
+  - name: PV surplus for 15 minutes - comfort mode for 3 hours
+    when: { type: modbus, <<: *meter, sunspec: meter.W, every: 30s, below: -1500, for: 15m }
+    if: { variable: { mode: home, season: heating } }
+    cooldown: 6h
+    then:
+      - { action: write, ga: 2/2/0, value: 1 }
+      - { action: delay, for: 3h }
+      - { action: write, ga: 2/2/0, value: 0 }
+
+  - name: Cheapest 3 hours of the night - comfort mode
+    when: { type: price, cheapest: 3h, within: ["22:00", "06:00"] }
+    if: { variable: { mode: home, season: heating } }
+    then:
+      - { action: write, ga: 2/2/0, value: 1 }
+
+  - name: Cheap block over - the thermostats' own schedule
+    when: { type: price, cheapest: 3h, within: ["22:00", "06:00"], event: end }
+    if: { variable: { mode: home } }
+    then:
+      - { action: write, ga: 2/2/0, value: 0 }
+
+  - name: Safety net at 21:00 - a lost boost end (restart) can't leave comfort mode on
+    when: { type: schedule, at: "21:00" }                 # before the cheap-night window starts at 22:00
+    if: { variable: { mode: home } }
+    then:
+      - { action: write, ga: 2/2/0, value: 0 }
+
+  # --- 7. Watchdogs ---------------------------------------------------------------------------------------------
+
+  - name: Living room thermostat silent for 3 hours           # needs cyclic sending of the temperature in ETS
+    when: { type: silent, ga: 2/2/21, after: 3h }
+    then:
+      - { action: webhook, url: *ntfy, body: "Living room thermostat: nothing for {{silentFor}}" }
+
+  - name: Living room below 17 degrees for 3 hours while someone is home
+    when: { type: telegram, ga: 2/2/21, below: 17, for: 3h }
+    if: { variable: { mode: home, season: heating } }
+    cooldown: 12h
+    then:
+      - { action: webhook, url: *ntfy, body: "Living room is at {{value}} degrees: heating, valve or actuator?" }
+
+  - name: Heating actuator fault - push                       # short circuit or valve fault (if your actuator reports it)
+    when: { type: telegram, ga: 2/2/50, value: true }
+    cooldown: 6h
+    then:
+      - { action: webhook, url: *ntfy, body: "Heating actuator reports a fault" }
+
+  - name: Bathroom floor above 33 degrees - push and economy mode   # the thermostat's own floor limit comes first
+    when: { type: telegram, ga: 2/2/34, above: 33, for: 5m }
+    cooldown: 2h
+    then:
+      - { action: write, ga: 2/2/4, value: 3 }
+      - { action: webhook, url: *ntfy, body: "Bathroom floor at {{value}} degrees, mode economy" }

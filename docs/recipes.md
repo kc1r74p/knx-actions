@@ -8,6 +8,7 @@
 - [Recipes: Sonos](#recipes-sonos)
 - [Recipes: air conditioning](#recipes-air-conditioning)
 - [Recipes: voice assistants (Alexa, Google Home, Apple)](#recipes-voice-assistants-alexa-google-home-apple)
+- [Recipes: floor heating](#recipes-floor-heating)
 
 ## Recipes: heat pumps and PV
 
@@ -817,3 +818,53 @@ speech:
 
 The service and entity names here are examples: take yours from HA (*Developer tools → Actions*). The Alexa one needs the community "Alexa Media Player"
 add-on, which is unofficial and has broken before. Announcements on these speakers don't return the music to where it was: that is up to HA.
+
+## Recipes: floor heating
+
+Hydronic floor heating on KNX: a room thermostat per room, and a **heating actuator** (6-12 channels) that opens the thermal
+valves. The thermostat measures, decides and sends its controller value to the actuator. **Keep it that way.** knx-actions does not
+replace the control loop: it changes the thermostats' *mode* (and the central *enable*) when something happens in the house.
+
+[`examples/22-floor-heating.yaml`](../examples/22-floor-heating.yaml) has the rules: away and vacation, an open window, workdays and holidays,
+the summer lockout, frost, PV surplus and cheap electricity, and watchdogs.
+
+### The objects
+
+Names and data point types differ per thermostat brand: take them from its application manual. Common ones:
+
+| Object | DPT | Use |
+| --- | --- | --- |
+| HVAC mode | 20.102 | `0` Auto (the thermostat's own schedule), `1` Comfort, `2` Standby, `3` Economy, `4` Building protection (frost only) |
+| Heating enable / disable | 1.003 | `true` enabled, `false` disabled. Often central (all thermostats listen to one GA) |
+| Mode switches | 1.001 | Some thermostats have separate comfort / standby / economy / protection switches instead of 20.102 |
+| Setpoint (comfort, base) | 9.001 | Writing it repeatedly can wear the thermostat's memory on some models: prefer a mode change |
+| Setpoint shift | 6.010 or 9.002 | Depends on the model |
+| Room temperature, floor temperature | 9.001 | In: triggers and watchdogs |
+| Window contact | 1.019 | In: open window |
+| Actuator fault, valve error | 1.001 | In: short circuit, valve fault (if your actuator reports it) |
+
+A **central "all rooms" HVAC mode GA** that every thermostat listens to is the common way: one `write` changes the whole house.
+Per-room GAs are for exceptions (a window, a bathroom that warms up before the alarm).
+
+### What to automate, and what not
+
+- **Away and vacation:** economy after a few hours away (not at once), building protection on vacation, the thermostats' `Auto` when you are back.
+- **Open window:** that room to building protection after a few minutes, back to `Auto` when closed (only in house mode "home": don't undo an away or vacation mode).
+- **Workdays and holidays:** warm the bathroom floor before the alarm on workdays (`if.holiday: false`), not on holidays or weekends.
+- **Summer lockout:** disable heating (central enable) when the outdoor temperature average of two days is above about 18 °C, enable it again below 14 °C
+  (a gap, so it doesn't flip). Needs `history` on the outdoor temperature. **Always a frost rule next to it**, so a cold night in May turns heating back on.
+- **PV surplus and cheap hours** (heat pump or electricity): a mode change to Comfort for a while stores heat in the screed, like a battery.
+  No setpoint is written, a `cooldown` keeps it from flipping, and a safety net ends it if a restart dropped the waiting `delay`.
+- **Watchdogs:** a thermostat that stopped sending, a room that stays cold for hours, an actuator fault, a floor sensor above its limit.
+- **Don't** automate setbacks of a few degrees for a few hours: a screed floor needs hours to warm and cool, so they save nothing and the room is
+  cold when you need it. Use the thermostat's own night schedule, and the rules above for the exceptions.
+- **Valve protection** (the monthly purge against stuck valves) is a setting of the actuator: use that, not a rule.
+
+### Safety
+
+- **Frost protection must stay.** The summer lockout always comes with the frost rule; building protection is the lowest mode, not "off".
+- Keep the hardware limits: the thermostat's floor temperature limit, the manifold's high-limit thermostat, the heat source's own protection.
+  knx-actions is convenience, not a safety device.
+- A boost needs a stable signal (`for`), a `cooldown`, and an end (a `delay` plus a daily safety net, because a restart drops a waiting `delay`).
+- **Electric floor heating** (mats switched or PWM-controlled by an actuator) is a different thing: it draws kilowatts per room. Read
+  [Safety with heavy loads](#safety-with-heavy-loads), stagger the rooms, and don't use the PV-battery trick without limits.
