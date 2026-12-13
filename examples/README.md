@@ -38,6 +38,7 @@ if one stops being valid.
 | [15-watchdogs-and-diagnostics.yaml](15-watchdogs-and-diagnostics.yaml) | silent sensors, bus overload, internet down, unusual power draw |
 | [16-location-and-arrival.yaml](16-location-and-arrival.yaml) | OwnTracks zones, arriving home, distance from home |
 | [17-feeds-and-fun.yaml](17-feeds-and-fun.yaml) | public transport delays, RSS, river level, stocks, drones and aircraft |
+| [18-air-conditioning.yaml](18-air-conditioning.yaml) | cooling: thermostat, PV surplus, pre-cooling, prices, open window, away, night; Tasmota IR or KNX gateway; compressor safety |
 
 Reference for every field: [docs/](../docs/) (triggers, conditions, actions, integrations, feeds, monitors).
 More snippets for specific devices (heat pumps, intercoms, Sonos, ...): [docs/recipes.md](../docs/recipes.md).

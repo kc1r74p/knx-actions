@@ -144,7 +144,7 @@ Details and options: [cli/README.md](cli/README.md).
 | [Feeds](docs/feeds.md) | calendars, prices, weather, warnings, lightning, earthquakes, water, stocks, departures, RSS, space, aircraft |
 | [Monitors](docs/monitors.md) | presence, OwnTracks, grid, UPS, power limit, appliances, reachability |
 | [Examples](examples/README.md) | copy-paste configs per feature: lights, blinds, PV, prices, presence, outages, wallbox, notifications, ... |
-| [Recipes](docs/recipes.md) | heat pumps and PV, wallboxes, Shelly/Zigbee2MQTT/Tasmota, intercoms, push messages, Sonos |
+| [Recipes](docs/recipes.md) | heat pumps and PV, wallboxes, Shelly/Zigbee2MQTT/Tasmota, intercoms, push messages, Sonos, air conditioning |
 | [Operations](docs/operations.md) | dry run and trace, MCP, reload, HTTP, env, deploy, security, networking, caveats, maintenance, dev |
 
 In detail:
@@ -220,6 +220,7 @@ In detail:
 - [Shelly, Zigbee2MQTT, Tasmota](docs/recipes.md#recipes-shelly-zigbee2mqtt-tasmota)
 - [Push and chat messages](docs/recipes.md#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp (ntfy, Pushover, Telegram, Gotify also via [notify](docs/integrations.md#push-messages-and-acknowledgment))
 - [Sonos](docs/recipes.md#recipes-sonos): volume, play and pause over the local network
+- [Air conditioning](docs/recipes.md#recipes-air-conditioning): KNX/Modbus gateways, Tasmota IR dongle, compressor safety
 
 **KNX**
 

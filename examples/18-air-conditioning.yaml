@@ -1,0 +1,211 @@
+# Air conditioning (cooling): simple thermostat, PV surplus, pre-cooling, cheap prices, open window, away, night.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/18-air-conditioning.yaml --allow-missing-env
+#
+# HOW THE AC IS REACHED (pick one, the rules stay the same, only the "then:" action changes):
+#
+#   A. IR dongle with Tasmota (ESP32/ESP8266 + IR LED near the AC unit, ~5-10 EUR, local, via MQTT).
+#      Tasmota's IRHVAC command knows 100+ AC makes. Used below. One-way: the AC can't report back, so the
+#      rules keep the intended state in the variable "ac" and send the WHOLE state every time (IR frames carry
+#      power, mode, temperature and fan together). Find your Vendor/Model: Tasmota console -> IRHVAC / IRsend docs.
+#      ESPHome "climate_ir" works the same way over MQTT with its own topics.
+#
+#   B. KNX HVAC gateway (Intesis, MDT, Zennio, ...): plain group addresses, see the commented rule "same, via a KNX gateway"
+#      at the end. Objects and DPTs differ per gateway: use the ones from its manual.
+#
+# SAFETY: knx-actions does not protect the compressor. Cooling units need minimum run and pause times, and changing
+# the setpoint or mode again and again can damage them or trip fuses. For every AC rule:
+#   - wait for a stable signal (for:) and keep a gap between on and off thresholds (hysteresis);
+#   - keep a cooldown of at least 10 minutes on every rule that switches the unit on or off (compressor pause);
+#   - never flip state more often than every few minutes, and don't send a new setpoint on every temperature change;
+#   - always have an off rule and a maximum runtime; the AC's own protection (and its remote) stays the authority;
+#   - stay within your circuit's allowed power; split systems often need a dedicated fuse.
+# Cooling with open windows wastes energy and can cause condensation: the window rule below turns the unit off.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt:
+  url: mqtt://localhost:1883
+  username: knx
+  password: "${MQTT_PASSWORD}"
+
+weather: { pv: { kwp: 9.8 } }                           # forecast: today.tempMax, humidity, ...
+prices:
+  source: energy-charts
+  zone: DE-LU
+
+presence:
+  people:
+    anna: ["aa:bb:cc:dd:ee:01"]                         # phone
+    ben:  ["aa:bb:cc:dd:ee:03"]
+
+variables:
+  ac:                                                   # what the rules last sent (IR has no feedback); saved across restarts
+    values: [off, cool, dry, eco, sleep]
+    default: off
+  mode: { values: [home, away, vacation], default: home }
+
+groupAddresses:
+  2/1/1:  { name: Living room temperature, dpt: "9.001" }
+  2/3/2:  { name: Living room window contact, dpt: "1.019" }   # true = open
+  2/4/1:  { name: AC power (gateway),      dpt: "1.001" }      # only for variant B
+  2/4/2:  { name: AC setpoint (gateway),   dpt: "9.001" }
+  2/4/3:  { name: AC mode (gateway),       dpt: "20.105" }     # 3 = cool in the standard table; many gateways differ
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+  meter: &meter { host: 192.168.1.72, unit: 240 }       # SunSpec meter: + import, - export
+  # Tasmota IR bridge in the living room: topic cmnd/<its topic>/IRHVAC takes a JSON state. Vendor/Model: your AC.
+  ir: &ir { topic: cmnd/ir-living/IRHVAC }
+  # Reusable states. Send the whole state every time.
+  cool24: &cool24 { Vendor: DAIKIN, Model: 1, Power: "On", Mode: Cool, Temp: 24, FanSpeed: Auto, SwingV: Auto }
+  cool26: &cool26 { Vendor: DAIKIN, Model: 1, Power: "On", Mode: Cool, Temp: 26, FanSpeed: Auto, SwingV: Auto }
+  eco28:  &eco28  { Vendor: DAIKIN, Model: 1, Power: "On", Mode: Cool, Temp: 28, FanSpeed: Low, Econo: "On" }
+  dry:    &dry    { Vendor: DAIKIN, Model: 1, Power: "On", Mode: Dry, Temp: 24, FanSpeed: Auto }
+  sleep:  &sleep  { Vendor: DAIKIN, Model: 1, Power: "On", Mode: Cool, Temp: 26, FanSpeed: Min, Quiet: "On" }
+  off:    &off    { Vendor: DAIKIN, Model: 1, Power: "Off", Mode: Cool, Temp: 24, FanSpeed: Auto }
+
+rules:
+
+  # --- 1. Simple thermostat from a room sensor, with hysteresis -----------------------------------
+
+  - name: AC - living room above 26 for 5 minutes - cool
+    when: { type: telegram, ga: 2/1/1, above: 26, for: 5m }
+    if:
+      variable: { ac: off }                             # not already running
+      state: [{ ga: 2/3/2, value: false }]              # window closed
+    cooldown: 15m                                       # compressor pause: no new start within 15 minutes
+    then:
+      - { action: mqtt, <<: *ir, payload: *cool24 }
+      - { action: set, variable: ac, value: cool }
+
+  - name: AC - living room below 24.5 for 10 minutes - off     # 1.5 degrees below the on threshold: no short cycling
+    when: { type: telegram, ga: 2/1/1, below: 24.5, for: 10m }
+    if: { variable: { ac: cool } }
+    cooldown: 15m
+    then:
+      - { action: mqtt, <<: *ir, payload: *off }
+      - { action: set, variable: ac, value: off }
+
+  - name: AC - maximum runtime 6 hours
+    when: { type: variable, name: ac, value: cool }
+    then:
+      - { action: delay, for: 6h }                      # starting to cool again restarts the wait (rule mode: restart)
+      - { action: mqtt, <<: *ir, payload: *off }        # if it was switched off earlier, this sends a harmless extra "off"
+      - { action: set, variable: ac, value: off }
+      - { action: webhook, url: *ntfy, body: "AC maximum runtime (6 h) reached, switched off" }
+
+  # --- 2. IR has no feedback: send the intended state again every hour ----------------------------
+
+  - name: AC - repeat the intended state (somebody used the remote, or a frame was lost)
+    when: { type: schedule, every: 1h }
+    if: { variable: { ac: cool } }
+    then:
+      - { action: mqtt, <<: *ir, payload: *cool24 }
+
+  # --- 3. Solar: cool with the PV surplus ---------------------------------------------------------
+
+  - name: AC - PV surplus - cool a little colder (24 instead of 26)
+    when: { type: modbus, <<: *meter, sunspec: meter.W, every: 30s, below: -1500, for: 10m }   # exporting more than 1.5 kW
+    if: { variable: { ac: cool }, state: [{ ga: 2/3/2, value: false }] }
+    cooldown: 20m
+    then:
+      - { action: mqtt, <<: *ir, payload: *cool24 }
+
+  - name: AC - no surplus - back to 26
+    when: { type: modbus, <<: *meter, sunspec: meter.W, every: 30s, above: 200, for: 10m }     # importing again
+    if: { variable: { ac: cool } }
+    cooldown: 20m
+    then:
+      - { action: mqtt, <<: *ir, payload: *cool26 }
+
+  # --- 4. Weather: pre-cool before a hot afternoon -----------------------------------------------
+
+  - name: AC - hot day forecast - pre-cool in the late morning
+    when: { type: schedule, at: "11:00" }
+    if:
+      weather: [{ field: today.tempMax, above: 30 }]
+      variable: { ac: off, mode: home }
+    then:
+      - { action: mqtt, <<: *ir, payload: *cool26 }
+      - { action: set, variable: ac, value: cool }
+
+  - name: AC - humid and warm - dry mode
+    when: { type: weather, field: humidity, above: 75 }
+    if: { variable: { ac: off }, weather: [{ field: temperature, above: 24 }] }
+    cooldown: 1h
+    then:
+      - { action: mqtt, <<: *ir, payload: *dry }
+      - { action: set, variable: ac, value: dry }
+
+  # --- 5. Electricity price: lower setpoint in the cheapest hours --------------------------------
+
+  - name: AC - cheapest 3 hours of the afternoon - cool to 24
+    when: { type: price, cheapest: 3h, within: ["12:00", "20:00"] }
+    if: { variable: { ac: cool } }
+    cooldown: 20m
+    then:
+      - { action: mqtt, <<: *ir, payload: *cool24 }
+
+  - name: AC - cheap block over - back to 26
+    when: { type: price, cheapest: 3h, within: ["12:00", "20:00"], event: end }
+    if: { variable: { ac: cool } }
+    then:
+      - { action: mqtt, <<: *ir, payload: *cool26 }
+
+  # --- 6. Window open: turn it off -----------------------------------------------------------------
+
+  - name: AC - window open for 2 minutes - off
+    when: { type: telegram, ga: 2/3/2, value: true, for: 2m }
+    if: { variable: { ac: cool } }
+    then:
+      - { action: mqtt, <<: *ir, payload: *off }
+      - { action: set, variable: ac, value: off }
+      - { action: webhook, url: *ntfy, body: "AC off: the living room window is open" }
+
+  # --- 7. Away / vacation / night -------------------------------------------------------------------
+
+  - name: AC - everyone left - eco setpoint
+    when: { type: schedule, every: 5m }
+    if: { away: [anna, ben], variable: { ac: cool } }
+    cooldown: 1h
+    then:
+      - { action: mqtt, <<: *ir, payload: *eco28 }
+      - { action: set, variable: ac, value: eco }
+
+  - name: AC - vacation - off
+    when: { type: variable, name: mode, value: vacation }
+    then:
+      - { action: mqtt, <<: *ir, payload: *off }
+      - { action: set, variable: ac, value: off }
+
+  - name: AC - sleep mode (quiet, 26) while cooling at night
+    when: { type: schedule, at: "22:30" }
+    if: { variable: { ac: cool } }
+    then:
+      - { action: mqtt, <<: *ir, payload: *sleep }
+      - { action: set, variable: ac, value: sleep }
+
+  - name: AC - sleep over - off at 07:00
+    when: { type: schedule, at: "07:00" }
+    if: { variable: { ac: sleep } }
+    then:
+      - { action: mqtt, <<: *ir, payload: *off }
+      - { action: set, variable: ac, value: off }
+
+  # --- Variant B: the same thermostat rule through a KNX HVAC gateway ----------------------------
+  # Switch objects and DPTs differ per gateway: check its manual. verify reads the status object back.
+
+  # - name: AC - living room above 26 for 5 minutes - cool (KNX gateway)
+  #   when: { type: telegram, ga: 2/1/1, above: 26, for: 5m }
+  #   if: { state: [{ ga: 2/3/2, value: false }] }
+  #   cooldown: 15m
+  #   then:
+  #     - { action: write, ga: 2/4/3, value: 3 }        # mode: cool (standard table)
+  #     - { action: write, ga: 2/4/2, value: 24 }       # setpoint
+  #     - { action: write, ga: 2/4/1, value: true }     # power on
