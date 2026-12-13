@@ -114,3 +114,30 @@ export function fmtDuration(ms: number): string {
   const [d, h, min] = [Math.floor(m / 1440), Math.floor((m % 1440) / 60), m % 60];
   return `${d ? `${d}d` : ""}${h ? `${h}h` : ""}${min || (!d && !h) ? `${min}m` : ""}`;
 }
+
+/** A text filter: "/regex/flags" or a case-insensitive substring. Invalid regexes throw (validate() catches them first). */
+export function textPattern(p: string): (s: string) => boolean {
+  const m = /^\/(.+)\/([a-z]*)$/s.exec(p);
+  if (m) {
+    const re = new RegExp(m[1]!, m[2]!.replace(/[gy]/g, ""));
+    return (s) => re.test(s);
+  }
+  const needle = p.toLowerCase();
+  return (s) => s.toLowerCase().includes(needle);
+}
+
+/** Why a text filter is invalid, or undefined. */
+export function patternError(p: unknown): string | undefined {
+  if (typeof p !== "string" || !p.trim()) return "must be text, or a /regex/";
+  try {
+    textPattern(p);
+    return undefined;
+  } catch (e) {
+    return `is not a valid regex: ${(e as Error).message}`;
+  }
+}
+
+/** Does a mail match a mail trigger's from/subject/body filters? */
+export function mailMatches(m: { from: string; subject: string; body: string }, t: { from?: string; subject?: string; body?: string }): boolean {
+  return (["from", "subject", "body"] as const).every((k) => t[k] === undefined || textPattern(t[k]!)(m[k]));
+}

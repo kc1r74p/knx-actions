@@ -54,6 +54,11 @@ export function wledState(a: WledAction, ev?: object): Record<string, unknown> {
     if (!c) throw new Error(`wled color must be "#rrggbb" or [r,g,b], got ${JSON.stringify(r.color)}`);
     seg.col = [c];
   }
+  if (r.cct !== undefined) {
+    const n = toNumber(r.cct, "cct");
+    if (!Number.isInteger(n) || n < 0 || n > 255) throw new Error(`wled cct must be an integer 0-255, got ${JSON.stringify(r.cct)}`);
+    seg.cct = n;
+  }
   if (r.effect !== undefined) seg.fx = toNumber(r.effect, "effect");
   if (Object.keys(seg).length) state.seg = [seg];
 

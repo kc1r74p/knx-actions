@@ -40,6 +40,7 @@ export class MqttBridge {
     private cfg: MqttConfig,
     private topics: string[], // filters to subscribe (from mqtt triggers)
     private onMessage: (m: MqttMessage) => void,
+    private quiet: string[] = [], // filters whose payloads are never logged (OwnTracks locations)
   ) {}
 
   get connected() {
@@ -68,13 +69,14 @@ export class MqttBridge {
     c.on("message", (topic, payload) => {
       metrics.mqttMessages.inc();
       const value = parsePayload(payload);
-      log.info(`[mqtt] ${topic} ${JSON.stringify(value)}`);
+      if (!this.quiet.some((f) => topicMatches(f, topic))) log.info(`[mqtt] ${topic} ${JSON.stringify(value)}`);
       this.onMessage({ topic, value, payload: payload.toString() });
     });
   }
 
   /** Config reload: subscribe to new trigger topics, unsubscribe from ones no rule uses any more. */
-  setTopics(topics: string[]) {
+  setTopics(topics: string[], quiet = this.quiet) {
+    this.quiet = quiet;
     const added = topics.filter((t) => !this.topics.includes(t));
     const removed = this.topics.filter((t) => !topics.includes(t));
     this.topics = topics;

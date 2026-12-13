@@ -50,6 +50,7 @@ export const rows: Row[] = [
         ],
       },
       { title: "Cooldown remaining", kind: "timeseries", unit: "seconds", queries: [{ expr: `max by (rule) (${m("rule_locked_seconds")})`, legend: "{{rule}}" }] },
+      { title: "Anomalies", kind: "timeseries", description: "Anomalies detected by anomaly triggers (after their for)", queries: [{ expr: inc("anomalies_total", "rule"), legend: "{{rule}}" }] },
     ],
   },
   {
@@ -87,6 +88,17 @@ export const rows: Row[] = [
     panels: [
       { title: "http/modbus polls", kind: "timeseries", queries: [{ expr: inc("polls_total", "rule, result"), legend: "{{rule}} {{result}}" }] },
       {
+        title: "Mail",
+        kind: "timeseries",
+        description: "Emails sent, new messages in watched mailboxes and those that fired a rule, connection errors",
+        queries: [
+          { expr: inc("mail_sent_total", "account, result"), legend: "{{account}} sent {{result}}" },
+          { expr: inc("mail_received_total", "account"), legend: "{{account}} received" },
+          { expr: inc("mail_matched_total", "account"), legend: "{{account}} matched" },
+          { expr: inc("mail_connection_errors_total", "account, protocol"), legend: "{{account}} {{protocol}} errors" },
+        ],
+      },
+      {
         title: "Feed errors",
         kind: "timeseries",
         description: "Failed fetches of every internet feed (prices, weather, warnings, ...), UPS polls and ONVIF pulls",
@@ -112,8 +124,14 @@ export const rows: Row[] = [
           { expr: `max by (person) (${m("presence_home")})`, legend: "{{person}} home" },
           { expr: `max by (monitor) (${m("monitor_up")})`, legend: "{{monitor}} reachable" },
           { expr: `max by (camera) (${m("onvif_connected")})`, legend: "{{camera}} events (ONVIF)" },
+          { expr: `max by (router) (${m("router_up")})`, legend: "router {{router}} answers" },
+          { expr: `max(${m("callmonitor_connected")})`, legend: "call monitor connected" },
+          { expr: `max by (appliance) (${m("appliance_running")})`, legend: "{{appliance}} running" },
+          { expr: `max by (account, mailbox) (${m("mail_connected")})`, legend: "{{account}} {{mailbox}} (IMAP)" },
         ],
       },
+      { title: "Phone calls", kind: "timeseries", queries: [{ expr: inc("calls_total", "event"), legend: "{{event}}" }] },
+      { title: "OwnTracks messages", kind: "timeseries", queries: [{ expr: inc("owntracks_messages_total", "result"), legend: "{{result}}" }] },
       {
         title: "Grid events",
         kind: "timeseries",
@@ -124,6 +142,8 @@ export const rows: Row[] = [
       },
       { title: "Electricity price", kind: "timeseries", description: "Per kWh, in the currency of the source", queries: [{ expr: `max by (source) (${m("price_current")})`, legend: "{{source}}" }] },
       { title: "Renewable share", kind: "timeseries", unit: "percent", queries: [{ expr: `max by (country) (${m("renewable_share")})`, legend: "{{country}}" }] },
+      { title: "Appliance power", kind: "timeseries", description: "W, last reading per appliance", queries: [{ expr: `max by (appliance) (${m("appliance_power_watts")})`, legend: "{{appliance}}" }] },
+      { title: "Appliance runs", kind: "timeseries", description: "Completed runs (done)", queries: [{ expr: inc("appliance_runs_total", "appliance"), legend: "{{appliance}}" }] },
     ],
   },
   {
@@ -157,6 +177,16 @@ export const rows: Row[] = [
       { title: "Config reloads", kind: "timeseries", queries: [{ expr: inc("config_reloads_total", "result"), legend: "{{result}}" }] },
       { title: "MCP calls", kind: "timeseries", queries: [{ expr: inc("mcp_calls_total", "tool, result"), legend: "{{tool}} {{result}}" }] },
       { title: "Variable file saves", kind: "timeseries", queries: [{ expr: inc("state_writes_total", "result"), legend: "{{result}}" }] },
+      {
+        title: "History store",
+        kind: "timeseries",
+        description: "Values written (by result) and failures (by operation) of the history store",
+        queries: [
+          { expr: inc("history_writes_total", "result"), legend: "write {{result}}" },
+          { expr: inc("history_errors_total", "op"), legend: "error {{op}}" },
+        ],
+      },
+      { title: "History rows", kind: "timeseries", queries: [{ expr: `max(${m("history_rows")})`, legend: "rows" }] },
     ],
   },
 ];
