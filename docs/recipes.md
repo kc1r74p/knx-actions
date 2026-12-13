@@ -601,8 +601,8 @@ A play/pause switch on one GA is two rules: `value: true` with Play, `value: fal
   started from). Volume works per speaker.
 - A command that doesn't fit the speaker's state (pause while nothing plays) answers HTTP 500. The action then
   logs an error, which is harmless.
-- Playing an announcement and then resuming the music needs a saved state and more calls than a webhook
-  can do. For that, run a Sonos HTTP bridge such as
+- **Announcements** (text to speech, with the old volume and music put back afterwards) are the [`say` action](integrations.md#speech-text-to-speech).
+  Playing other clips and resuming needs more calls than a webhook can do: use `say` with your own audio server, run a Sonos HTTP bridge such as
   [node-sonos-http-api](https://github.com/jishi/node-sonos-http-api) next to knx-actions and call its
   endpoints with `method: GET`, or use Home Assistant ([Home Assistant](integrations.md#home-assistant)).
 

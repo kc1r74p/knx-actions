@@ -87,6 +87,8 @@ export interface ActionContext {
   circadian?(): CircadianValues | undefined;
   /** Send an email through a mail account's smtp server (email action); throws when mail isn't configured. */
   sendMail?(account: string | undefined, m: { to: { name?: string; address: string }[]; subject: string; text: string }): Promise<void>;
+  /** Speak a text on named speakers (say action); throws when speech isn't configured or a speaker failed. */
+  say?(speakers: string[], text: string, opts: { volume?: number; voice?: string }, signal?: AbortSignal): Promise<void>;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -128,6 +130,10 @@ export function dryRunText(a: Action, ctx: ActionContext, trigger?: TriggerEvent
       const m = notifyText(a, trigger);
       const steps = a.ack?.escalate?.length ?? 0;
       return `notify ${m.to.join(", ")}: ${j(m.title ? `${m.title}: ${m.message}` : m.message)}${a.ack ? ` (ack within ${a.ack.within}${steps ? `, ${steps} escalation step(s)` : ""})` : ""}`;
+    }
+    case "say": {
+      const s = say(a, trigger);
+      return `say ${s.speakers.join(", ")}${s.opts.volume !== undefined ? ` at ${s.opts.volume} %` : ""}: ${j(s.text)}`;
     }
     case "ack":
       return `ack alert of rule "${a.rule}"`;
@@ -236,6 +242,11 @@ export async function runAction(
       if (!ctx.notify) throw new Error("notify not configured");
       return ctx.notify(notifyText(a, trigger), a.ack, ctx.rule ?? "", signal);
     }
+    case "say": {
+      if (!ctx.say) throw new Error("speech not configured");
+      const s = say(a, trigger);
+      return ctx.say(s.speakers, s.text, s.opts, signal);
+    }
     case "ack": {
       if (!ctx.acknowledge) throw new Error("notify not configured");
       if (!ctx.acknowledge(a.rule, ctx.rule ?? "rule")) log.info(`ack: no open alert of rule "${a.rule}"`);
@@ -294,6 +305,17 @@ function notifyText(a: Extract<Action, { action: "notify" }>, trigger?: TriggerE
     ...(a.tags && { tags: a.tags.map((t) => renderString(t, trigger)) }),
   };
 }
+/** The say action with its {{placeholders}} filled in. */
+function say(a: Extract<Action, { action: "say" }>, trigger?: TriggerEvent | { error: string }) {
+  const volume = a.volume === undefined ? undefined : Number(render(a.volume, trigger));
+  if (volume !== undefined && !(volume >= 0 && volume <= 100)) throw new Error(`say: volume ${j(render(a.volume, trigger))} is not a number 0-100`);
+  return {
+    text: renderString(a.text, trigger),
+    speakers: [a.speaker].flat().map((n) => renderString(n, trigger)),
+    opts: { ...(volume !== undefined && { volume }), ...(a.voice !== undefined && { voice: renderString(a.voice, trigger) }) },
+  };
+}
+
 /** enabled from a placeholder: true, 1, "true", "on", "1" resume; anything else pauses. */
 const truthy = (v: unknown) => v === true || v === 1 || (typeof v === "string" && /^(true|on|1|yes)$/i.test(v.trim()));
 

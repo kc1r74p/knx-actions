@@ -7,3 +7,4 @@ cli/dist/
 *.knxproj
 .vscode/settings.json
 data/
+tts-data/

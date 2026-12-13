@@ -1,0 +1,97 @@
+# The house talks: text to speech on Sonos speakers (or anything that takes text), with a local Piper engine.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the "speech:" section and what they use).
+# Check it: bun run check examples/19-speech-announcements.yaml --allow-missing-env
+#
+# Local engine (Piper in a container, nothing leaves the house): docker compose --profile tts up -d --build
+# Sonos speakers fetch the audio from this server: "baseUrl" must be its LAN address (not localhost).
+# Details, licenses of the voices and the other speaker types: docs/integrations.md "Speech (text to speech)".
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt:
+  url: mqtt://localhost:1883
+
+speech:
+  baseUrl: http://192.168.1.5:8080                      # this server as the speakers reach it
+  engine: { url: "http://localhost:5000", voice: en_US-joe-medium }   # Piper; speed: 1.1 talks a bit faster
+  speakers:
+    kitchen: { type: sonos, host: 192.168.1.60, volume: 35 }      # the old volume and the music come back afterwards
+    living:  { type: sonos, host: 192.168.1.61, volume: 30 }
+    bedroom: { type: sonos, host: 192.168.1.62, volume: 15, resume: false }   # quiet; leave it on the clip
+    hall:    { type: mqtt, topic: speakers/hall/say }                         # an ESPHome / custom speaker that speaks the text
+    ha:                                                                        # Home Assistant: its own TTS and speakers
+      type: http
+      url: http://ha.local:8123/api/services/tts/speak
+      headers: { Authorization: "Bearer ${HA_TOKEN}" }
+      body: { entity_id: tts.piper, media_player_entity_id: media_player.office, message: "{{text}}" }
+
+appliances:
+  washer: { ga: 7/5/3, start: 10, finish: 5, finishAfter: 5m }
+
+presence:
+  people:
+    anna: ["aa:bb:cc:dd:ee:01"]
+    ben:  ["aa:bb:cc:dd:ee:03"]
+
+variables:
+  mode: { values: [home, away, sleep], default: home }
+
+groupAddresses:
+  1/3/1: { name: Doorbell,                 dpt: "1.001" }
+  2/3/1: { name: Roof window contact,      dpt: "1.019" }   # true = open
+  7/5/3: { name: Washing machine power,    dpt: "14.056" }
+  8/0/1: { name: Rain sensor,              dpt: "1.005" }
+  8/0/3: { name: Water leak basement,      dpt: "1.005" }
+  8/0/5: { name: Garage door contact,      dpt: "1.019" }   # true = open
+
+rules:
+
+  - name: Washing machine done - say it in the kitchen and living room
+    when: { type: appliance, appliance: washer }
+    if: { between: ["08:00", "21:30"], variable: { mode: home } }       # no announcements at night or while away
+    then:
+      - { action: say, speaker: [kitchen, living], text: "The washing machine is done. It ran {{minutes}} minutes." }
+
+  - name: Doorbell - everywhere, a bit louder
+    when: { type: telegram, ga: 1/3/1, value: true }
+    then:
+      - { action: say, speaker: [kitchen, living, hall], text: "Someone is at the front door", volume: 50 }
+
+  - name: Garage door open for 10 minutes - remind
+    when: { type: telegram, ga: 8/0/5, value: true, for: 10m }
+    if: { variable: { mode: home } }
+    cooldown: 1h
+    then:
+      - { action: say, speaker: kitchen, text: "The garage door has been open for 10 minutes" }
+
+  - name: Rain and the roof window is open - say it
+    when: { type: telegram, ga: 8/0/1, value: true }
+    if: { state: [{ ga: 2/3/1, value: true }] }
+    cooldown: 30m
+    then:
+      - { action: say, speaker: [kitchen, living], text: "It is raining and the roof window is open" }
+
+  - name: Water leak - loud, in all rooms
+    when: { type: telegram, ga: 8/0/3, value: true }
+    then:
+      - { action: say, speaker: [kitchen, living, bedroom], text: "Water leak in the basement", volume: 70 }
+
+  - name: Bedtime reminder on weekdays
+    when: { type: schedule, at: "22:15" }
+    if: { days: [sun, mon, tue, wed, thu], variable: { mode: home } }
+    then:
+      - { action: say, speaker: living, text: "It is quarter past ten. Time to wind down.", volume: 25 }
+
+  # The trigger's placeholders work in "text" (here the "text" field of a webhook's JSON body).
+  - name: Phone shortcut says something in the kitchen      # curl -X POST -H "Authorization: Bearer $PHONE_TOKEN" -d '{"text":"Dinner is ready"}' http://host:8080/hooks/phone
+    when: { type: webhook, hook: phone }
+    then:
+      - { action: say, speaker: kitchen, text: "{{body.text}}" }
+
+webhooks:
+  phone: { token: "${PHONE_TOKEN}" }

@@ -32,6 +32,7 @@ import { CallMonitor } from "../integrations/callmonitor";
 import { OwnTracks } from "../integrations/owntracks";
 import type { Variables } from "./variables";
 import type { Alerts } from "./alerts";
+import { Speech, type AudioStore } from "../integrations/speech";
 import type { History } from "./history";
 import { historyKey, historyValue } from "../operators/history";
 import { Baselines } from "../operators/anomaly";
@@ -69,6 +70,7 @@ export interface Runtime {
   /** Learned usual values for anomaly rules (relearned daily from the history): kept across reloads. */
   baselines: Baselines;
   appliances?: Appliances;
+  speech?: Speech;
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
 }
@@ -84,6 +86,8 @@ export interface Shared {
   alerts?: Pick<Alerts, "send" | "alert" | "ackRule">;
   /** History store (top-level history): outlives reloads; feeds hand it their values, if.history reads it. */
   history?: Pick<History, "onValues" | "onPoll" | "stats" | "valueAt" | "points" | "series">;
+  /** Clips of the say action, served at /tts/<id>: owned by index.ts, outlive reloads. */
+  audio?: AudioStore;
   /** Rules paused by a rule action: kept across reloads, forgotten on restart (by design). */
   paused: Set<string>;
   /** The engine of the runtime in use: long-lived parts (grid, weather) deliver there, also after a reload. */
@@ -245,6 +249,14 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     return a;
   });
 
+  // say action: an unchanged speech section keeps its speaker queues across a reload
+  const speech =
+    prev?.speech && same("speech")
+      ? prev.speech
+      : cfg.speech && shared.audio
+        ? new Speech(cfg.speech, { audio: shared.audio, ...(shared.mqtt && { publish: (t, p, o) => shared.mqtt!.publish(t, p, o) }) })
+        : undefined;
+
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
     write: (...a) => hub.write(...a),
@@ -294,6 +306,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
       return shared.alerts.alert(cfg.notify, msg, ack, rule, signal);
     },
     acknowledge: (rule, by) => shared.alerts?.ackRule(rule, by) ?? 0,
+    say: speech && ((speakers, text, opts, signal) => speech.say(speakers, text, opts, signal)),
     circadian: () => (cfg.location ? circadian(new Date(), cfg.location, cfg.circadian) : undefined),
     history: (c, now) => {
       const key = shared.history && historyKey(c, cfg.groupAddresses);
@@ -318,5 +331,5 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, baselines, fresh };
+  return { config: cfg, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, speech, baselines, fresh };
 }

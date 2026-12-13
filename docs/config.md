@@ -78,6 +78,7 @@ What each piece can be used for:
 | [HTTP](integrations.md#polling-http-apis) ([webhooks](integrations.md#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
 | [Incoming webhooks](integrations.md#incoming-webhooks) | `webhook` | | | Phone shortcut "Leaving" → house mode away |
 | [Push messages](integrations.md#push-messages-and-acknowledgment) (ntfy, Pushover, Telegram, Gotify) | `notify` | | `notify`, `ack` | Water leak → phone; no ack in 5 minutes → partner, then all lights flash |
+| [Speech](integrations.md#speech-text-to-speech) (text to speech: Sonos, MQTT, HTTP speakers) | | | `say` | Washing machine done → the kitchen speaker says so |
 | [ONVIF events](integrations.md#onvif-events) (cameras, NVRs, intercoms) | `onvif` | | | Person at the front door → hall light on |
 | [OCPP wallboxes](integrations.md#ocpp-wallboxes) (central system) | `ocpp` | `ocpp` | `ocpp` | Car full → push; current limit from the PV surplus |
 | [Email](integrations.md#email-smtp-imap) (SMTP, IMAP) | `mail` | | `email` | Alarm system mail → KNX alarm; water alarm → email |
@@ -195,6 +196,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `knx
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](operations.md#security-and-updates). |
 | `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](integrations.md#incoming-webhooks). |
 | `notify` | `targets` (name → one of `ntfy {topic, url?, token?, priority?, tags?, click?, actions?}`, `pushover {token, user, device?, sound?, retry?, expire?}`, `telegram {token, chat}`, `gotify {url, token, priority?}`), `ackUrl` (public base URL of this server, for ack links), `timeout` (`10s` per send). See [Push messages](integrations.md#push-messages-and-acknowledgment). |
+| `speech` | `speakers` (name → `{ type: sonos, host, volume?, resume? }` \| `{ type: mqtt, topic, payload?, retain? }` \| `{ type: http, url, method?, headers?, body?, timeout? }`), `engine` (`{ type: piper (default) \| openai, url, voice?, speaker?, speed?, model?, format?, apiKey?, timeout? }`), `baseUrl` (this server as the speakers reach it). `engine` and `baseUrl` are needed by sonos speakers. See [Speech](integrations.md#speech-text-to-speech). |
 | `mail` | name → `user`, `password`, `from`, `ca?`, `smtp` and/or `imap` (`host`, `port`, `tls`: `implicit` \| `starttls` \| `none`, `user?`, `password?`, `ca?`, `timeout` (`30s`); imap also `idle` (`true`), `every` (`1m`)): accounts for `email` actions and `mail` triggers. See [Email](integrations.md#email-smtp-imap). |
 | `rss` | name → `{ url, every }` (`15m`, at least `5m`): RSS 2.0 or Atom. See [News feeds](feeds.md#news-feeds-rss-atom). |
 | `ocpp` | `port` (`9000`, restart), `heartbeat` (`5m`), `timeout` (`15s`), `idTags` (accepted cards; default all), `chargers` (name → `{ id?, password?, idTag? }`). See [OCPP wallboxes](integrations.md#ocpp-wallboxes). |

@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"speech":{"ref":"SpeechConfig"},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -615,6 +615,65 @@ export const DEFS: Record<string, KeyNode> = {
    "url": null,
    "token": null,
    "priority": null
+  }
+ },
+ "SpeechConfig": {
+  "keys": {
+   "engine": {
+    "ref": "SpeechEngineConfig"
+   },
+   "baseUrl": null,
+   "speakers": {
+    "values": {
+     "ref": "SpeakerConfig"
+    }
+   }
+  }
+ },
+ "SpeechEngineConfig": {
+  "keys": {
+   "type": null,
+   "url": null,
+   "voice": null,
+   "speaker": null,
+   "speed": null,
+   "model": null,
+   "format": null,
+   "apiKey": null,
+   "timeout": null
+  }
+ },
+ "SpeakerConfig": {
+  "tag": "type",
+  "variants": {
+   "sonos": {
+    "keys": {
+     "type": null,
+     "host": null,
+     "volume": null,
+     "resume": null
+    }
+   },
+   "mqtt": {
+    "keys": {
+     "type": null,
+     "topic": null,
+     "payload": null,
+     "retain": null
+    }
+   },
+   "http": {
+    "keys": {
+     "type": null,
+     "url": null,
+     "method": null,
+     "headers": {
+      "values": null
+     },
+     "body": null,
+     "timeout": null
+    }
+   }
   }
  },
  "Rule": {
@@ -1639,6 +1698,9 @@ export const DEFS: Record<string, KeyNode> = {
      "rule": null
     }
    },
+   "say": {
+    "ref": "SayAction"
+   },
    "notify": {
     "ref": "NotifyAction"
    },
@@ -1697,6 +1759,17 @@ export const DEFS: Record<string, KeyNode> = {
      "ref": "Action"
     }
    }
+  }
+ },
+ "SayAction": {
+  "keys": {
+   "action": null,
+   "text": null,
+   "speaker": {
+    "items": null
+   },
+   "volume": null,
+   "voice": null
   }
  },
  "NotifyAction": {

@@ -37,3 +37,21 @@ services:
       - "1883:1883"
     volumes:
       - ./config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  # Optional local text to speech for the "say" action (Piper, GPL-3.0, built from PyPI, a separate program):
+  # docker compose --profile tts up -d --build, then in config.yaml: speech.engine.url: http://localhost:5000
+  # (knx-actions uses host networking, so it reaches the port published on this machine). docs/integrations.md "Speech".
+  tts:
+    build: ./tts
+    profiles: [tts]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PIPER_VOICE: en_US-joe-medium     # de_DE-thorsten-medium for German; check the voice's license (docs)
+    ports:
+      - "127.0.0.1:5000:5000"           # this machine only; Sonos speakers never talk to it, knx-actions serves them the audio
+    volumes:
+      - ./tts-data:/data                # voices (downloaded once, ~60 MB each), owned by uid 1000

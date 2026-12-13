@@ -72,6 +72,8 @@ export const metrics = {
   modbusVerify: reg(new Counter(`${P}_modbus_verify_total`, "Modbus writes read back (verify) by result (confirmed|failed).")),
   verifyRetries: reg(new Counter(`${P}_verify_retries_total`, "Write attempts repeated because no status confirmation arrived.")),
   dryRunActions: reg(new Counter(`${P}_dry_run_actions_total`, "Actions only logged because dryRun is on, by type.")),
+  speechSynth: reg(new Counter(`${P}_speech_synth_total`, "Text-to-speech engine requests by result (ok|cached|error).")),
+  speeches: reg(new Counter(`${P}_speeches_total`, "say announcements by speaker and result (ok|error).")),
   priceFetches: reg(new Counter(`${P}_price_fetches_total`, "Electricity price fetches by result (ok|error).")),
   weatherFetches: reg(new Counter(`${P}_weather_fetches_total`, "Open-Meteo weather fetches by result (ok|error).")),
   monitorChecks: reg(new Counter(`${P}_monitor_checks_total`, "Reachability monitor rounds by monitor and result (ok|fail).")),

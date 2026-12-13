@@ -238,6 +238,16 @@ notify:
       telegram: { token: "${TELEGRAM_TOKEN}", chat: "${TELEGRAM_CHAT}" }
     # nas: { gotify: { url: https://gotify.example.org, token: "${GOTIFY_TOKEN}", priority: 8 } }
 
+# Optional: text to speech for the "say" action: speakers and a local Piper engine (docs/integrations.md "Speech").
+# Local engine: docker compose --profile tts up -d --build   (a Piper container, see tts/). sonos speakers need engine + baseUrl.
+speech:
+  baseUrl: http://192.168.1.5:8080          # this server as the Sonos speakers reach it (not localhost): they fetch /tts/<id>.wav
+  engine: { url: "http://localhost:5000", voice: en_US-joe-medium }   # type: piper (default); openai: a full .../v1/audio/speech URL
+  speakers:
+    kitchen: { type: sonos, host: 192.168.1.60, volume: 35 }          # old volume and music come back afterwards
+    # hall: { type: mqtt, topic: speakers/hall/say }                   # the text goes to e.g. an ESPHome speaker
+    # ha: { type: http, url: "http://ha.local:8123/api/services/tts/speak", headers: { Authorization: "Bearer ${HA_TOKEN}" }, body: { entity_id: tts.piper, media_player_entity_id: media_player.kitchen, message: "{{text}}" } }
+
 # Optional: ONVIF devices (IP cameras, NVRs, door intercoms) for "onvif" triggers: motion, person, doorbell, ...
 # knx-actions subscribes and long-polls (the device never connects back). /status lists the topics each one sent.
 onvif:
@@ -531,6 +541,12 @@ rules:
       - { action: webhook, url: *ntfy, body: "Washing machine is done ({{duration}}, {{energy}} Wh)" }
       - { action: delay, for: 30m }                          # reset (switched off, emptied) cancels the rest
       - { action: webhook, url: *ntfy, body: "The washing machine is still full" }
+
+  - name: Washing machine done - say it in the kitchen
+    when: { type: appliance, appliance: washer }
+    if: { between: ["08:00", "21:30"] }                     # no announcements at night
+    then:
+      - { action: say, speaker: kitchen, text: "The washing machine is done" }
 
   - name: Car charged - push with the session energy
     when: { type: ocpp, charger: garage, event: stop }       # connected | disconnected | status | start | stop | meter

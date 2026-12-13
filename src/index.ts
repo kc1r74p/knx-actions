@@ -16,6 +16,7 @@ import { handleWebhook, sameToken } from "./core/hooks";
 import { UpdateCheck } from "./core/updates";
 import { OcppServer } from "./integrations/ocpp";
 import { Alerts, handleAck } from "./core/alerts";
+import { AudioStore } from "./integrations/speech";
 import { handleOwnTracksHttp } from "./integrations/owntracks";
 import { History } from "./core/history";
 
@@ -65,7 +66,9 @@ variables.configure(config.variables ?? {});
 const ocpp = config.ocpp ? new OcppServer(config.ocpp, (ev) => void rt.engine.onOcpp(ev)) : undefined;
 // notify alerts waiting for an ack outlive reloads (escalation actions use the current runtime), not restarts
 const alerts = new Alerts({ ctx: () => rt.ctx, event: (ev) => void rt.engine.onNotify(ev) });
-const shared: Shared = { hub, mqtt, variables, alerts, ocpp, paused: new Set(), current: () => rt.engine };
+// clips of the say action (text to speech), fetched by the speakers at /tts/<id>.<ext>; short-lived, in memory
+const audio = new AudioStore();
+const shared: Shared = { hub, mqtt, variables, alerts, ocpp, audio, paused: new Set(), current: () => rt.engine };
 // history store (top-level history): created when first configured, outlives reloads like the variables;
 // HISTORY_PATH overrides the file, STATE_PATH="" keeps it in memory
 const historyPath = process.env.HISTORY_PATH || (statePath ? join(dirname(statePath), "history.db") : ":memory:");
@@ -338,6 +341,8 @@ const server = Bun.serve({
       handleWebhook(req, req.params.name, { config: () => rt.config, fire: (hook, body, query) => void rt.engine.onWebhook(hook, body, query) }),
     // acknowledge a notify alert: POST (ntfy button); GET shows a confirm page (Telegram/Gotify links)
     "/ack/:id": (req) => handleAck(req, req.params.id, alerts),
+    // audio for speakers (say action): unguessable ids, a few minutes, GET/HEAD only
+    "/tts/:file": (req) => audio.handle(req, req.params.file),
     // OwnTracks HTTP mode (presence.owntracks.http): the app posts its locations, Basic auth
     "/owntracks": (req) => handleOwnTracksHttp(req, rt.owntracks, rt.config.presence?.owntracks),
     "/status": () => Response.json(statusBody()),
