@@ -707,7 +707,8 @@ groups and rooms, and the same set-up works for all three assistants.
      choose which entities to expose. Without it you run your own cloud skill (Alexa Smart Home skill, Google Home action): public
      HTTPS, an account-linking setup and a developer account. HA's docs describe both; that is a project of its own.
 5. **Say it:** "turn on the kitchen light", "set the kitchen light to 40 percent", "close the living room blinds",
-   "what is the living room temperature", "activate movie night" (scenes), "turn off all lights" (assistant groups).
+   "what is the living room temperature", "activate movie night" (scenes), "turn off all lights" (assistant groups),
+   "set the living room heating to 21 degrees" (a `climate` entity: heating, floor heating or AC thermostat).
 
 Notes:
 - The name you give the entity is the name you say. Keep them short, distinct and pronounceable ("Kitchen light", not "KL OG 02").
@@ -824,6 +825,10 @@ add-on, which is unofficial and has broken before. Announcements on these speake
 Hydronic floor heating on KNX: a room thermostat per room, and a **heating actuator** (6-12 channels) that opens the thermal
 valves. The thermostat measures, decides and sends its controller value to the actuator. **Keep it that way.** knx-actions does not
 replace the control loop: it changes the thermostats' *mode* (and the central *enable*) when something happens in the house.
+
+**Voice and app control:** a [`climate` entity](integrations.md#entities-home-assistant-discovery) per room puts each thermostat into Home Assistant (and, through
+it, Alexa, Google Home and Apple Home) with its target temperature, current temperature, on/off, the HVAC mode as a preset, and "heating" while the valve is open.
+[`examples/20-voice-assistants.yaml`](../examples/20-voice-assistants.yaml) has one; the rules below then add the automation on top.
 
 [`examples/22-floor-heating.yaml`](../examples/22-floor-heating.yaml) has the rules: away and vacation, an open window, workdays and holidays,
 the summer lockout, frost, PV surplus and cheap electricity, and watchdogs.

@@ -946,12 +946,13 @@ export interface EntityGa {
   state?: string;
 }
 
-export const ENTITY_TYPES = ["light", "switch", "cover", "sensor", "binary_sensor", "scene"] as const;
+export const ENTITY_TYPES = ["light", "switch", "cover", "sensor", "binary_sensor", "scene", "climate"] as const;
 
 /**
  * Something that shows up in Home Assistant (and from there in Alexa, Google Home, HomeKit) through MQTT discovery.
  * light/switch: `command` (+ `state`); light also `brightness`, `colorTemp`. cover: `move` (up/down), `stop`, `position`.
  * sensor/binary_sensor: `state`. scene: `command` + `value` (the raw value written to the scene GA).
+ * climate (a thermostat: heating, floor heating, AC): `setpoint`, `temperature`, `enable`, `preset`, `active`.
  */
 export interface EntityConfig {
   type: (typeof ENTITY_TYPES)[number];
@@ -970,6 +971,16 @@ export interface EntityConfig {
   class?: string; // sensor / binary_sensor: HA device class (temperature, humidity, power, window, motion, ...)
   precision?: number; // sensor: decimals
   value?: number; // scene: the value written to `command`
+  // climate
+  setpoint?: EntityGa; // target temperature (DPT 9.001)
+  temperature?: string; // current room temperature GA (DPT 9.001)
+  enable?: EntityGa; // on / off (DPT 1.001 / 1.003): "off" and "heat"/"cool" in HA; without it the thermostat is always on
+  preset?: EntityGa; // HVAC mode (DPT 20.102): none = Auto, comfort, away = Standby, eco = Economy, protection = Building protection
+  active?: string; // GA that is true while it is heating / cooling (a valve or actuator status, DPT 1.001): HA shows "heating" or "idle"
+  kind?: "heat" | "cool"; // default heat
+  min?: number; // target range, default 10..30 °C
+  max?: number;
+  step?: number; // default 0.5
 }
 
 export interface Rule {

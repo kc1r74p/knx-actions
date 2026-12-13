@@ -715,7 +715,22 @@ export const DEFS: Record<string, KeyNode> = {
    "unit": null,
    "class": null,
    "precision": null,
-   "value": null
+   "value": null,
+   "setpoint": {
+    "ref": "EntityGa"
+   },
+   "temperature": null,
+   "enable": {
+    "ref": "EntityGa"
+   },
+   "preset": {
+    "ref": "EntityGa"
+   },
+   "active": null,
+   "kind": null,
+   "min": null,
+   "max": null,
+   "step": null
   }
  },
  "EntityGa": {

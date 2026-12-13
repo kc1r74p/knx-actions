@@ -237,3 +237,17 @@ rules:
     then:
       - { action: write, ga: 2/2/4, value: 3 }
       - { action: webhook, url: *ntfy, body: "Bathroom floor at {{value}} degrees, mode economy" }
+
+  # --- 8. Voice and app control (needs mqtt with discovery, see examples/20-voice-assistants.yaml) -------------------
+  # A climate entity per room puts each thermostat into Home Assistant, and from there into Alexa, Google Home and Apple Home:
+  # "set the bathroom to 23 degrees", "how warm is the bedroom", the HVAC mode as presets, "heating" while the valve is open.
+  #
+  # entities:
+  #   bathroom_heating:
+  #     type: climate
+  #     name: Bathroom heating
+  #     area: Bathroom
+  #     setpoint: { command: 2/2/14, state: 2/2/15 }     # the thermostat's setpoint object (DPT 9.001)
+  #     temperature: 2/2/24
+  #     preset: { command: 2/2/4, state: 2/2/44 }         # the HVAC mode object of the rules above (DPT 20.102)
+  #     active: 2/2/54                                    # the actuator's channel status: valve open

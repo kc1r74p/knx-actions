@@ -151,7 +151,7 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
   for (const c of cfg.grid?.checks ?? []) if (c.ga) add(c.interface, c.ga);
   if (cfg.powerLimit?.ga) add(cfg.powerLimit.interface, cfg.powerLimit.ga);
   // entities show their state in Home Assistant right after a start
-  for (const e of Object.values(cfg.entities ?? {})) for (const ga of [e.state, e.brightness?.state, e.colorTemp?.state, e.position?.state]) if (ga) add(e.interface, ga);
+  for (const e of Object.values(cfg.entities ?? {})) for (const ga of [e.state, e.brightness?.state, e.colorTemp?.state, e.position?.state, e.setpoint?.state, e.temperature, e.enable?.state, e.preset?.state, e.active]) if (ga) add(e.interface, ga);
   // an appliance running at start shows up before its actuator sends the next value
   for (const a of Object.values(cfg.appliances ?? {})) if (a.ga) add(a.interface, a.ga);
   return out;
