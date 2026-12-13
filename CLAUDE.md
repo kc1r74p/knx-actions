@@ -143,7 +143,8 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   `notifyRequest()` + `sendNotify()`; Pushover emergency receipt poll/cancel. `src/core/alerts.ts` – `Alerts` (owned by
   index.ts, `Shared.alerts`): `notify` with `ack` opens one alert per rule (`ctx.rule`, set per run by the engine),
   timers run `ack.escalate` steps (`to` / `then`, actions under the alert's own AbortController: an ack aborts them),
-  then `timeout`. Ack via `/ack/<id>?token=` (`handleAck()`: POST acks, GET only shows a confirm page), Pushover
+  then `timeout`. Quiet hours (`targets.<n>.quiet`, pure window math in `operators/quiet.ts`): `send()` holds a message without ack during the window (priority < `allow`, default high) and `release()` sends one digest
+  when it ends (or `drop`); alerts with ack are never held; held messages are in memory, max 50 per target, `/status.notifyHeld`. Ack via `/ack/<id>?token=` (`handleAck()`: POST acks, GET only shows a confirm page), Pushover
   receipt, or the `ack` action; events → `RuleEngine.onNotify()` (`notify` trigger). `reconcile()` on reload drops
   alerts of changed rules; lost on restart.
 - `src/integrations/speech.ts` + `sonos.ts` – `say` action (top-level `speech`: `engine`, `baseUrl`, `speakers`). `Speech` (kept across reloads when

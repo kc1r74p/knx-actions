@@ -70,7 +70,7 @@ variables.configure(config.variables ?? {});
 // OCPP: wallboxes keep their WebSocket across reloads; a new port (or adding/removing ocpp) needs a restart
 const ocpp = config.ocpp ? new OcppServer(config.ocpp, (ev) => void rt.engine.onOcpp(ev)) : undefined;
 // notify alerts waiting for an ack outlive reloads (escalation actions use the current runtime), not restarts
-const alerts = new Alerts({ ctx: () => rt.ctx, event: (ev) => void rt.engine.onNotify(ev) });
+const alerts = new Alerts({ ctx: () => rt.ctx, event: (ev) => void rt.engine.onNotify(ev), location: () => rt.config.location });
 // clips of the say action (text to speech), fetched by the speakers at /tts/<id>.<ext>; short-lived, in memory
 const audio = new AudioStore();
 const shared: Shared = { hub, mqtt, variables, alerts, ocpp, audio, paused: new Set(), current: () => rt.engine };
@@ -271,6 +271,7 @@ const statusBody = () => ({
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
   ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...((rt.config.notify || alerts.size > 0) && { alerts: alerts.status() }), // notify alerts waiting for an ack
+  ...(Object.keys(alerts.waiting()).length && { notifyHeld: alerts.waiting() }), // messages waiting for a target's quiet hours to end
   ...(rt.appliances && { appliances: rt.appliances.status() }),
   ...(ocpp && { ocpp: ocpp.status() }),
   ...(rt.config.variables && { variables: variables.status() }),

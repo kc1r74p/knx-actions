@@ -396,6 +396,15 @@ rules:
     and `expire` (`1h`, at most `3h`) for emergency messages.
   - `telegram`: `token` (from @BotFather), `chat` (chat id). Send only: the bot doesn't read replies.
   - `gotify`: `url`, `token` (application token), `priority` (`0`-`10`).
+- **Quiet hours:** a target can have `quiet: { from: "22:30", to: "07:00" }` (times, or sun times like `sunset` and `sunrise+30m`, wrapping midnight):
+  a message without an `ack` that comes in during that window **waits** and arrives when it ends, as one digest (a single message as it was, several as
+  one list with the time of each, sent quietly). Nothing buzzes at 3 a.m. for "washer done".
+  - A message of priority `allow` or higher (default `high`) goes through at once; `allow: urgent` lets only urgent ones through. Set `priority` on the action.
+  - **An alert with an `ack` is never held**: a water leak must reach someone. Escalation steps aren't held either.
+  - `drop: true` throws what comes in during quiet hours away instead of holding it.
+  - Held messages are in memory (at most 50 per target): a restart loses them. `/status` shows them as `notifyHeld`; the counter
+    `knx_actions_notifications_total` has `held` and `dropped` results.
+  - Several targets can share a window with a YAML anchor: `quiet: &night { from: "22:30", to: "07:00" }` and `quiet: *night`.
 - The action: `to` (a target or a list), `message`, `title`, `priority` (`low` / `normal` / `high` / `urgent`, mapped
   per provider; overrides the target's), `click` (URL to open), `tags` (ntfy). Text fields take
   [placeholders](config.md#placeholders). A failed target fails the action (the others are still sent); `knx_actions_notifications_total`

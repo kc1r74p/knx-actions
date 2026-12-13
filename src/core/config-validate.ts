@@ -62,6 +62,21 @@ const NTFY_PRIORITIES = ["min", "low", "default", "high", "max", "urgent"];
 const hasAck = (a: Action): boolean =>
   !!a && ((a.action === "notify" && a.ack !== undefined) || (a.action === "repeat" && Array.isArray(a.then) && a.then.some(hasAck)));
 
+/** notify.targets.<name>.quiet */
+function checkQuiet(q: unknown, hasLocation: boolean, err: (m: string) => void) {
+  if (!isMapping(q)) return err("must be a mapping like { from: \"22:30\", to: \"07:00\" }");
+  for (const k of ["from", "to"] as const) {
+    if (typeof q[k] !== "string") err(`needs "${k}", a time like "22:30" or "sunset"`);
+    else {
+      const bad = checkTimeSpec(q[k] as string, hasLocation);
+      if (bad) err(`${k}: ${bad}`);
+    }
+  }
+  if (q.from !== undefined && q.from === q.to) err("from and to must differ");
+  if (q.allow !== undefined && !(NOTIFY_PRIORITIES as readonly string[]).includes(q.allow as string)) err(`allow must be one of: ${NOTIFY_PRIORITIES.join(", ")}`);
+  if (q.drop !== undefined && typeof q.drop !== "boolean") err("drop must be true or false");
+}
+
 function checkNotifyTarget(t: NotifyTargetConfig, err: (m: string) => void) {
   const url = (v: unknown) => typeof v === "string" && /^https?:\/\/[^\s/]+/.test(v);
   const secret = (v: unknown, f: string) => {
@@ -983,6 +998,7 @@ export function validate(cfg: Config): Config {
           }
           targetKinds.set(name, kinds[0]!);
           checkNotifyTarget(t, (m) => errs.push(`${where}.${kinds[0]}: ${m}`));
+          if (t.quiet !== undefined) checkQuiet(t.quiet, !!cfg.location, (m) => errs.push(`${where}.quiet: ${m}`));
         }
     }
   }

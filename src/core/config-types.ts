@@ -811,7 +811,20 @@ export interface GotifyTarget {
 }
 
 /** A named push target: exactly one provider. */
+/**
+ * Quiet hours of a notify target: messages without an ack that come in between `from` and `to` (times or sun times, wrapping midnight)
+ * wait and arrive as one digest when the window ends. A message of priority `allow` or higher (default high) and every alert with
+ * an ack goes through at once. `drop: true` throws the held messages away instead.
+ */
+export interface QuietConfig {
+  from: string;
+  to: string;
+  allow?: NotifyPriority;
+  drop?: boolean;
+}
+
 export interface NotifyTargetConfig {
+  quiet?: QuietConfig;
   ntfy?: NtfyTarget;
   pushover?: PushoverTarget;
   telegram?: TelegramTarget;

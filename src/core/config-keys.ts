@@ -559,6 +559,9 @@ export const DEFS: Record<string, KeyNode> = {
  },
  "NotifyTargetConfig": {
   "keys": {
+   "quiet": {
+    "ref": "QuietConfig"
+   },
    "ntfy": {
     "ref": "NtfyTarget"
    },
@@ -571,6 +574,14 @@ export const DEFS: Record<string, KeyNode> = {
    "gotify": {
     "ref": "GotifyTarget"
    }
+  }
+ },
+ "QuietConfig": {
+  "keys": {
+   "from": null,
+   "to": null,
+   "allow": null,
+   "drop": null
   }
  },
  "NtfyTarget": {

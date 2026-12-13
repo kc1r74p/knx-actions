@@ -55,7 +55,7 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [Webhooks](integrations.md#webhooks) and [polling HTTP APIs](integrations.md#polling-http-apis): call any endpoint, trigger on any JSON value
 - [Incoming webhooks](integrations.md#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
 - [Push messages and acknowledgment](integrations.md#push-messages-and-acknowledgment): `notify` to ntfy, Pushover, Telegram, Gotify;
-  escalate when nobody acknowledges
+  escalate when nobody acknowledges; quiet hours hold messages until morning
 - [ONVIF events](integrations.md#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
   [door intercoms and cameras](recipes.md#recipes-door-intercoms-and-cameras) (Reolink, Akuvox, ...)
 - [OCPP wallboxes](integrations.md#ocpp-wallboxes): wallboxes connect to knx-actions (OCPP 1.6J): plug, status, sessions, meter values; start, stop, current limit
