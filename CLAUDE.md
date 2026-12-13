@@ -210,6 +210,9 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `cli/` – standalone `.knxproj` → YAML importer (own package.json, not in the Docker image; `cd cli && bun test`).
   Own ZIP reader (ZipCrypto + WinZip AES) and XML reader, DPT hints from knxultimate's `dptlib`. Its test checks the
   output with the server's `parseConfig()`/`validate()`: keep both in step when the config format changes.
+  `suggest.ts` proposes `entities` from GA names, group range names and DPTs (German + English words; doors, locks, garage doors, alarms, heaters are never
+  switchable; ETS functions/rooms are not read, their layout isn't verified); the starter config has them commented, `--entities` prints the block.
+  Its test uncomments the block and runs the server's `validate()`.
   Never commit real `.knxproj` files (customer data); tests build fixtures in code (`cli/src/testzip.ts`).
 
 ## Conventions

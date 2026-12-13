@@ -3,12 +3,14 @@
 
 import { dptInfo } from "./dpt";
 import type { GroupAddress, Project } from "./project";
+import { entitiesYaml, suggestedRules, suggestEntities } from "./suggest";
 
 export interface YamlOptions {
   snippet?: boolean; // only the groupAddresses block (to paste into an existing config)
   source?: string; // file name for the header
   interfaceHost?: string; // for the starter config, default placeholder
   date?: string; // header date, YYYY-MM-DD (injectable for tests)
+  entities?: boolean; // only the proposed `entities:` block, uncommented, to paste into an existing config
 }
 
 /** Double-quoted YAML string; "${" escaped so knx-actions' env substitution leaves names alone. */
@@ -51,6 +53,15 @@ export function toYaml(p: Project, o: YamlOptions = {}): string {
   );
   if (p.style !== "ThreeLevel") out.push(`# ETS uses ${p.style} addresses; knx-actions uses three-level (x/y/z), the ETS form is in each comment.`);
 
+  const suggestions = suggestEntities(p.groupAddresses);
+  if (o.entities) {
+    if (!suggestions.length) return "# no lights, covers, thermostats or sensors recognized in the names and DPTs of these group addresses\n";
+    return [
+      `# Proposed from the names and DPTs of ETS project "${oneLine(p.name)}": a guess, read every line.`,
+      "# Needs an MQTT broker and `mqtt: { url: ..., discovery: {} }`; the group addresses go into groupAddresses (--snippet).",
+      ...entitiesYaml(suggestions, false),
+    ].join("\n") + "\n";
+  }
   if (o.snippet) {
     out.push("", "groupAddresses:", ...indent(ga));
     return out.join("\n").replace(/\n{3,}/g, "\n\n") + "\n";
@@ -70,8 +81,18 @@ export function toYaml(p: Project, o: YamlOptions = {}): string {
     "groupAddresses:",
     ...indent(ga),
     "",
+    ...(suggestions.length
+      ? [
+          "",
+          "# --- Devices for Home Assistant, Alexa, Google Home and Apple Home: guessed from names and DPTs, read every line ---",
+          "# Doors, locks, garage doors, alarms and heaters are never offered as switchable. Needs an MQTT broker:",
+          "#   mqtt: { url: mqtt://localhost:1883, discovery: {} }      (docs/integrations.md \"Entities\")",
+          ...entitiesYaml(suggestions, true),
+        ]
+      : []),
+    "",
     "rules: []",
-    ...exampleRules(p.groupAddresses),
+    ...exampleRules(p.groupAddresses, suggestedRules(suggestions)),
   );
   return out.join("\n").replace(/\n{3,}/g, "\n\n") + "\n";
 }
@@ -95,7 +116,7 @@ function entry(g: GroupAddress, p: Project): Line {
 const indent = (ls: string[]) => ls.map((l) => (l ? `  ${l}` : l));
 
 /** Commented-out rules using real addresses from the project, so the shape of a rule is right there. */
-function exampleRules(gas: GroupAddress[]): string[] {
+function exampleRules(gas: GroupAddress[], proposed: string[] = []): string[] {
   const usable = gas.filter((g) => g.dpt && dptInfo(g.dpt).known);
   const by = (re: RegExp) => usable.find((g) => re.test(dptInfo(g.dpt!).dpt));
   const sw = by(/^1\.001$/) ?? by(/^1\./);
@@ -141,5 +162,6 @@ function exampleRules(gas: GroupAddress[]): string[] {
       `#       - { action: write, ga: ${scene.ga}, value: 0 }   # 0 on the bus = scene 1 in ETS`,
     );
   }
+  r.unshift(...proposed);
   return r.length ? ["", "# Examples with addresses from this project: replace `rules: []` with these and adapt.", "# rules:", ...r] : [];
 }
