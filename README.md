@@ -96,7 +96,8 @@ The group addresses go into `groupAddresses` with their DPTs ([Config](docs/conf
 
 Typing every group address and DPT by hand is no fun. [`cli/`](cli/) holds a standalone importer that reads
 your ETS export (`.knxproj`, ETS4/5/6, password-protected too) and writes a starter config: all group addresses
-with name and DPT, grouped like in ETS, each with a comment listing the values knx-actions will see for it.
+with name and DPT, grouped like in ETS, each with a comment listing the values knx-actions will see for it, plus a commented
+proposal of `entities` (lights, blinds, thermostats, sensors guessed from the names) for Home Assistant, Alexa, Google and Apple.
 
 ```sh
 cd cli && bun install

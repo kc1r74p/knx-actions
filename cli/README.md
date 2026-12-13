@@ -13,6 +13,9 @@ bun src/main.ts house.knxproj -o ../config/config.yaml --host 192.168.1.10
 # only the groupAddresses block, e.g. to paste into an existing config
 bun src/main.ts house.knxproj --snippet --only Lighting
 
+# the devices too: lights, blinds, thermostats and sensors guessed from the names, for Home Assistant, Alexa, Google and Apple
+bun src/main.ts house.knxproj --entities
+
 # quick look: which address carries what
 bun src/main.ts house.knxproj --list --only 3/
 ```
@@ -31,6 +34,7 @@ up in your shell history). The project password is the one you set in ETS, not a
 | `--snippet` | only `groupAddresses:`. |
 | `--host <ip>` | KNX/IP interface address for the starter config (else a placeholder with a TODO). |
 | `--only <filter>` | keep addresses starting with it (`1/`, `1/2/`) or inside a group range with that name (case-insensitive). Repeatable. |
+| `--entities` | only the proposed `entities:` block (see below), uncommented, to paste into your config. |
 | `--list` | table of address, name, DPT and values instead of YAML. |
 
 ## What you get
@@ -55,7 +59,34 @@ groupAddresses:
   Bigger objects without a DPT stay commented out: set the DPT in ETS and export again, or fill it in.
 - **Addresses** are always written three-level (`1/2/3`), which is what knx-actions uses. Two-level and free
   projects get the ETS form in the comment.
-- **Example rules** at the end use addresses from your project, commented out: nothing fires until you enable it.
+- **Example rules** at the end use addresses from your project, commented out: nothing fires until you enable it. A light with a status object
+  gets a switch-off at 23:30 that is confirmed by that status object, and a blind gets a close at sunset.
+- **Devices (`entities`):** the starter config also has a commented `entities:` block, guessed from the group address names, the group range
+  names and the DPTs (see below). `--entities` prints just that block.
+
+## Proposed entities
+
+```yaml
+# --- Devices for Home Assistant, Alexa, Google Home and Apple Home: guessed from names and DPTs, read every line ---
+# entities:
+#   wohnzimmer_decke: { type: light, name: "Wohnzimmer Decke", command: 1/0/1, state: 1/1/1, brightness: { command: 1/2/1 } }
+#   wohnzimmer_rollo: { type: cover, name: "Wohnzimmer Rollo", move: 2/0/1, position: { command: 2/1/1 } }
+#   wohnzimmer: { type: climate, name: "Wohnzimmer heating", setpoint: { command: 3/0/1 }, temperature: 3/1/1, preset: { command: 3/2/1 } }
+#   fenster_bad: { type: binary_sensor, name: "Fenster Bad", state: 4/0/1, class: window }
+```
+
+The importer groups addresses with the same device name (the address name without words like *Status*, *Schalten*, *Dimmwert*,
+*Auf/Ab*, *Sollwert*, *Raumtemperatur*, in German or English) and decides from the DPTs and a few words what they form: a **light**
+(1.001 and a lighting word, or a dim value 5.001), a **cover** (1.008, with stop 1.007 and position 5.001), a **thermostat** (a
+setpoint 9.001 with *Sollwert* or *setpoint*, plus the room temperature and the HVAC mode 20.102), a **socket** or pump (1.001 and a
+socket word), **sensors** (temperature, humidity, brightness, power) and **contacts** (windows, doors, presence).
+It is a guess from names: your naming scheme may differ, so read every line, fix the names (they are what you say to Alexa) and
+leave out what you don't want. What it uses: the names, the group range names and the DPTs. ETS 6 functions and rooms are not read.
+
+- **Never switchable:** doors, locks, garage doors, alarms, sirens, heaters, stoves, saunas, doorbells and smoke detectors are not proposed as
+  a light, switch, cover or thermostat, whatever their DPT. Their read-only contacts and sensors still are.
+- Only addresses with a known DPT are used, and the entities need `mqtt: { url: ..., discovery: {} }` in your config:
+  [Entities](../docs/integrations.md#entities-home-assistant-discovery).
 - Names are quoted and `${` is escaped, so a name never triggers env substitution.
 
 ## Supported

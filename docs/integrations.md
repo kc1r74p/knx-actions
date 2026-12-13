@@ -195,7 +195,8 @@ The other way without MQTT (HA calling knx-actions over HTTP) isn't supported ye
 
 `entities` makes KNX lights, covers, sensors and scenes appear in Home Assistant by themselves, with no YAML on the HA side
 (HA's [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery)). From HA they reach Alexa, Google Home
-and Apple Home: [Recipes: voice assistants](recipes.md#recipes-voice-assistants-alexa-google-home-apple).
+and Apple Home: [Recipes: voice assistants](recipes.md#recipes-voice-assistants-alexa-google-home-apple). The [ETS importer](../cli/README.md#proposed-entities)
+proposes the entities for your project (`--entities`).
 
 ```yaml
 mqtt:

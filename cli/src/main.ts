@@ -20,6 +20,7 @@ Options:
       --host <ip>       IP/hostname of your KNX/IP interface for the starter config
       --only <filter>   keep group addresses whose address starts with it ("1/" or "1/2/") or
                         that sit in a group range with that name (case-insensitive); repeatable
+      --entities        only the proposed entities: block (lights, blinds, thermostats, sensors guessed from names and DPTs)
       --list            print a table (address, name, DPT, values) instead of YAML
   -f, --force           overwrite --out
   -h, --help
@@ -40,6 +41,7 @@ function main(argv: string[]): number {
       host: { type: "string" },
       only: { type: "string", multiple: true },
       list: { type: "boolean" },
+      entities: { type: "boolean" },
       force: { type: "boolean", short: "f" },
       help: { type: "boolean", short: "h" },
     },
@@ -57,7 +59,7 @@ function main(argv: string[]): number {
   const project = filter(readProject(readFileSync(file), o.password ?? process.env.KNXPROJ_PASSWORD), o.only);
   const text = o.list
     ? table(project)
-    : toYaml(project, { snippet: o.snippet, source: basename(file), interfaceHost: o.host, date: new Date().toISOString().slice(0, 10) });
+    : toYaml(project, { snippet: o.snippet, entities: o.entities, source: basename(file), interfaceHost: o.host, date: new Date().toISOString().slice(0, 10) });
 
   if (o.out) {
     writeFileSync(o.out, text);
