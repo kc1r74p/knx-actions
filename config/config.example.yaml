@@ -78,6 +78,7 @@ entities:
   living_temperature: { type: sensor, name: Living room temperature, state: 2/1/1, unit: "°C", class: temperature, precision: 1 }
   roof_window: { type: binary_sensor, name: Roof window, state: 2/3/1, class: window }
   scene_cinema: { type: scene, name: Cinema, command: 5/1/3, value: 2 }            # KNX scene 3 (0-based)
+  living_heating: { type: climate, name: Living room heating, setpoint: { command: 2/1/11, state: 2/1/12 }, temperature: 2/1/1 }   # target, current temperature
 
 # Optional: who is home, from the LAN's ARP table (Linux + host networking, no router API) and/or from routers.
 # A person is home while any of their devices was seen within awayAfter. List only devices that leave
@@ -337,6 +338,8 @@ groupAddresses:
   2/1/5:  { name: Bedroom temperature,        dpt: "9.001" }
   2/1/6:  { name: Bedroom heating enable,     dpt: "1.001" }
   2/1/4:  { name: Heat pump setpoint,         dpt: "9.001" }
+  2/1/11: { name: Living room setpoint,       dpt: "9.001" }
+  2/1/12: { name: Living room setpoint status, dpt: "9.001" }
   2/1/9:  { name: Outdoor temperature,        dpt: "9.001" }
   3/1/1:  { name: Blinds living room,         dpt: "1.008" }
   3/2/1:  { name: Awning terrace,             dpt: "1.008" }

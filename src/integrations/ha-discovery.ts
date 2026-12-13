@@ -152,6 +152,65 @@ export function buildEntities(cfg: Config, o = discoveryOptions(cfg.mqtt?.discov
         feed(e.state, t("state"), (v) => (e.invert ? (truthy(v) ? "OFF" : "ON") : onOff(v)));
         config("binary_sensor", { state_topic: t("state"), payload_on: "ON", payload_off: "OFF", ...(e.class && { device_class: e.class }) });
         break;
+      case "climate": {
+        const kind = e.kind ?? "heat";
+        const sp = e.setpoint!;
+        const min = e.min ?? 10;
+        const max = e.max ?? 30;
+        const step = e.step ?? 0.5;
+        const one = (n: number) => String(Math.round(n * 10) / 10);
+        const extra: Record<string, unknown> = {
+          temperature_command_topic: t("temperature/set"),
+          temperature_state_topic: t("temperature/state"),
+          min_temp: min,
+          max_temp: max,
+          temp_step: step,
+          precision: 0.1,
+          temperature_unit: "C",
+        };
+        // target temperature: rounded to the step, inside the range
+        command(t("temperature/set"), (p) => {
+          const v = num(p);
+          if (v === undefined || v < min || v > max) return undefined;
+          const r = Math.round((Math.round(v / step) * step) * 100) / 100;
+          return { ga: sp.command, value: r, ...(!sp.state && { echo: { topic: t("temperature/state"), text: one(r) } }) };
+        });
+        feed(sp.state, t("temperature/state"), (v) => (num(v) === undefined ? undefined : one(num(v)!)));
+        if (e.temperature) {
+          feed(e.temperature, t("current"), (v) => (num(v) === undefined ? undefined : one(num(v)!)));
+          extra.current_temperature_topic = t("current");
+        }
+        if (e.enable) {
+          const en = e.enable;
+          Object.assign(extra, { modes: ["off", kind], mode_command_topic: t("mode/set"), mode_state_topic: t("mode/state") });
+          command(t("mode/set"), (p) => {
+            const m = p.toLowerCase();
+            if (m !== "off" && m !== kind) return undefined;
+            return { ga: en.command, value: m !== "off", ...(!en.state && { echo: { topic: t("mode/state"), text: m } }) };
+          });
+          feed(en.state, t("mode/state"), (v) => (truthy(v) ? kind : "off"));
+        } else {
+          // always on: HA wants a mode, so show the one mode (a template that ignores the retained availability message)
+          Object.assign(extra, { modes: [kind], mode_state_topic: `${o.base}/status`, mode_state_template: `{{ '${kind}' }}` });
+        }
+        if (e.preset) {
+          const pr = e.preset;
+          // DPT 20.102 HVAC mode <-> HA preset: Auto is "none"
+          const names = ["none", "comfort", "away", "eco", "protection"];
+          Object.assign(extra, { preset_modes: names.slice(1), preset_mode_command_topic: t("preset/set"), preset_mode_state_topic: t("preset/state") });
+          command(t("preset/set"), (p) => {
+            const i = names.indexOf(p.toLowerCase());
+            return i < 0 ? undefined : { ga: pr.command, value: i, ...(!pr.state && { echo: { topic: t("preset/state"), text: names[i]! } }) };
+          });
+          feed(pr.state, t("preset/state"), (v) => (typeof num(v) === "number" ? names[num(v)!] : undefined));
+        }
+        if (e.active) {
+          feed(e.active, t("action"), (v) => (truthy(v) ? (kind === "cool" ? "cooling" : "heating") : "idle"));
+          extra.action_topic = t("action");
+        }
+        config("climate", extra);
+        break;
+      }
       case "scene":
         command(t("set"), (p) => (/^on$/i.test(p) ? { ga: e.command!, value: e.value } : undefined));
         config("scene", { command_topic: t("set"), payload_on: "ON" });

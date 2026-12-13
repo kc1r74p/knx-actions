@@ -225,6 +225,15 @@ entities:
   living_temperature: { type: sensor, name: Living room temperature, state: 2/1/1, unit: "°C", class: temperature, precision: 1 }
   basement_window: { type: binary_sensor, name: Basement window, state: 8/0/4, class: window }
   movie_night: { type: scene, name: Movie night, command: 5/1/3, value: 2 }   # KNX scene 3 (0-based: 2)
+  living_heating:                       # a thermostat: "set the living room heating to 21 degrees"
+    type: climate
+    name: Living room heating
+    area: Living room
+    setpoint: { command: 2/2/11, state: 2/2/12 }          # target temperature (DPT 9.001)
+    temperature: 2/2/21                                   # current room temperature, optional
+    enable: { command: 2/2/9, state: 2/2/10 }             # on / off, optional
+    preset: { command: 2/2/1, state: 2/2/31 }             # HVAC mode (DPT 20.102), optional
+    active: 2/2/41                                        # true while the valve is open: HA shows "heating", optional
 ```
 
 ### Entity types
@@ -237,6 +246,21 @@ entities:
 | `sensor` | `state`, `unit?`, `class?`, `precision?` | `class` is HA's device class (`temperature`, `humidity`, `power`, `energy`, ...). |
 | `binary_sensor` | `state`, `class?`, `invert?` | Window / door contacts, motion. `class`: `window`, `door`, `motion`, ... |
 | `scene` | `command`, `value` | Activating it writes `value` to the scene GA. KNX scenes are 0-based: scene 3 = `2`. |
+| `climate` | `setpoint { command, state? }`, `temperature?`, `enable? { command, state? }`, `preset? { command, state? }`, `active?`, `kind?`, `min?`, `max?`, `step?` | A thermostat: heating, floor heating, AC. See below. |
+
+**Climate:** `setpoint` is the target temperature (DPT 9.001), written when someone says "set the living room to 21"; the value is rounded to
+`step` (0.5) and must be inside `min`..`max` (10..30 °C), anything else is ignored. The other fields are optional and add what the thermostat has:
+
+| Field | HA / voice assistants | KNX |
+| --- | --- | --- |
+| `temperature` | the current room temperature ("what is the temperature") | DPT 9.001 |
+| `enable` | the modes `off` and `heat` (or `cool` with `kind: cool`) | on / off, DPT 1.001 or 1.003 (`true` = on). Without it the thermostat counts as always on |
+| `preset` | presets `comfort`, `away`, `eco`, `protection`; none = Auto | the HVAC mode, DPT 20.102: 0 Auto, 1 Comfort, 2 Standby, 3 Economy, 4 Building protection |
+| `active` | the action: `heating` / `cooling` while true, `idle` otherwise | a GA that is true while the valve is open or the unit runs, DPT 1.001 |
+
+Alexa and Google (through Home Assistant Cloud) and Apple Home show it as a thermostat with a target temperature and modes; the presets are
+for HA's own UI and automations (Alexa and Google don't use them). The target is the thermostat's own setpoint object: some thermostats store a
+received setpoint permanently, so don't write it every few minutes from a rule.
 
 Every entity also takes `name` (required, unique), `area?` (HA's suggested area) and `interface?` (default: the first).
 
@@ -255,7 +279,7 @@ Every entity also takes `name` (required, unique), `area?` (HA's suggested area)
   Entities of a knx-actions that is no longer running stay in HA until you delete them there. `mqtt` itself (also `discovery`) needs a restart.
 - **Rules:** entities and rules coexist. A rule that writes the same GA changes the state in HA through its status object,
   and the `mqtt` trigger sees HA's commands on `knx-actions/<id>/set` too (rules can react to what people say).
-- Not (yet) supported: climate (heating and AC), fans, locks, alarm panels, RGB lights. They take more fields each;
+- Not (yet) supported: fans, locks, alarm panels, RGB lights, climate with a fan speed or swing. They take more fields each;
   `mqtt` rules and the HA YAML route still work for them.
 
 ## Webhooks

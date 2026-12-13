@@ -220,6 +220,19 @@ function checkEntities(cfg: Config, err: (m: string) => void) {
         only("state", "class", "invert");
         ga(e.state, `${at}.state`);
         break;
+      case "climate": {
+        only("setpoint", "temperature", "enable", "preset", "active", "kind", "min", "max", "step");
+        pair(e.setpoint, `${at}.setpoint`);
+        if (e.temperature !== undefined) ga(e.temperature, `${at}.temperature`);
+        if (e.enable !== undefined) pair(e.enable, `${at}.enable`);
+        if (e.preset !== undefined) pair(e.preset, `${at}.preset`);
+        if (e.active !== undefined) ga(e.active, `${at}.active`);
+        if (e.kind !== undefined && e.kind !== "heat" && e.kind !== "cool") err(`${at}.kind must be "heat" or "cool"`);
+        for (const f of ["min", "max"] as const) if (e[f] !== undefined && !(typeof e[f] === "number" && e[f]! >= -20 && e[f]! <= 60)) err(`${at}.${f} must be a temperature in °C`);
+        if ((e.min ?? 10) >= (e.max ?? 30)) err(`${at}: min must be below max`);
+        if (e.step !== undefined && !(typeof e.step === "number" && e.step >= 0.1 && e.step <= 5)) err(`${at}.step must be 0.1-5`);
+        break;
+      }
       case "scene":
         only("command", "value");
         ga(e.command, `${at}.command`);
