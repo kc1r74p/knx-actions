@@ -57,7 +57,7 @@ export function toYaml(p: Project, o: YamlOptions = {}): string {
   }
 
   out.push(
-    "# Starter config: set the interface, check the rules, then run knx-actions with it. Reference: README.md (\"Config\").",
+    "# Starter config: set the interface, check the rules, then run knx-actions with it. Reference: docs/config.md.",
     "",
     "# timezone: Europe/Berlin",
     "# location: { latitude: 52.52, longitude: 13.405 }   # for sunrise/sunset triggers",

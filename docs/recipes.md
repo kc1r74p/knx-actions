@@ -1,0 +1,606 @@
+# Recipes
+
+- [Recipes: heat pumps and PV](#recipes-heat-pumps-and-pv)
+- [Recipes: wallboxes](#recipes-wallboxes)
+- [Recipes: Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota)
+- [Recipes: door intercoms and cameras](#recipes-door-intercoms-and-cameras)
+- [Recipes: push and chat messages](#recipes-push-and-chat-messages)
+- [Recipes: Sonos](#recipes-sonos)
+
+## Recipes: heat pumps and PV
+
+### Safety with heavy loads
+
+Heating rods, heat pumps, heaters and wallboxes draw kilowatts. Switching them too often or leaving them on
+by mistake wears contactors and compressors, trips fuses and can overheat things. In every rule that switches one:
+
+- **knx-actions is convenience, not a safety device.** Keep the hardware protections: the heating rod's own
+  thermostat and safety cut-out, the heat pump's internal minimum run and pause times, correctly rated
+  actuators/contactors and fuses.
+- **Wait for a stable signal:** `for: 5m` on the trigger, so a cloud or a kettle doesn't switch anything.
+- **Hysteresis:** the on and off thresholds need a gap bigger than the load itself (heating rod 3 kW: on at
+  3.5 kW export, off when importing), otherwise switching it on immediately triggers the off rule.
+- **Minimum time between switchings:** `cooldown` (15–20 min for compressors).
+- **Confirm every switch:** `verify` with the actuator's status object, and `onFail` to alert you when it
+  didn't switch, especially when it didn't switch *off*.
+- **Always an off rule**, plus a **maximum runtime**: a `delay` then off in the rule, and, better, the
+  actuator channel's own maximum on-time / staircase function. A knx-actions restart drops a waiting `delay`;
+  the actuator's timer still runs.
+- **Plausibility limits** on values written to devices: `above`/`below` on the trigger, and `verify` on `modbus` actions.
+- **Stay within the allowed power.** Never let rules switch on more load than the circuit, the actuator/contactor,
+  the main fuse and your grid connection allow, and never switch several big loads on together beyond that.
+  If a device or a combination needs more power than you're allowed, **contact your grid operator first**
+  (and an electrician): bigger loads often have to be registered or approved. In Germany, for example, wallboxes,
+  heat pumps and storage above 4.2 kW are "controllable devices" under §14a EnWG and must be registered with the
+  grid operator; wallboxes above 11 kW need its approval. Rules in knx-actions don't replace that.
+- **Never work around a remote shutdown.** When the grid operator blocks or dims a load (utility lock / "EVU-Sperre",
+  ripple control receiver, §14a control box, SG Ready state 1), no rule may switch it back on, raise its power or
+  bridge the contact: that is not allowed, and the lock protects the grid. Wire the lock to the device as the
+  operator specifies. If the lock signal is also on the bus (e.g. via a binary input), use it to keep your own
+  rules from switching during the lock:
+
+  ```yaml
+  - name: PV surplus -> wallbox on
+    when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, below: -4500, for: 5m }
+    if: { state: [{ ga: 7/0/1, value: false }] }           # utility lock not active (binary input on the control box relay)
+    cooldown: 15m
+    then:
+      - { action: write, ga: 7/7/1, value: true, verify: { ga: 7/7/2 } }
+  ```
+
+  An unknown lock state never matches, so the rule stays off until the lock state is known.
+- **Stagger big loads:** a `delay: 30s` between switching two of them on, instead of both at once.
+- **Not on battery:** with a [grid monitor](monitors.md#grid-monitor-power-outages), add `if: { grid: up }` so heavy loads never
+  start while the house runs on a UPS or battery or the grid is out of spec, and bring them back last after an outage (`event: up, for: 15m`).
+- **Try new rules with a `log` action first**, then switch the real load.
+
+**Heat pumps have no common API.** Each brand has its own Modbus register list, often only through a gateway
+(Stiebel Eltron ISG, Daikin, Nibe and Lambda built in), or a cloud API (Viessmann, Vaillant, Panasonic, Buderus/Bosch)
+that knx-actions doesn't use. Buderus, Bosch, Junkers and Nefit: see [EMS-ESP](#buderus-bosch-junkers-via-ems-esp) below. Easiest first:
+
+1. **A KNX gateway for the heat pump**, if the vendor sells one: then it's plain group addresses.
+2. **SG Ready**: almost every German heat pump has it. It's just **two contacts**, so any KNX switch
+   actuator drives it, no API needed:
+
+   | Contact 1 | Contact 2 | State |
+   | --- | --- | --- |
+   | closed | open | 1: blocked (utility lock) |
+   | open | open | 2: normal |
+   | open | closed | 3: recommended on (e.g. PV surplus: heat the buffer/hot water more) |
+   | closed | closed | 4: forced on |
+
+   Which terminal is contact 1 or 2 differs by vendor: check the manual.
+
+   ```yaml
+   - name: PV surplus -> heat pump SG Ready state 3
+     when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, below: -2000, for: 10m }  # exporting > 2 kW
+     cooldown: 20m                                          # no state change more often than every 20 minutes
+     then:
+       - action: write
+         ga: 7/6/2                                          # actuator channel on contact 2
+         value: true
+         verify: { ga: 7/6/12, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "SG Ready contact did not close: {{error}}" }] }
+
+   - name: No surplus -> back to normal
+     when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, above: 0, for: 10m }       # importing again
+     cooldown: 20m
+     then:
+       - action: write
+         ga: 7/6/2
+         value: false
+         verify: { ga: 7/6/12, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "SG Ready contact did not open: {{error}}" }] }
+   ```
+
+   `for` and `cooldown` in minutes keep the compressor from cycling. SG Ready is a *request*: the heat pump
+   still applies its own run and pause times. Leave state 1 (utility lock) to the utility's control box, and
+   use state 4 (forced on) only if the manual allows it for your setup.
+
+   **Heating rod on PV surplus**, with hysteresis, confirmation, a max runtime and an off rule:
+
+   ```yaml
+   - name: PV surplus -> heating rod on (max 2 h)
+     when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, below: -3500, for: 5m }  # exporting > 3.5 kW (rod: 3 kW)
+     cooldown: 15m
+     then:
+       - action: write
+         ga: 7/3/1
+         value: true
+         verify: { ga: 7/3/2, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Heating rod did not switch on: {{error}}" }] }
+       - { action: delay, for: 2h }                         # max runtime (set one in the actuator channel too)
+       - action: write
+         ga: 7/3/1
+         value: false
+         verify: { ga: 7/3/2, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Heating rod did NOT switch off: {{error}}" }] }
+
+   - name: Surplus gone -> heating rod off
+     when: { type: modbus, host: 192.168.1.70, unit: 240, sunspec: meter.W, every: 30s, above: 0, for: 2m }      # importing: rod uses more than PV gives
+     then:
+       - action: write
+         ga: 7/3/1
+         value: false
+         verify: { ga: 7/3/2, onFail: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Heating rod did NOT switch off: {{error}}" }] }
+   ```
+
+   With the rod on, the meter shows 3 kW less export, so the on threshold (3.5 kW export) is above the rod's
+   own power: switching on doesn't push the reading into the off range.
+3. **Modbus TCP with the vendor's register list** ([Modbus TCP](integrations.md#modbus-tcp)). Start with read-only triggers;
+   write setpoints only after checking register, format and scale against the manual, and limit them with
+   `above`/`below` on the trigger. Some heat pumps store holding registers in flash: don't write them every
+   minute (use `cooldown`, and write only on change).
+
+### Buderus, Bosch, Junkers via EMS-ESP
+
+Buderus heat pumps (and Bosch, Junkers, Nefit boilers and heat pumps) talk on the **EMS bus** inside the unit. Their
+LAN/internet module only connects to the vendor cloud (MyBuderus / HomeCom): no local API, no Modbus TCP. The
+open-source **[EMS-ESP](https://emsesp.org)** gateway (a small board on the EMS service jack or bus) reads that bus and
+publishes everything on **MQTT** and a **REST API**: flow/return/outdoor/hot water temperatures, compressor state and
+power, energy counters, modes. knx-actions reads both with existing triggers.
+
+Field names depend on the EMS-ESP version and on what your unit reports: check them once in the EMS-ESP web UI, or
+with an MQTT client on `ems-esp/#` (the base topic is `ems-esp` by default). The names below are examples.
+
+```yaml
+# MQTT (recommended): EMS-ESP publishes the boiler/heat pump values as one JSON message, e.g. ems-esp/boiler_data
+- name: Heat pump flow temperature
+  when: { type: mqtt, topic: ems-esp/boiler_data, path: curflowtemp }    # fires when the value changes
+  then:
+    - { action: log, message: "flow {{value}} °C" }
+
+- name: Hot water below 40 °C
+  when: { type: mqtt, topic: ems-esp/boiler_data, path: dhw.curtemp, below: 40, for: 10m }
+  cooldown: 2h
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Hot water at {{value}} °C" }
+
+- name: Heat pump energy - every kWh
+  when: { type: mqtt, topic: ems-esp/boiler_data, path: nrgconstotal, increase: 1 }   # kWh counter
+  then:
+    - { action: log, message: "heat pump used +{{increase}} kWh" }
+
+# REST, without a broker: one value per URL, the reading is in "value"
+- name: Outdoor temperature from the heat pump
+  when: { type: http, url: http://ems-esp.local/api/boiler/outdoortemp, every: 5m, path: value }
+  then:
+    - { action: log, message: "outside {{value}} °C" }
+```
+
+- `ems-esp/boiler_data` holds the boiler/heat pump values; thermostat and mixer circuits have their own topics
+  (`ems-esp/thermostat_data`, `ems-esp/mixer_data`, ...).
+- EMS-ESP also takes **commands** (setpoints, modes, one-time hot water charge) via MQTT and REST. Those change the heat
+  pump's settings, so treat them like any heavy load ([safety](#safety-with-heavy-loads)): `cooldown`, plausible values
+  only, and never work around a utility lock. Use `mqtt` / `webhook` actions with the topics and URLs from the EMS-ESP
+  docs, and try them with a `log` action first.
+- SG Ready (above) works with Buderus heat pumps too, without any gateway.
+
+**PV without Modbus:** some inverters offer a local HTTP API, which the [`http` trigger](integrations.md#polling-http-apis)
+polls directly. Example: Fronius Solar API (enable it in the inverter's web UI; check the field names once in a browser):
+
+```yaml
+- name: Fronius PV power -> KNX (DPT 14.056, W)
+  when:
+    type: http
+    url: http://192.168.1.70/solar_api/v1/GetPowerFlowRealtimeData.fcgi
+    every: 1m
+    path: Body.Data.Site.P_PV                            # W; P_Grid (< 0: feeding in), P_Load
+  then:
+    - { action: write, ga: 7/3/10, value: "{{value.Body.Data.Site.P_PV}}" }
+```
+
+## Recipes: wallboxes
+
+Wallboxes have no common local API. Most speak one of: **Modbus TCP** (ABL, Alfen, Mennekes, Webasto, Vestel,
+KEBA, boxes with a Phoenix Contact controller, each with its own register list), a **local HTTP/MQTT API**
+(go-e, openWB, Tinkerforge WARP, cFos), or **OCPP** to a backend. Some vendors sell a KNX gateway; then
+it's plain group addresses. knx-actions reads all of the local ones with existing triggers, so "car plugged
+in", "charging started" and "charging done" become events, and writes them with `mqtt`, `webhook` and
+`modbus` actions.
+
+**OCPP:** if the box can be pointed at an OCPP 1.6J backend (most can, in the web UI or the installer app),
+knx-actions can be that backend: status, sessions and meter values as triggers, start/stop and the current limit
+as an action, one config for every brand. See [OCPP wallboxes](integrations.md#ocpp-wallboxes) (incl. PV surplus and cheapest
+hours). It replaces the vendor cloud for that box; if you need the cloud or evcc to control the box, use the
+recipes below instead.
+
+**Leave the charging control to the wallbox or to evcc.** PV-surplus charging needs a minimum current (6 A),
+careful phase switching and hysteresis; a home-made loop that writes the current every few seconds wears
+contactors and the car's charger. Use knx-actions for events, modes and limits, not to regulate the current.
+The [safety rules for heavy loads](#safety-with-heavy-loads) apply: `if: { grid: up }`, `cooldown`, never
+work around the grid operator's control box (§14a in Germany), and register the wallbox as required.
+
+**evcc (recommended):** [evcc](https://evcc.io) is an open-source charge controller that talks to 100+
+wallboxes and does PV-surplus charging properly. It publishes its state on MQTT and takes commands there, so
+one recipe covers almost every wallbox. Enable MQTT in evcc (`mqtt:` in `evcc.yaml`, same broker as
+knx-actions); loadpoints are numbered from 1. Check the topics once with `mosquitto_sub -t 'evcc/#' -v`.
+
+```yaml
+- name: Car plugged in -> garage light
+  when: { type: mqtt, topic: evcc/loadpoints/1/connected, value: true }
+  if: { between: [sunset, sunrise] }
+  then:
+    - { action: write, ga: 1/5/1, value: true }
+
+- name: Charging started -> KNX status
+  when: { type: mqtt, topic: evcc/loadpoints/1/charging }       # fires on every change: true / false
+  then:
+    - { action: write, ga: 7/7/10, value: "{{value}}" }
+
+- name: Charging stopped -> push
+  when: { type: mqtt, topic: evcc/loadpoints/1/charging, value: false, for: 5m }   # stopped for 5 minutes
+  cooldown: 1h                                                   # in PV mode, clouds pause charging too
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Car stopped charging" }
+
+- name: Charge power -> KNX display (DPT 14.056, W)
+  when: { type: mqtt, topic: evcc/loadpoints/1/chargePower }
+  then:
+    - { action: write, ga: 7/7/11, value: "{{value}}" }
+
+- name: KNX button -> evcc PV charging
+  when: { type: telegram, ga: 7/7/1, value: false }              # DPT 1.001: off = PV only
+  cooldown: 30s
+  then:
+    - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: pv }
+
+- name: KNX button -> evcc fast charging
+  when: { type: telegram, ga: 7/7/1, value: true }               # on = charge now, at full power
+  cooldown: 30s
+  then:
+    - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: now }
+
+- name: Grid unstable -> stop charging
+  when: { type: grid, event: unstable }                          # needs the grid monitor
+  then:
+    - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: "off" }
+
+- name: Grid stable again for 15 min -> back to PV charging
+  when: { type: grid, event: up, for: 15m }
+  then:
+    - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: pv }
+```
+
+evcc modes are `off`, `pv`, `minpv` and `now`. `charging` turns `false` whenever charging pauses, also when
+clouds stop PV charging; for "car full", watch `vehicleSoc` (if evcc knows the car) instead. More values (`chargedEnergy` in Wh for the session, `vehicleSoc`,
+site-wide `evcc/site/gridPower` and `pvPower`) work the same way.
+
+**go-e Charger (HTTP API v2):** enable "HTTP API v2" in the go-e app. `/api/status?filter=car,wh` returns the
+car state (`car`: 1 idle, 2 charging, 3 waiting for the car, 4 complete, 5 error) and the energy since plugging in
+(`wh`, Wh); `/api/set?frc=1` forces charging off, `frc=0` gives control back (`frc=2` forces it on). After an
+outage the box may start charging on its own before the grid counts as up; the rules below stop it then and
+release it after 15 stable minutes.
+
+```yaml
+- name: go-e charging complete -> push
+  when: { type: http, url: "http://192.168.1.80/api/status?filter=car,wh", every: 30s, path: car, value: 4 }
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Car full, {{value.wh}} Wh charged" }
+
+- name: go-e error -> push
+  when: { type: http, url: "http://192.168.1.80/api/status?filter=car", every: 30s, path: car, value: 5, for: 1m }
+  then:
+    - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Wallbox reports an error" }
+
+- name: Grid unstable -> go-e off
+  when: { type: grid, event: unstable }
+  then:
+    - { action: webhook, url: "http://192.168.1.80/api/set?frc=1", method: GET }
+
+- name: Power back after an outage -> keep go-e off for now
+  when: { type: grid, event: up, from: down }                    # during the outage the box has no power to talk to
+  then:
+    - { action: webhook, url: "http://192.168.1.80/api/set?frc=1", method: GET }
+
+- name: Grid stable for 15 min -> go-e back to normal
+  when: { type: grid, event: up, for: 15m }
+  then:
+    - { action: webhook, url: "http://192.168.1.80/api/set?frc=0", method: GET }
+```
+
+**openWB, Tinkerforge WARP and others with MQTT:** they publish their state on MQTT too, with their own topic
+names. Find the topic for the charging state with `mosquitto_sub -t '#' -v` while plugging in, then use an `mqtt`
+trigger with `value` (and `path` for JSON payloads), like the evcc recipes.
+
+**Modbus wallboxes:** most expose the **charging state** in one register, often coded after IEC 61851:
+A = no car, B = car connected, C = charging, (D = charging with ventilation), E/F = error. Some use letters, most
+numbers; the meaning is in the wallbox's Modbus documentation. A `modbus` trigger with `value` fires when the
+box enters that state:
+
+```yaml
+- name: Wallbox - car connected
+  when: { type: modbus, host: 192.168.1.81, unit: 1, kind: input, register: 100, every: 10s, value: 2 }   # register and value: from the manual
+  then:
+    - { action: write, ga: 1/5/1, value: true }
+
+- name: Wallbox - charging power to KNX
+  when: { type: modbus, host: 192.168.1.81, unit: 1, kind: input, register: 120, format: uint32, every: 30s }   # W, from the manual
+  then:
+    - { action: write, ga: 7/7/11, value: "{{value}}" }
+```
+
+- Poll every 10–30 s; many wallbox controllers handle only one Modbus connection, so don't run a second
+  Modbus client (evcc, a vendor tool) against the same box at the same time, or let only one of them write.
+- Writing the current setpoint (`modbus` action) is possible, but some boxes store it in flash or need it
+  refreshed within a timeout, or they fall back to a safe current. Read the manual first, keep the value within
+  the box's and the circuit's limits, and limit how often you write (`cooldown`).
+- Some boxes switch Modbus off by default or need a "remote control" mode enabled in their settings.
+
+**Not covered:** EEBus, and cloud-only APIs (Easee, Zaptec, Wallbox). OCPP: see [OCPP wallboxes](integrations.md#ocpp-wallboxes)
+(the box talks to *one* backend, so knx-actions then replaces the vendor cloud or company billing).
+
+## Recipes: Shelly, Zigbee2MQTT, Tasmota
+
+No extra integration needed: these speak HTTP or MQTT, so `webhook`, `mqtt` and MQTT triggers cover them.
+Many devices publish JSON objects; match one field with `path`.
+
+**Shelly** (Gen2+ / Plus / Pro, local RPC over HTTP; MQTT can be switched on in the Shelly web UI):
+
+```yaml
+- name: KNX switch -> Shelly relay (garden pump)
+  when: { type: telegram, ga: 7/0/1 }
+  then:
+    - { action: webhook, url: "http://192.168.1.60/rpc/Switch.Set", body: { id: 0, on: "{{value}}" } }
+
+- name: Shelly relay state -> KNX status object        # Shelly MQTT: <prefix>/status/switch:0
+  when: { type: mqtt, topic: shelly-pump/status/switch:0, path: output }
+  then:
+    - { action: write, ga: 7/0/2, value: "{{value.output}}" }
+```
+
+**Zigbee2MQTT** (Zigbee buttons, sensors and lamps next to KNX):
+
+```yaml
+- name: Zigbee button single press -> KNX hallway light on
+  when: { type: mqtt, topic: zigbee2mqtt/hall_button, path: action, value: single }
+  then:
+    - { action: write, ga: 1/1/2, value: true }
+
+- name: Zigbee balcony sensor -> KNX temperature (DPT 9.001)
+  when: { type: mqtt, topic: zigbee2mqtt/balcony_sensor, path: temperature }
+  then:
+    - { action: write, ga: 4/2/1, value: "{{value.temperature}}" }
+
+- name: KNX button -> Zigbee lamp toggle
+  when: { type: telegram, ga: 1/1/5, value: true }
+  then:
+    - { action: mqtt, topic: zigbee2mqtt/desk_lamp/set, payload: { state: TOGGLE } }
+```
+
+**Tasmota** (plain `ON`/`OFF` payloads):
+
+```yaml
+- name: KNX switch -> Tasmota plug
+  when: { type: telegram, ga: 7/1/1, value: true }
+  then:
+    - { action: mqtt, topic: cmnd/coffee_plug/POWER, payload: "ON" }
+
+- name: Tasmota plug state -> KNX status
+  when: { type: mqtt, topic: stat/coffee_plug/POWER, value: "ON" }
+  then:
+    - { action: write, ga: 7/1/2, value: true }
+```
+
+## Recipes: door intercoms and cameras
+
+Doorbells, intercoms and security cameras tell others about a button press or motion in one of these ways:
+
+| Device | How | Here |
+|---|---|---|
+| Reolink cameras, Reolink Video Doorbell | Webhook: HTTP POST with JSON on motion / AI detection (newer firmware; not for cameras behind an NVR) | `webhook` trigger, `path: alarm.type` |
+| Akuvox, DoorBird, 2N, Hikvision, Dahua intercoms | "Action URL" / HTTP notification: a plain GET to a URL you enter, per event | `webhook` trigger on a hook with `get: true`, `query` |
+| Most IP cameras and NVRs, Reolink behind an NVR | ONVIF events | `onvif` trigger ([ONVIF events](integrations.md#onvif-events)) |
+| Frigate, Scrypted, ring-mqtt, eufy-security-ws (cloud doorbells: Ring, Nest, Eufy) | MQTT | `mqtt` trigger |
+
+**Akuvox** (door phones like R20, R25, R26, E12, E21, R29, X912): set the Action URLs in the web UI
+(Phone → Action URL, older firmware; or per feature: Intercom → Motion → Action to Execute → HTTP). Pressing the
+button starts a SIP call, so "Make Call" is the doorbell. Akuvox sends GET, so the hook needs `get: true`:
+
+```yaml
+webhooks:
+  intercom: { token: "${INTERCOM_TOKEN}", get: true }
+
+rules:
+  # Action URL "Make Call": http://knx-actions:8080/hooks/intercom?token=<token>&event=call&to=$remote
+  - name: Doorbell -> gong + hall light
+    when: { type: webhook, hook: intercom, query: event, value: call }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  # Motion: http://knx-actions:8080/hooks/intercom?token=<token>&event=motion
+  - name: Intercom motion after dark -> porch light 5 minutes
+    when: { type: webhook, hook: intercom, query: event, value: motion }
+    if: { between: [sunset, sunrise] }
+    mode: restart
+    then:
+      - { action: write, ga: 1/1/3, value: true }
+      - { action: delay, for: 5m }
+      - { action: write, ga: 1/1/3, value: false }
+
+  # Relay Triggered: http://knx-actions:8080/hooks/intercom?token=<token>&event=relay&state=$relay1status
+  - name: Door opened by the intercom -> KNX status
+    when: { type: webhook, hook: intercom, query: event, value: relay }
+    then:
+      - { action: write, ga: 1/1/4, value: true }
+
+  # The other way round: open the door from KNX (Akuvox HTTP API; user/password set on the device)
+  - name: KNX button -> open the door
+    when: { type: telegram, ga: 1/1/5, value: true }
+    then:
+      - { action: webhook, method: GET, url: "http://192.168.1.70/fcgi/OpenDoor?action=OpenDoor&DoorNum=1", headers: { Authorization: "Basic ${INTERCOM_BASIC}" } }
+```
+
+**Reolink** (cameras on current firmware, Video Doorbell; battery cameras only have this): web UI → Settings →
+Surveillance → Push → Webhook (the Doorbell 2nd Gen also in the app), URL
+`http://knx-actions:8080/hooks/frontcam?token=<token>`. The default body is JSON with `alarm.type`,
+`alarm.channelName` and the time; log one call to see your camera's type names:
+
+```yaml
+webhooks:
+  frontcam: { token: "${FRONTCAM_TOKEN}" }
+
+rules:
+  - name: Front camera -> log the call (to see the fields)
+    when: { type: webhook, hook: frontcam }
+    then:
+      - { action: log, message: "{{body}}" }
+
+  - name: Front camera motion -> driveway light
+    when: { type: webhook, hook: frontcam }
+    cooldown: 2m
+    then:
+      - { action: write, ga: 1/2/1, value: true }
+```
+
+Cameras behind a Reolink NVR or Home Hub don't send webhooks: use [ONVIF events](integrations.md#onvif-events) on the recorder.
+
+## Recipes: push and chat messages
+
+All of these are a `webhook` with the right URL and body. Secrets come from the environment; quote them
+when they sit inside `{ }`.
+
+ntfy, Pushover, Telegram and Gotify also have their own action: [`notify`](integrations.md#push-messages-and-acknowledgment)
+(named targets, acknowledgment, escalation). Plain email has its own action: [`email`](integrations.md#email-smtp-imap).
+
+**Push apps:**
+
+```yaml
+# ntfy: the body is the message
+- { action: webhook, url: "https://ntfy.sh/my-knx-alerts", headers: { Title: "Doorbell" }, body: "Someone is at the door" }
+
+# Pushover
+- action: webhook
+  url: https://api.pushover.net/1/messages.json
+  body: { token: "${PUSHOVER_TOKEN}", user: "${PUSHOVER_USER}", message: "Water alarm in the basement!" }
+
+# Telegram bot
+- action: webhook
+  url: "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage"
+  body: { chat_id: "${TELEGRAM_CHAT}", text: "Window open and it's raining ({{value}})" }
+
+# Gotify (self-hosted)
+- action: webhook
+  url: "https://gotify.example.org/message?token=${GOTIFY_TOKEN}"
+  body: { title: "KNX", message: "Water alarm in the basement!", priority: 8 }
+```
+
+**Slack** ([incoming webhook](https://api.slack.com/messaging/webhooks): create a Slack app, enable incoming
+webhooks, pick the channel):
+
+```yaml
+- action: webhook
+  url: "${SLACK_WEBHOOK_URL}"                            # https://hooks.slack.com/services/...
+  body: { text: ":rotating_light: Water alarm in the basement ({{ga}})" }
+```
+
+**Discord** (channel settings → Integrations → Webhooks):
+
+```yaml
+- action: webhook
+  url: "${DISCORD_WEBHOOK_URL}"                          # https://discord.com/api/webhooks/<id>/<token>
+  body: { content: "Doorbell rang" }
+```
+
+**Microsoft Teams**: the old "Incoming Webhook" connectors are retired. Use a **Workflow** instead: in the
+channel, *Workflows* → template *"Post to a channel when a webhook request is received"*, then copy its URL.
+It expects an Adaptive Card:
+
+```yaml
+- action: webhook
+  url: "${TEAMS_WEBHOOK_URL}"
+  body:
+    type: message
+    attachments:
+      - contentType: application/vnd.microsoft.card.adaptive
+        content:
+          type: AdaptiveCard
+          version: "1.4"
+          body:
+            - { type: TextBlock, weight: Bolder, text: "KNX alarm" }
+            - { type: TextBlock, wrap: true, text: "Living room is {{value}} °C" }
+```
+
+**Signal** via a self-hosted [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) container
+(registered to a spare number):
+
+```yaml
+- action: webhook
+  url: http://signal-api:8080/v2/send
+  body: { number: "${SIGNAL_SENDER}", recipients: ["${SIGNAL_RECIPIENT}"], message: "Garage door still open" }
+```
+
+**WhatsApp** has no simple official way in. The WhatsApp Business (Cloud) API needs a Meta business account
+and pre-approved message templates for messages you start. For alarms, ntfy, Telegram or Signal are the easier
+choice. For personal use, the free third-party service [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/)
+works with a `GET` (register your number there for an API key; keep the text URL-safe, `+` for spaces):
+
+```yaml
+- action: webhook
+  method: GET
+  url: "https://api.callmebot.com/whatsapp.php?phone=${WA_PHONE}&apikey=${WA_APIKEY}&text=Water+alarm+in+the+basement"
+```
+
+## Recipes: Sonos
+
+Sonos speakers take UPnP commands on port 1400 of the local network: plain HTTP POSTs with an XML body. The
+[webhook](integrations.md#webhooks) action sends them as they are; headers you set replace its default JSON `content-type`.
+Give each speaker a fixed IP (DHCP reservation). The Sonos app shows the IPs under *Settings → System →
+About My System*.
+
+```yaml
+vars:
+  sonos-volume: &sonos-volume
+    content-type: 'text/xml; charset="utf-8"'
+    soapaction: '"urn:schemas-upnp-org:service:RenderingControl:1#SetVolume"'
+  sonos-play: &sonos-play
+    content-type: 'text/xml; charset="utf-8"'
+    soapaction: '"urn:schemas-upnp-org:service:AVTransport:1#Play"'
+  sonos-pause: &sonos-pause
+    content-type: 'text/xml; charset="utf-8"'
+    soapaction: '"urn:schemas-upnp-org:service:AVTransport:1#Pause"'
+
+rules:
+  - name: KNX dimmer object -> kitchen Sonos volume (0-100 %, DPT 5.001)
+    when: { type: telegram, ga: 6/2/1 }
+    then:
+      - action: webhook
+        url: http://192.168.1.60:1400/MediaRenderer/RenderingControl/Control
+        headers: *sonos-volume
+        body: |
+          <?xml version="1.0" encoding="utf-8"?>
+          <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>
+          <u:SetVolume xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>{{value}}</DesiredVolume></u:SetVolume>
+          </s:Body></s:Envelope>
+
+  - name: KNX button -> kitchen Sonos play
+    when: { type: telegram, ga: 6/2/2, value: true }
+    then:
+      - action: webhook
+        url: http://192.168.1.60:1400/MediaRenderer/AVTransport/Control
+        headers: *sonos-play
+        body: |
+          <?xml version="1.0" encoding="utf-8"?>
+          <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>
+          <u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><Speed>1</Speed></u:Play>
+          </s:Body></s:Envelope>
+
+  - name: Everyone left -> pause the living room Sonos
+    when: { type: telegram, ga: 8/1/9, value: false }   # e.g. "house occupied" from an alarm system
+    then:
+      - action: webhook
+        url: http://192.168.1.61:1400/MediaRenderer/AVTransport/Control
+        headers: *sonos-pause
+        body: |
+          <?xml version="1.0" encoding="utf-8"?>
+          <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>
+          <u:Pause xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:Pause>
+          </s:Body></s:Envelope>
+```
+
+A play/pause switch on one GA is two rules: `value: true` with Play, `value: false` with Pause.
+
+- **Groups:** play, pause and track commands go to the group's **coordinator** (the speaker the group was
+  started from). Volume works per speaker.
+- A command that doesn't fit the speaker's state (pause while nothing plays) answers HTTP 500. The action then
+  logs an error, which is harmless.
+- Playing an announcement and then resuming the music needs a saved state and more calls than a webhook
+  can do. For that, run a Sonos HTTP bridge such as
+  [node-sonos-http-api](https://github.com/jishi/node-sonos-http-api) next to knx-actions and call its
+  endpoints with `method: GET`, or use Home Assistant ([Home Assistant](integrations.md#home-assistant)).

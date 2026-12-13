@@ -7,7 +7,7 @@ image:
 imagePullSecrets: []
 
 # Required for Multicast routing. Tunnelling uses NAT mode and should work without it
-# (not yet verified on hardware) - see README "Networking note".
+# (not yet verified on hardware) - see docs/operations.md "Networking note".
 hostNetwork: true
 
 # true: a changed config (helm upgrade) rolls the pod. false: the pod keeps running and reloads the config itself

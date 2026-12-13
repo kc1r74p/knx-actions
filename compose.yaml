@@ -9,8 +9,8 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     # Required for Multicast (routing). Tunnelling uses NAT mode and should also work
-    # without it (not yet verified on hardware) - see README "Networking note".
-    network_mode: host         # presence (ARP) also works with a macvlan network: README "LAN requirement"
+    # without it (not yet verified on hardware) - see docs/operations.md "Networking note".
+    network_mode: host         # presence (ARP) also works with a macvlan network: docs/monitors.md "LAN requirement"
                                # (host networking also serves the OCPP port, ocpp.port, to wallboxes)
     environment:
       TZ: Europe/Berlin        # fallback; "timezone" in config.yaml wins if set
@@ -20,7 +20,7 @@ services:
     # env_file: .env
     volumes:
       # the folder, not the file: editors replace config.yaml on save, and a single-file mount would keep
-      # showing the old one (the config is reloaded on change, see README "Config reload")
+      # showing the old one (the config is reloaded on change, see docs/operations.md "Config reload")
       - ./config:/config:ro
       # variables (house mode, ...) survive restarts and image updates (owned by uid 1000, the image's "bun" user)
       - ./data:/data

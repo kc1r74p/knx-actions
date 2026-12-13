@@ -13,7 +13,8 @@
     "hue": "bun src/integrations/hue-cli.ts",
     "dashboards": "bun dashboards/generate.ts",
     "check": "bun src/core/check-cli.ts",
-    "config-keys": "bun scripts/gen-config-keys.ts"
+    "config-keys": "bun scripts/gen-config-keys.ts",
+    "docs:links": "bun scripts/check-docs-links.ts"
   },
   "dependencies": {
     "knxultimate": "^6.4.4",
