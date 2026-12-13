@@ -5,6 +5,7 @@
 - [YAML tips](#yaml-tips)
 - [Group address names](#group-address-names)
 - [Groups of group addresses](#groups-of-group-addresses)
+- [Splitting the config into files](#splitting-the-config-into-files)
 - [Placeholders](#placeholders)
 - [Secrets from environment variables](#secrets-from-environment-variables)
 
@@ -144,6 +145,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `knx
 | `location` | `{ latitude: 52.52, longitude: 13.405 }`. Needed for sun times. |
 | `circadian` | Optional: `minKelvin` (`2200`), `maxKelvin` (`5500`), `minBrightness` (`20` %), `maxBrightness` (`100` %), `sleep` (`[from, to]` or `{ from, to, kelvin?, brightness? }`, [times](triggers.md#times)). Needs `location`. See [Circadian light](triggers.md#circadian-light). |
 | `knxInterfaces[]` | Optional ([without KNX](#without-knx)). `name`, `host` (IP or hostname), `port` (3671), `protocol`: `TunnelUDP` \| `TunnelTCP` \| `Multicast` (+ `physAddr` for Multicast), `localAddress` (source IP, optional), `secure` ([KNX Secure](integrations.md#knx-secure)). See [Proxies](operations.md#proxies-port-forwards-and-tunnels). |
+| `include` | list of files or patterns (`rules/*.yaml`) whose `rules`, `groupAddresses`, `groups`, `entities`, `variables` and `appliances` are added. See [Splitting the config](#splitting-the-config-into-files). |
 | `groups` | name → list of group addresses or `groupAddresses` names; used as `group: name` in `write`, `read`, `telegram` triggers, `aggregate` and `if.state`. See [Groups](#groups-of-group-addresses). |
 | `groupAddresses` | GA → `dpt` (+ `name`, which rules can use instead of the address: [Group address names](#group-address-names)). Needed to decode values and for writes. The DPT can't be read from the bus; take it from your ETS export ([importer](../README.md#start-from-your-ets-project)). Without a DPT, rules see the raw hex. |
 | `dryRun` | `true`: actions that change something are logged, not run. See [Dry run](operations.md#dry-run-and-trace). |
@@ -285,6 +287,35 @@ rules:
 
 The groups are expanded when the config loads: the engine, the trace and `/status` see single addresses and plain actions. A group must list at least one address, no address twice, and every
 member must be in `groupAddresses` where the use needs a DPT (a write, a state check).
+
+## Splitting the config into files
+
+A big config is easier to keep when the rules of a room, or the group addresses of the ETS project, have their own files:
+
+```yaml
+# config/config.yaml
+knxInterfaces: [{ name: house, host: 192.168.1.10 }]
+mqtt: { url: mqtt://broker:1883 }
+include:
+  - addresses.yaml          # groupAddresses and groups, e.g. the importer's output
+  - rules/*.yaml            # one file per room, in file name order
+
+# config/rules/10-hallway.yaml
+rules:
+  - name: Hallway button switches the garden light at night
+    when: { type: telegram, ga: Hallway button, value: true }
+    then: [{ action: write, ga: Garden light, value: true }]
+```
+
+- Paths are relative to the main file; a pattern (`rules/*.yaml`) takes its files in name order (`10-hallway.yaml` before `20-living-room.yaml`). A file name without a wildcard must exist, a pattern may match nothing.
+- An included file may hold **`rules`** (added after the main file's) and the name → config sections **`groupAddresses`, `groups`, `entities`, `variables` and `appliances`** (merged by key; the same key in two files is an error that names both).
+  Everything else (`knxInterfaces`, `mqtt`, `http`, the feeds, `include` itself) stays in the main file, so there is one place for connections and secrets.
+- Names, groups and `${VAR}` work across files, because the files are merged before anything is checked: a rule in one file can use a group address name or a group defined in another.
+- The rules are one list as before: rule names must be unique over all files, `bun run check` reads the included files too and lists them, and [`/trace`, `/status` and MCP](operations.md#config-reload) show the merged config.
+- **Reload:** the config folder is watched recursively, so saving any included file reloads (an invalid file still changes nothing). Keep the included files inside the config folder.
+- **Docker** mounts the whole `config/` folder, so includes just work. **Helm**: the chart's `config` value is a single file; to include files, mount your own ConfigMap or volume at the config path.
+
+Example: [`examples/split-config/`](../examples/split-config/config.yaml).
 
 ## Placeholders
 

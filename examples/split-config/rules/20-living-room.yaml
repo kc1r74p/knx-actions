@@ -1,0 +1,12 @@
+# Included by config.yaml (include: rules/*.yaml): the living room.
+
+rules:
+  - name: Close the blinds 15 minutes after sunset
+    when: { type: schedule, at: sunset+15m }
+    then:
+      - { action: write, ga: Living room blinds, value: true }
+
+  - name: All lights off at 02:00
+    when: { type: schedule, at: "02:00" }
+    then:
+      - { action: write, group: all-lights, value: false }

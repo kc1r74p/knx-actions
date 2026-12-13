@@ -1340,6 +1340,8 @@ export interface Config {
   dryRun?: boolean;
   /** Free-form, ignored by the server: a place for YAML anchors (&name) to reuse values, e.g. WLED hosts. */
   vars?: unknown;
+  /** More files (relative to this one, patterns allowed): their rules are added, and groupAddresses, groups, entities, variables and appliances merged. */
+  include?: string[];
   /** IANA zone, e.g. "Europe/Berlin". Used by schedules and `between`. Falls back to TZ env / system. */
   timezone?: string;
   /** Needed for sunrise/sunset/dawn/dusk times. */

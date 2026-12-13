@@ -1,0 +1,22 @@
+# One config in several files: this is the main file. The rules of a room, or the group addresses of the project, can live in their own
+# files, and a rule file is small enough to read at a glance. Check it:  bun run check examples/split-config/config.yaml
+#
+# What an included file may hold: rules (added after these), and groupAddresses, groups, entities, variables, appliances (merged by key).
+# Everything else (the interface, mqtt, http, feeds, ...) stays here. docs/config.md "Splitting the config into files".
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10 }
+
+include:
+  - addresses.yaml                      # the group addresses and groups of the ETS project (an importer output fits here)
+  - rules/*.yaml                        # one file per room or topic; read in file name order
+
+rules:
+  - name: Log every light that is switched on at night      # a rule can stay here too
+    when: { type: telegram, group: all-lights, value: true }
+    if: { between: ["00:00", "05:00"] }
+    then:
+      - { action: log, message: "{{ga}} was switched on at night" }
