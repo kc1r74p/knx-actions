@@ -8,3 +8,4 @@ cli/dist/
 .vscode/settings.json
 data/
 tts-data/
+.codegraph/
