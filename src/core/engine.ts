@@ -62,6 +62,7 @@ import {
   type ZoneEvent,
   type SourceKind,
   type WebhookEvent,
+  type NotifyEvent,
   type AnomalyEvent,
 } from "./events";
 import { isAnomalous } from "../operators/anomaly";
@@ -1015,6 +1016,18 @@ export class RuleEngine {
     await Promise.all(runs);
   }
 
+  /** A notify alert was acknowledged, escalated or timed out: `notify` rules for that rule (or any) and event fire. */
+  async onNotify(ev: NotifyEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      const w = r.when;
+      if (w.type !== "notify" || (w.rule !== undefined && w.rule !== ev.rule)) continue;
+      if ((w.event ?? "ack") !== ev.event) continue;
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
   /**
    * An appliance started, is done or was reset: its rules for that event fire; running actions of the same
    * appliance's other events are canceled (a "not emptied yet" reminder stops once the door opens or a new run starts).
@@ -1225,11 +1238,12 @@ export class RuleEngine {
     if ((rule.mode ?? "restart") === "restart") this.cancel(rule, "mode restart");
     const ac = new AbortController();
     runs.add(ac);
+    const ctx = { ...this.ctx, rule: rule.name }; // notify alerts belong to their rule
     try {
       for (const a of rule.then) {
         if (ac.signal.aborted) return;
         try {
-          const dry = await runAction(a, this.ctx, trigger, ac.signal);
+          const dry = await runAction(a, ctx, trigger, ac.signal);
           if (dry) this.note(rule, dry);
           if (!this.shadow) metrics.actions.inc({ action: a.action, result: "ok" });
         } catch (e) {

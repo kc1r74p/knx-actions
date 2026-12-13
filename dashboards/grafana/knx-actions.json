@@ -2000,7 +2000,7 @@
     {
       "id": 39,
       "type": "row",
-      "title": "System",
+      "title": "Push messages",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -2013,7 +2013,7 @@
     {
       "id": 40,
       "type": "timeseries",
-      "title": "Config reloads",
+      "title": "Notifications",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -2022,6 +2022,148 @@
       "gridPos": {
         "x": 0,
         "y": 60,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (target, result) (increase(knx_actions_notifications_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{target}} {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "Alerts",
+      "description": "Notify alerts waiting for an ack; acks, escalation steps and timeouts",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 60,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(knx_actions_alerts_pending{job=~\"$job\", instance=~\"$instance\"})",
+          "legendFormat": "pending"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (via) (increase(knx_actions_alert_acks_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "ack via {{via}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum (increase(knx_actions_alert_escalations_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "escalated"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum (increase(knx_actions_alert_timeouts_total{job=~\"$job\", instance=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "timed out"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 42,
+      "type": "row",
+      "title": "System",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 68,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 43,
+      "type": "timeseries",
+      "title": "Config reloads",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 69,
         "w": 4,
         "h": 8
       },
@@ -2062,7 +2204,7 @@
       }
     },
     {
-      "id": 41,
+      "id": 44,
       "type": "timeseries",
       "title": "MCP calls",
       "description": "",
@@ -2072,7 +2214,7 @@
       },
       "gridPos": {
         "x": 4,
-        "y": 60,
+        "y": 69,
         "w": 4,
         "h": 8
       },
@@ -2113,7 +2255,7 @@
       }
     },
     {
-      "id": 42,
+      "id": 45,
       "type": "timeseries",
       "title": "Variable file saves",
       "description": "",
@@ -2123,7 +2265,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 60,
+        "y": 69,
         "w": 4,
         "h": 8
       },
@@ -2164,7 +2306,7 @@
       }
     },
     {
-      "id": 43,
+      "id": 46,
       "type": "timeseries",
       "title": "History store",
       "description": "Values written (by result) and failures (by operation) of the history store",
@@ -2174,7 +2316,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 60,
+        "y": 69,
         "w": 4,
         "h": 8
       },
@@ -2224,7 +2366,7 @@
       }
     },
     {
-      "id": 44,
+      "id": 47,
       "type": "timeseries",
       "title": "History rows",
       "description": "",
@@ -2234,7 +2376,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 60,
+        "y": 69,
         "w": 8,
         "h": 8
       },

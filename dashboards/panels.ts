@@ -155,6 +155,23 @@ export const rows: Row[] = [
     ],
   },
   {
+    title: "Push messages",
+    panels: [
+      { title: "Notifications", kind: "timeseries", queries: [{ expr: inc("notifications_total", "target, result"), legend: "{{target}} {{result}}" }] },
+      {
+        title: "Alerts",
+        kind: "timeseries",
+        description: "Notify alerts waiting for an ack; acks, escalation steps and timeouts",
+        queries: [
+          { expr: `max(${m("alerts_pending")})`, legend: "pending" },
+          { expr: inc("alert_acks_total", "via"), legend: "ack via {{via}}" },
+          { expr: inc("alert_escalations_total", ""), legend: "escalated" },
+          { expr: inc("alert_timeouts_total", ""), legend: "timed out" },
+        ],
+      },
+    ],
+  },
+  {
     title: "System",
     panels: [
       { title: "Config reloads", kind: "timeseries", queries: [{ expr: inc("config_reloads_total", "result"), legend: "{{result}}" }] },

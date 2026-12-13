@@ -213,6 +213,19 @@ export interface WebhookEvent {
 }
 
 /** A variable changed. */
+/** A notify alert with ack was acknowledged, escalated a step or timed out (src/core/alerts.ts). */
+export interface NotifyEvent {
+  kind: "notify";
+  event: "ack" | "escalate" | "timeout";
+  rule: string; // the rule that sent the alert
+  id: string;
+  title?: string;
+  message: string;
+  by?: string; // ack: the target whose link/receipt acknowledged, or the rule with the ack action
+  step?: number; // escalation steps run so far (escalate: this step, 1-based)
+  to?: string; // escalate: the step's targets
+}
+
 export interface VariableEvent {
   kind: "variable";
   name: string;
@@ -250,6 +263,6 @@ export interface AnomalyEvent {
   days: number; // days learned for this hour
 }
 
-export type TriggerEvent = (AnomalyEvent | ApplianceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | MailEvent | ZoneEvent | CallEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (AnomalyEvent | ApplianceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | MailEvent | ZoneEvent | CallEvent | NotifyEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

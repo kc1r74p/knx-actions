@@ -169,6 +169,7 @@ What each piece can be used for:
 | [MQTT](#mqtt) | `mqtt` | `seen` | `mqtt` | Zigbee button → KNX hallway light |
 | [HTTP](#polling-http-apis) ([webhooks](#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
 | [Incoming webhooks](#incoming-webhooks) | `webhook` | | | Phone shortcut "Leaving" → house mode away |
+| [Push messages](#push-messages-and-acknowledgment) (ntfy, Pushover, Telegram, Gotify) | `notify` | | `notify`, `ack` | Water leak → phone; no ack in 5 minutes → partner, then all lights flash |
 | [ONVIF events](#onvif-events) (cameras, NVRs, intercoms) | `onvif` | | | Person at the front door → hall light on |
 | [Email](#email-smtp-imap) (SMTP, IMAP) | `mail` | | `email` | Alarm system mail → KNX alarm; water alarm → email |
 | [Phone calls](#phone-calls-fritzbox-call-monitor) (FRITZ!Box) | `call` | | | Phone rings → lights flash, music quieter |
@@ -237,6 +238,8 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Home Assistant](#home-assistant): working together over MQTT and webhooks
 - [Webhooks](#webhooks) and [polling HTTP APIs](#polling-http-apis): call any endpoint, trigger on any JSON value
 - [Incoming webhooks](#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
+- [Push messages and acknowledgment](#push-messages-and-acknowledgment): `notify` to ntfy, Pushover, Telegram, Gotify;
+  escalate when nobody acknowledges
 - [ONVIF events](#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
   [door intercoms and cameras](#recipes-door-intercoms-and-cameras) (Reolink, Akuvox, ...)
 - [Email](#email-smtp-imap): send mail (SMTP), start rules on incoming mail (IMAP IDLE): parcel notices, alarm systems, invoices
@@ -252,7 +255,7 @@ and `rise`/`drop` ([counters, durations, rates](#energy-counters-and-durations))
 - [Heat pumps and PV](#recipes-heat-pumps-and-pv): safety with heavy loads, SG Ready, heating rod on PV surplus, Fronius Solar API
 - [Wallboxes](#recipes-wallboxes): evcc, go-e, Modbus status registers, car plugged in / charging done
 - [Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota)
-- [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp
+- [Push and chat messages](#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp (ntfy, Pushover, Telegram, Gotify also via [notify](#push-messages-and-acknowledgment))
 - [Sonos](#recipes-sonos): volume, play and pause over the local network
 
 **KNX**
@@ -377,6 +380,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` water | `gauge`, `field` (`level` cm, default, or `trend`), `value` / `above` / `below`, `for`. See [River levels](#river-levels). |
 | `when` webhook | `hook` (a name from `webhooks`), `path` (body field, optional) or `query` (URL parameter, optional), `value` / `above` / `below` (optional: without them every call fires). See [Incoming webhooks](#incoming-webhooks). |
 | `when` onvif | `camera` (a name from `onvif`), `detect` (`motion`, `person`, `vehicle`, `animal`, `face`, `package`, `visitor`, `line`, `intrusion`, `tamper`, `input`, `any`; default any), `topic` (text in the topic, optional), `source` (a source value such as an NVR channel's token, optional), `event` (`start`, default, or `end`). See [ONVIF events](#onvif-events). |
+| `when` notify | `rule` (the rule whose `notify` alert it is, optional: any), `event`: `ack` (default) \| `escalate` \| `timeout`. See [Push messages](#push-messages-and-acknowledgment). |
 | `when` mail | `account` (a name from `mail`; needed with several imap accounts), `mailbox` (`INBOX`), `from` / `subject` / `body` (text, case-insensitive, or a `/regex/`; optional), `markSeen` (`false`), `moveTo` (a folder, optional). See [Email](#email-smtp-imap). |
 | `when` zone | `zone` + `event` (`enter`, default, or `leave`), or `distance` (`{ below?, above? }`, m from home, fires on entering the range); `person` (optional, default anyone). Needs `presence.owntracks`. See [OwnTracks](#owntracks-geofencing). |
 | `when` call | `event` (`ring`, default, `call`, `connect`, `disconnect`), `from` / `to` (number or list, quoted; `"0171*"` prefix, `anonymous`), `answered` (`true` / `false`, disconnect only: `false` = missed call). Needs `callMonitor`. See [Phone calls](#phone-calls-fritzbox-call-monitor). |
@@ -393,9 +397,9 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `when` anomaly | A recorded source (`ga`, `weather`, `space`, `ups` + `field`, `water`, `stock`, `poll`), `direction` (`above`, default, \| `below` \| `both`), `sigma` (default 3) and/or `factor`, `min` (smallest deviation), `window` (`15m`), `learn` (`14d`), `samples` (days before it arms, 7), `weekend` (learn weekends apart), `for`, `event`: `start` (default) \| `end`, `immediate` (fire at once if already unusual at start/reload). Needs `history`. See [Anomalies and leaks](#anomalies-and-leaks). |
 | `when` aircraft | `within` (`100m`, `2km`), `hex` or `callsign` (optional), `below` (altitude, optional), `event`: `enter` (default) \| `leave`. See [Aircraft](#aircraft-and-drones-ads-b). |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, cct?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)), `email {to, subject, body?, account?}` ([email](#email-smtp-imap)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, cct?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)), `email {to, subject, body?, account?}` ([email](#email-smtp-imap)), `notify {to, message, title?, priority?, click?, tags?, ack?}`, `ack {rule}` ([push messages](#push-messages-and-acknowledgment))  |
 | `if` | `between: [time, time]` (wraps midnight, e.g. `[sunset, sunrise]`), `days: [mon, ...]`, `months: [nov..mar]`, `date: ["12-01", "01-06"]`, `seasons: [winter]` ([dates](#times)), `state: [{ga, value? \| above? \| below?, interface?}]` ([bus state](#conditions-on-bus-state)), `home: [person, ...]` (any of them home), `away: [person, ...]` (all of them away) ([presence](#presence-who-is-home)), `zone: {person: zone \| [zone, ...]}`, `distance: {person: {above?, below?}}` (m from home) ([OwnTracks](#owntracks-geofencing)), `grid: up \| unstable \| down` ([grid monitor](#grid-monitor-power-outages)), `price: {below?, above?}` ([prices](#electricity-prices)), `weather: [{field, value? \| above? \| below?}]` ([weather](#weather-and-forecast)), `reachable` / `unreachable: [monitor, ...]` ([reachability](#reachability-internet-servers)), `sun: {azimuth?, elevation?}` ([sun](#sun-position-shading)), `renewable: {above?, below?}` ([renewables](#renewable-share-green-hours)), `warning: {severity?, match?, source?}` ([warnings](#official-warnings)), `space: [{field, ...}]` ([space](#aurora-and-the-iss)), `moon: {illumination?: {above?, below?}, waxing?}` ([moon](#aurora-and-the-iss)), `ups: [{ups, field, value? | above? | below?}]` ([UPS](#ups-nut)), `water: [{gauge, field?, value? | above? | below?}]` ([river levels](#river-levels)), `stock: [{symbol, field?, value? | above? | below?}]` ([stocks](#stocks-and-indices)), `calendar: {calendar, match?}`, `holiday` / `schoolHoliday: true | false` ([calendars](#calendars-and-holidays)), `limited: true | false` ([power limit](#power-limit-14a)), `appliance: {name: idle | running | done | [states]}` ([appliances](#appliances-washer-dryer-dishwasher)), `variable: {name: value | {above?, below?}}` ([house mode](#house-mode-variables)), `aggregate: [{gas, fn, match?, value? | above? | below?}]` ([aggregates](#aggregates-several-gas)), `seen: [{ga | topic, value?, within}]`, `fired: {rule, within}` ([recent events](#recent-events-fired-seen)), `history: [{ga | weather | space | ups | water | stock | poll, field?, window?, stat?, ago?, change?, above? | below?}]` ([history](#history-recorded-values)), `anomaly: [{source, direction?, sigma?, factor?, min?, window?, learn?, samples?, weekend?}]` ([anomalies](#anomalies-and-leaks)), `any: [block, ...]` / `not: block` ([combining](#combining-conditions-any-not)). All must hold. |
-| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, cct?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)) |
+| `then[]` | `write {ga, value, dpt?, interface?, verify?}`, `read {ga, interface?}`, `log {message}`, `webhook {url, method?, headers?, body?, timeout?}`, `mqtt {topic, payload?, retain?, qos?}`, `wled {host, timeout?, on?, brightness?, preset?, color?, cct?, effect?, segment?, transition?, state?}` ([WLED](#wled)), `hue {bridge, key, light? | room? | zone? | scene?, on?, brightness?, color?, kelvin?, transition?, state?, timeout?}` ([Hue](#philips-hue)), `delay {for}` ([Delays](#delays-and-run-mode)), `repeat {times, every?, then}` ([Repeat](#repeat-blink)), `modbus {host, register | sunspec, value, unit?, kind?, format?, wordOrder?, scale?, timeout?, verify?}` ([Modbus](#modbus-tcp)), `wol {mac, address?, port?}` ([Wake-on-LAN](#wake-on-lan)), `set {variable, value}` ([house mode](#house-mode-variables)), `rule {rule, enabled}` ([pause a rule](#pause-and-resume-rules)), `notify {to, message, title?, priority?, click?, tags?, ack?}`, `ack {rule}` ([push messages](#push-messages-and-acknowledgment))  |
 | `cooldown` | Lock time after the rule fired: `90s`, `30m`, `2h`, `1h30m`, `1d`. Triggers during the lock are skipped (logged). |
 | `mode` | `restart` (default) or `parallel`: what happens when the rule fires while an earlier run is still busy, e.g. in a `delay` ([Delays](#delays-and-run-mode)). |
 | `ups` | name → `host` (NUT server, `host:port`, default port 3493), `ups` (NUT name, `ups`), `every` (`5s`). See [UPS](#ups-nut). |
@@ -406,6 +410,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `int
 | `water` | `gauges` (name → `source`: `pegelonline` | `ea` | `usgs`, `station`), `every` (`15m`). See [River levels](#river-levels). |
 | `updates` | `check` (`true`), `every` (`24h`, at least `1h`): daily check for a newer release. See [Security and updates](#security-and-updates). |
 | `webhooks` | name → `{ token, get? }` (token: at least 16 characters; `get: true` also accepts GET): `POST /hooks/<name>` fires its `webhook` rules. See [Incoming webhooks](#incoming-webhooks). |
+| `notify` | `targets` (name → one of `ntfy {topic, url?, token?, priority?, tags?, click?, actions?}`, `pushover {token, user, device?, sound?, retry?, expire?}`, `telegram {token, chat}`, `gotify {url, token, priority?}`), `ackUrl` (public base URL of this server, for ack links), `timeout` (`10s` per send). See [Push messages](#push-messages-and-acknowledgment). |
 | `mail` | name → `user`, `password`, `from`, `ca?`, `smtp` and/or `imap` (`host`, `port`, `tls`: `implicit` \| `starttls` \| `none`, `user?`, `password?`, `ca?`, `timeout` (`30s`); imap also `idle` (`true`), `every` (`1m`)): accounts for `email` actions and `mail` triggers. See [Email](#email-smtp-imap). |
 | `rss` | name → `{ url, every }` (`15m`, at least `5m`): RSS 2.0 or Atom. See [News feeds](#news-feeds-rss-atom). |
 | `onvif` | name → `{ host, port?, user?, password?, path? }` (port `80`, path `/onvif/device_service`): ONVIF devices whose events `onvif` triggers use. See [ONVIF events](#onvif-events). |
@@ -2633,6 +2638,89 @@ curl -X POST -H "Authorization: Bearer $PHONE_TOKEN" -H "content-type: applicati
   only `/hooks/`, never `/simulate`, `/status` or `/mcp`. Each hook has its own token, so one leaked token can't
   start the others.
 
+### Push messages and acknowledgment
+
+The `notify` action sends a push message to named targets: [ntfy](https://ntfy.sh), [Pushover](https://pushover.net),
+Telegram (a bot, send only) or [Gotify](https://gotify.net). With `ack` it waits for a human to acknowledge, and
+escalates when nobody does: more targets, then actions (all lights flash, a siren).
+
+```yaml
+notify:
+  ackUrl: https://knx.example.org             # public URL of this server (reverse proxy), for the ack links
+  targets:
+    phone:   { ntfy: { topic: "${NTFY_TOPIC}", token: "${NTFY_TOKEN}", tags: [house] } }
+    partner: { pushover: { token: "${PUSHOVER_TOKEN}", user: "${PUSHOVER_USER}" } }
+    family:  { telegram: { token: "${TELEGRAM_TOKEN}", chat: "${TELEGRAM_CHAT}" } }
+    nas:     { gotify: { url: https://gotify.example.org, token: "${GOTIFY_TOKEN}" } }
+
+rules:
+  - name: Water leak
+    when: { type: telegram, ga: 8/0/1, value: true }
+    then:
+      - action: notify
+        to: phone
+        title: Water leak
+        message: "Basement sensor {{ga}}: water!"
+        priority: urgent
+        ack:
+          within: 5m                          # wait for an ack before each step
+          escalate:
+            - { to: partner }                 # 5 minutes without ack: the partner gets it too
+            - then:                           # 5 more minutes: flash all lights until someone acknowledges
+                - action: repeat
+                  times: 100
+                  every: 2s
+                  then: [{ action: write, ga: 1/0/0, value: true }, { action: delay, for: 1s }, { action: write, ga: 1/0/0, value: false }]
+
+  - name: Basement door opened -> someone is on it
+    when: { type: telegram, ga: 8/0/2, value: true }
+    then:
+      - { action: ack, rule: Water leak }     # stops the escalation (and the flashing)
+
+  - name: Leak acknowledged -> tell the others
+    when: { type: notify, rule: Water leak, event: ack }
+    then:
+      - { action: notify, to: family, message: "Water leak acknowledged by {{by}}" }
+```
+
+- Targets: exactly one provider each. Secrets (`token`, `user`, `chat`, a private `topic`) come from `${VAR}`.
+  - `ntfy`: `url` (server, default `https://ntfy.sh`), `topic`, `token` (access token), `priority` (`1`-`5` or
+    `min`/`low`/`default`/`high`/`max`/`urgent`), `tags`, `click` (URL), `actions` (up to 3 buttons:
+    `{ action: view | http, label, url, method?, headers?, body?, clear? }`; the ack button counts).
+  - `pushover`: `token` (application), `user` (user or group key), `device`, `sound`, `retry` (`1m`, at least `30s`)
+    and `expire` (`1h`, at most `3h`) for emergency messages.
+  - `telegram`: `token` (from @BotFather), `chat` (chat id). Send only: the bot doesn't read replies.
+  - `gotify`: `url`, `token` (application token), `priority` (`0`-`10`).
+- The action: `to` (a target or a list), `message`, `title`, `priority` (`low` / `normal` / `high` / `urgent`, mapped
+  per provider; overrides the target's), `click` (URL to open), `tags` (ntfy). Text fields take
+  [placeholders](#placeholders). A failed target fails the action (the others are still sent); `knx_actions_notifications_total`
+  counts each send.
+- `ack`: `within` (at least `10s`) is the wait before each escalation step and after the last one; a step's own
+  `after` replaces it. Steps run in order: `{ to: ... }` sends the same message to more targets (with their own ack
+  links), `{ then: [actions] }` runs actions. No ack after the last step: the alert times out. An ack at any point
+  ends the alert and aborts escalation actions still running (a `repeat` stops blinking).
+- How to acknowledge:
+  - **ntfy**: an *Acknowledge* button on the notification. It `POST`s to `<ackUrl>/ack/<id>?token=...` from the
+    phone, so `ackUrl` must be reachable from there (reverse proxy with HTTPS, or a VPN).
+  - **Telegram**, **Gotify**: an *Acknowledge* link button (Telegram) or tapping the message (Gotify) opens the ack
+    page; it has a button that acknowledges. A plain `GET` never acknowledges: link previews and prefetching would.
+  - **Pushover**: sent as an emergency message (priority 2): Pushover repeats it every `retry` until someone taps
+    *Acknowledge* in the app (or `expire`). knx-actions polls the receipt every 15 s. Needs no `ackUrl`. An ack
+    elsewhere cancels the repeats.
+  - **A rule**: the `ack` action acknowledges the open alert of a rule (the door was opened, a button was pressed).
+- `validate` refuses `ack` with an ntfy, Telegram or Gotify target (also in `escalate`) without `notify.ackUrl`.
+  Each alert has its own random id and token in the link; it works once, for that alert only.
+- One open alert per rule: when the rule fires again while its alert waits for an ack, nothing new is sent and the
+  escalation keeps going (a sensor that repeats "leak" can't restart it). `mode: restart` cancels a run still
+  sending, not an alert that went out; acknowledge it or let it time out.
+- `notify` trigger: `event: ack` (default), `escalate` (each step) or `timeout`; `rule` limits it to one rule's alerts.
+  Placeholders: `{{rule}}`, `{{id}}`, `{{title}}`, `{{message}}`, `{{by}}` (ack: the target, or the rule with the
+  `ack` action), `{{step}}` (steps run so far), `{{to}}` (escalate: the step's targets).
+- Alerts live in memory: they survive a [config reload](#config-reload) when their rule didn't change (a changed
+  or removed rule drops its alert silently) and are lost on restart. `/status` lists open alerts under `alerts`.
+- [Dry run](#dry-run-and-trace) only describes the message (no secrets) and opens no alert.
+- From outside: expose only `/ack/` (and `/hooks/`) through the reverse proxy, never `/status`, `/simulate` or `/mcp`.
+
 ### ONVIF events
 
 Almost every IP camera, NVR and many door intercoms report motion and detections over ONVIF: Reolink (also
@@ -3631,7 +3719,9 @@ Cameras behind a Reolink NVR or Home Hub don't send webhooks: use [ONVIF events]
 All of these are a `webhook` with the right URL and body. Secrets come from the environment; quote them
 when they sit inside `{ }`.
 
-Plain email has its own action: [`email`](#email-smtp-imap).
+ntfy, Pushover, Telegram and Gotify also have their own action: [`notify`](#push-messages-and-acknowledgment)
+(named targets, acknowledgment, escalation). Plain email has its own action: [`email`](#email-smtp-imap).
+
 
 **Push apps:**
 
@@ -3875,8 +3965,8 @@ feeds, but actions that would change something are only logged and traced:
 2026-12-07T19:02:11Z INFO  dry run: webhook POST https://ntfy.sh/my-house
 ```
 
-- Skipped: KNX writes (so no verify), MQTT publishes, webhooks, Modbus writes, WLED, Hue, Wake-on-LAN, and
-  mirroring the bus to MQTT. Hue keys and webhook headers stay out of the log.
+- Skipped: KNX writes (so no verify), MQTT publishes, webhooks, Modbus writes, WLED, Hue, Wake-on-LAN, notify
+  and ack, and mirroring the bus to MQTT. Hue keys, webhook headers and notify tokens stay out of the log.
 - Still running: `log`, `delay` and `read` (reads switch nothing and keep `if.state` values current), and
   everything that only listens.
 - A dry-run instance sends no writes, so it can run next to the live one for a while (it uses one more
@@ -3990,6 +4080,8 @@ An **invalid file changes nothing**: the error is logged, the running config sta
   price/weather feeds are kept when their section didn't change; a changed one starts fresh (grid assumed up,
   everyone home for `awayAfter`). Rules that didn't change keep their cooldown, `increase` starting point and
   price block. Runs in progress continue, and `mode: restart` still cancels them.
+- **Notify alerts** waiting for an ack keep escalating when their rule didn't change; a changed or removed rule
+  drops its alert ([push messages](#push-messages-and-acknowledgment)). A restart loses them.
 - **Start over:** pending `for` waits and poll baselines (the first poll after a reload only sets the baseline).
 - Docker Compose mounts the `config/` folder, not the file, because editors replace the file on save and
   a single-file mount would keep showing the old one. Helm rolls the pod on a config change by default; set
@@ -3999,16 +4091,15 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 ## HTTP
 
 - `GET /healthz` – liveness
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `mail` (IMAP connection per account and mailbox), `webhooks` (hook URLs), `sunPosition`, `circadian` (current [circadian light](#circadian-light) values), `dryRun`, loaded rules (incl.
-- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), presence routers (`routers`), OwnTracks zone names per person (`owntracks`; distance, age, battery and accuracy only with `presence.owntracks.distance: true`, coordinates only with `coordinates: true`), FRITZ!Box calls (`calls`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `webhooks` (hook URLs), `sunPosition`, `dryRun`, loaded rules (incl.
+- `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), presence routers (`routers`), OwnTracks zone names per person (`owntracks`; distance, age, battery and accuracy only with `presence.owntracks.distance: true`, coordinates only with `coordinates: true`), FRITZ!Box calls (`calls`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `mail` (IMAP connection per account and mailbox), `webhooks` (hook URLs), `alerts` (notify alerts waiting for an ack: rule, sent to, escalation step, next step or timeout at), `sunPosition`, `circadian` (current [circadian light](#circadian-light) values), `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /history` – recorded keys and row count; `?key=ga:1/2/3&window=24h&bucket=1h`: statistics and averages per bucket ([history](#history-recorded-values))
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
 - `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](#incoming-webhooks))
-- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items, a mail or departures to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
 - `POST /owntracks` – OwnTracks HTTP mode, Basic auth; 404 without `presence.owntracks.http` ([OwnTracks](#owntracks-geofencing))
-- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, RSS items, departures or OwnTracks zone/distance events to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
+- `POST /ack/<id>?token=...` – acknowledge a notify alert; `GET` shows a page with an *Acknowledge* button ([push messages](#push-messages-and-acknowledgment))
+- `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, notify alert event (`{ "notify": "Water leak", "event": "ack" }`), RSS items, a mail, departures or OwnTracks zone/distance events to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
 - `POST /mcp` – tools for AI assistants, with a bearer token; 404 without `mcp` in the config ([MCP](#ai-assistants-mcp))
 - `GET /metrics` – Prometheus metrics:
 
@@ -4062,6 +4153,11 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_mail_connection_errors_total` | `account`, `protocol` | connect, TLS, login and timeout errors, `protocol="smtp"\|"imap"` |
 | `knx_actions_mail_connected` | `account`, `mailbox` | gauge, 1 while the IMAP connection works (only with `mail` triggers) |
 | `knx_actions_warning_fetches_total` | `source`, `result` | warning fetches per source |
+| `knx_actions_notifications_total` | `target`, `provider`, `result` | [push messages](#push-messages-and-acknowledgment) sent, `result="ok"\|"error"` |
+| `knx_actions_alert_acks_total` | `rule`, `via` | alerts acknowledged, `via="link"\|"pushover"\|"rule"` |
+| `knx_actions_alert_escalations_total` | `rule` | escalation steps run (no ack in time) |
+| `knx_actions_alert_timeouts_total` | `rule` | alerts closed without ack after the last step |
+| `knx_actions_alerts_pending` | | gauge, alerts waiting for an ack (only with `notify`) |
 | `knx_actions_mcp_calls_total` | `tool`, `result` | [MCP](#ai-assistants-mcp) tool calls, `result="ok"\|"error"\|"unauthorized"` |
 | `knx_actions_config_reloads_total` | `result` | [config reloads](#config-reload), `result="ok"\|"error"` |
 | `knx_actions_history_writes_total` | `result` | values written to the [history](#history-recorded-values), `result="ok"\|"error"` |

@@ -30,6 +30,7 @@ import { sendMail } from "../integrations/smtp";
 import { CallMonitor } from "../integrations/callmonitor";
 import { OwnTracks } from "../integrations/owntracks";
 import type { Variables } from "./variables";
+import type { Alerts } from "./alerts";
 import type { History } from "./history";
 import { historyKey, historyValue } from "../operators/history";
 import { Baselines } from "../operators/anomaly";
@@ -76,6 +77,8 @@ export interface Shared {
   mqtt?: Pick<MqttBridge, "publish">;
   /** Variables outlive reloads (and restarts, via STATE_PATH). */
   variables?: Pick<Variables, "get" | "set">;
+  /** Open notify alerts (ack/escalation): kept across reloads, lost on restart. */
+  alerts?: Pick<Alerts, "send" | "alert" | "ackRule">;
   /** History store (top-level history): outlives reloads; feeds hand it their values, if.history reads it. */
   history?: Pick<History, "onValues" | "onPoll" | "stats" | "valueAt" | "points" | "series">;
   /** Rules paused by a rule action: kept across reloads, forgotten on restart (by design). */
@@ -273,6 +276,12 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
       kind === "ups" ? ups?.values.get(name)?.[field] : kind === "stock" ? stocks?.quotes.get(name)?.[field as "price"] : water?.readings.get(name)?.[field as "level"],
     publicHoliday: (day) => holidays?.publicHoliday(day),
     schoolHoliday: (day) => holidays?.schoolHoliday(day),
+    notify: async (msg, ack, rule, signal) => {
+      if (!cfg.notify || !shared.alerts) throw new Error("notify not configured");
+      if (!ack) return shared.alerts.send(cfg.notify, msg, signal);
+      return shared.alerts.alert(cfg.notify, msg, ack, rule, signal);
+    },
+    acknowledge: (rule, by) => shared.alerts?.ackRule(rule, by) ?? 0,
     circadian: () => (cfg.location ? circadian(new Date(), cfg.location, cfg.circadian) : undefined),
     history: (c, now) => {
       const key = shared.history && historyKey(c, cfg.groupAddresses);
