@@ -1,0 +1,62 @@
+# Dynamic electricity tariff: run loads in the cheapest hours, on negative prices, or when the grid is green.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/06-electricity-prices.yaml
+#
+# Day-ahead prices are published around 13:00 for the next day. Prices are per kWh in your currency.
+# SAFETY: see the note in 05-pv-and-energy.yaml before switching heavy loads.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+prices:
+  source: energy-charts                                 # free, no key. Others: awattar (zone: de | at), tibber (token)
+  zone: DE-LU                                           # bidding zone: DE-LU, AT, CH, FR, NL, BE, DK1, ...
+
+renewables:
+  country: de                                           # share of renewable power in the grid, per 15 minutes
+
+weather: { pv: { kwp: 9.8 } }                        # rough PV yield for today.pv: your peak power in kWp
+
+groupAddresses:
+  7/3/1: { name: Heating rod,              dpt: "1.001" }
+  7/3/2: { name: Heating rod status,       dpt: "1.001" }
+  7/4/1: { name: Bathroom heater,          dpt: "1.001" }
+  7/4/3: { name: Bathroom heater status,   dpt: "1.001" }
+  7/8/1: { name: Dishwasher start,         dpt: "1.001" }
+
+rules:
+
+  - name: Bathroom heater in the cheapest 2 hours of the night
+    when: { type: price, cheapest: 2h, within: ["22:00", "06:00"] }   # fires at the start of that block
+    then:
+      - { action: write, ga: 7/4/1, value: true, verify: { ga: 7/4/3 } }
+
+  - name: Bathroom heater off when the cheap block ends
+    when: { type: price, cheapest: 2h, within: ["22:00", "06:00"], event: end }   # same block as above
+    then:
+      - { action: write, ga: 7/4/1, value: false, verify: { ga: 7/4/3 } }
+
+  - name: Negative price - heating rod on, unless a sunny day is coming
+    when: { type: price, below: 0 }
+    if: { weather: [{ field: today.pv, below: 30 }] }   # with weather.pv set: expected PV kWh today
+    then:
+      - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }
+
+  - name: Price positive again - heating rod off
+    when: { type: price, above: 0 }
+    then:
+      - { action: write, ga: 7/3/1, value: false, verify: { ga: 7/3/2 } }
+
+  - name: Dishwasher starts in the cheapest 3 hours between 18:00 and 07:00
+    when: { type: price, cheapest: 3h, within: ["18:00", "07:00"] }
+    then:
+      - { action: write, ga: 7/8/1, value: true }
+
+  - name: Greenest 2 hours of the day - log it
+    when: { type: renewable, greenest: 2h, within: ["08:00", "20:00"] }
+    then:
+      - { action: log, message: "greenest block now: {{share}} % renewable" }

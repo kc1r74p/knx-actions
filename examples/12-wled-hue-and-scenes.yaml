@@ -1,0 +1,101 @@
+# WLED LED stripes, Philips Hue, circadian (sun-following) light, Wake-on-LAN, KNX scenes.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/12-wled-hue-and-scenes.yaml
+#
+# Hue: get the app key with   bun run hue pair 192.168.1.20   and list names with   bun run hue list 192.168.1.20
+# KNX scenes (DPT 17.001) are 0-based: scene 1 = 0.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+circadian:                                              # {{circadian.kelvin}}, {{circadian.brightness}}, {{circadian.cct}} ... follow the sun
+  minKelvin: 2200
+  maxKelvin: 5500
+  sleep: { from: "22:30", to: "06:30", kelvin: 2000, brightness: 5 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+groupAddresses:
+  1/4/1: { name: Living room light status, dpt: "1.001" }
+  1/4/5: { name: Living room color temp,   dpt: "7.600" }   # Kelvin (tunable white)
+  1/4/6: { name: Living room brightness,   dpt: "5.001" }
+  4/1/1: { name: Living room dimmer,       dpt: "5.001" }
+  5/1/1: { name: LED stripe on/off,        dpt: "1.001" }
+  5/1/3: { name: LED stripe scene,         dpt: "17.001" }
+  5/1/5: { name: LED stripe brighter/darker, dpt: "1.007" }
+  6/0/1: { name: Kitchen Hue,              dpt: "1.001" }
+  6/0/2: { name: Living room Hue dimmer,   dpt: "5.001" }
+  6/0/3: { name: Hue scene,                dpt: "17.001" }
+
+vars:
+  stripe: &stripe 192.168.1.50                          # WLED controller
+  hue: &hue { bridge: 192.168.1.20, key: "${HUE_KEY}" }
+
+rules:
+
+  # --- Circadian light ---
+
+  - name: Living room light follows the sun while it is on
+    when: { type: schedule, every: 5m }
+    if: { state: [{ ga: 1/4/1, value: true }] }         # only lights that are on
+    then:
+      - { action: write, ga: 1/4/5, value: "{{circadian.kelvin}}" }
+      - { action: write, ga: 1/4/6, value: "{{circadian.brightness}}" }
+
+  # --- WLED ---
+
+  - name: WLED stripe on/off follows the KNX switch
+    when: { type: telegram, ga: 5/1/1 }
+    then:
+      - { action: wled, host: *stripe, on: "{{value}}" }
+
+  - name: WLED scene 1 - relax
+    when: { type: telegram, ga: 5/1/3, value: 0 }
+    then:
+      - { action: wled, host: *stripe, preset: 1, transition: 1s }
+
+  - name: WLED scene 2 - party
+    when: { type: telegram, ga: 5/1/3, value: 1 }
+    then:
+      - { action: wled, host: *stripe, preset: 5 }
+
+  - name: WLED dimming from the living room dimmer (0-100 %)
+    when: { type: telegram, ga: 4/1/1 }
+    then:
+      - { action: wled, host: *stripe, brightness: "{{value}}", color: "#ffb46b", transition: 0.5 }
+
+  - name: WLED brighter
+    when: { type: telegram, ga: 5/1/5, value: true }
+    then:
+      - { action: wled, host: *stripe, state: { on: true, bri: "~25" } }    # relative: +25
+
+  - name: WLED darker
+    when: { type: telegram, ga: 5/1/5, value: false }
+    then:
+      - { action: wled, host: *stripe, state: { bri: "~-25" } }             # relative: -25
+
+  # --- Philips Hue ---
+
+  - name: Kitchen Hue on/off follows the KNX switch
+    when: { type: telegram, ga: 6/0/1 }
+    then:
+      - { action: hue, <<: *hue, light: Kitchen, on: "{{value}}" }
+
+  - name: Living room Hue lamps follow the KNX dimmer (0-100 %)
+    when: { type: telegram, ga: 6/0/2 }
+    then:
+      - { action: hue, <<: *hue, room: Living room, brightness: "{{value}}", transition: 0.4 }
+
+  - name: KNX scene 2 starts the Hue scene Relax
+    when: { type: telegram, ga: 6/0/3, value: 1 }
+    then:
+      - { action: hue, <<: *hue, scene: Relax, room: Living room, transition: 2s }
+
+  # --- Wake-on-LAN (needs host networking, the default) ---
+
+  - name: Cinema scene - wake the media PC
+    when: { type: telegram, ga: 5/1/3, value: 2 }
+    then:
+      - { action: wol, mac: "aa:bb:cc:dd:ee:ff" }

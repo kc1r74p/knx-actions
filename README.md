@@ -31,6 +31,7 @@ world (or your job). The authors accept no responsibility for lights turned on a
 bun install
 cp config/config.example.yaml config/config.yaml   # edit: your gateway IP, group addresses, rules
 bun run dev                                          # or: docker compose up --build
+# or start from a ready-made example: cp examples/01-lights.yaml config/config.yaml (see examples/)
 curl localhost:8080/status
 ```
 
@@ -142,6 +143,7 @@ Details and options: [cli/README.md](cli/README.md).
 | [Integrations](docs/integrations.md) | KNX Secure, MQTT, Home Assistant, webhooks, push, ONVIF, OCPP, email, Modbus, WLED, Hue, ... |
 | [Feeds](docs/feeds.md) | calendars, prices, weather, warnings, lightning, earthquakes, water, stocks, departures, RSS, space, aircraft |
 | [Monitors](docs/monitors.md) | presence, OwnTracks, grid, UPS, power limit, appliances, reachability |
+| [Examples](examples/README.md) | copy-paste configs per feature: lights, blinds, PV, prices, presence, outages, wallbox, notifications, ... |
 | [Recipes](docs/recipes.md) | heat pumps and PV, wallboxes, Shelly/Zigbee2MQTT/Tasmota, intercoms, push messages, Sonos |
 | [Operations](docs/operations.md) | dry run and trace, MCP, reload, HTTP, env, deploy, security, networking, caveats, maintenance, dev |
 

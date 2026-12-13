@@ -1,0 +1,91 @@
+# Weather, official warnings, air quality and pollen, earthquakes, aurora. No sensors needed: free internet feeds.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/07-weather-and-warnings.yaml
+#
+# Weather: Open-Meteo (free, non-commercial). Warnings: DWD / NINA / Meteoalarm / NWS. Earthquakes: USGS.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+weather:
+  air: true                                             # adds air.pm25, air.aqi and pollen.* fields
+
+warnings:
+  sources:
+    - { source: dwd }                                   # German weather service, for "location"
+    # - { source: nws }                                 # US
+    # - { source: meteoalarm, country: austria, area: "Wien" }
+
+earthquakes: {}                                         # USGS, worldwide, last hour
+space: {}                                               # Kp index (aurora) and the ISS
+
+groupAddresses:
+  2/3/1: { name: Roof window contact,     dpt: "1.019" }
+  2/3/2: { name: Roof window close,       dpt: "1.001" }
+  3/2/1: { name: Awning terrace,          dpt: "1.008" }   # false = up
+  3/3/1: { name: Ventilation pollen mode, dpt: "1.001" }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+
+rules:
+
+  - name: Strong gusts forecast - awning up
+    when: { type: weather, field: gusts, above: 55 }    # km/h; fires when the value crosses 55
+    then:
+      - { action: write, ga: 3/2/1, value: false }
+      - { action: log, message: "gusts {{value}} km/h, awning up" }
+
+  - name: Rain within the hour and the roof window is open - push
+    when: { type: weather, field: nextHour.rainChance, above: 70 }
+    if: { state: [{ ga: 2/3/1, value: true }] }
+    then:
+      - { action: webhook, url: *ntfy, body: "Rain coming ({{value}} %), roof window is open" }
+
+  - name: Hot day tomorrow - push the evening before
+    when: { type: schedule, at: "20:00" }
+    if: { weather: [{ field: tomorrow.tempMax, above: 30 }] }
+    then:
+      - { action: webhook, url: *ntfy, body: "Tomorrow gets hot: ventilate tonight, blinds down in the morning" }
+
+  - name: Severe thunderstorm warning - close the roof window, awning up, push
+    when: { type: warning, severity: severe, match: thunderstorm }   # each new matching warning
+    then:
+      - { action: write, ga: 2/3/2, value: true }
+      - { action: write, ga: 3/2/1, value: false }
+      - { action: webhook, url: *ntfy, body: "{{headline}}" }
+
+  - name: Warning is over - push
+    when: { type: warning, severity: severe, match: thunderstorm, event: end }
+    then:
+      - { action: webhook, url: *ntfy, body: "Warning is over" }
+
+  - name: High birch pollen - ventilation filter mode on
+    when: { type: weather, field: pollen.birch, above: 100 }   # grains/m³
+    then:
+      - { action: write, ga: 3/3/1, value: true }
+
+  - name: Pollen low again - filter mode off
+    when: { type: weather, field: pollen.birch, below: 30 }
+    then:
+      - { action: write, ga: 3/3/1, value: false }
+
+  - name: Strong earthquake within 300 km - push
+    when: { type: earthquake, magnitude: 4.5, within: 300km }
+    then:
+      - { action: webhook, url: *ntfy, body: "M{{magnitude}} {{place}}, {{distance}} km away" }
+
+  - name: Aurora possible tonight - push
+    when: { type: space, field: kp, above: 6 }
+    if: { between: [dusk, dawn] }
+    then:
+      - { action: webhook, url: *ntfy, body: "Kp {{value}}: look north!" }
+
+  - name: Full moon - log it                            # no config needed
+    when: { type: moon, phase: full }
+    then:
+      - { action: log, message: "full moon, {{illumination}} % lit" }

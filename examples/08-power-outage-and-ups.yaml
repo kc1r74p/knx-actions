@@ -1,0 +1,74 @@
+# Power outages: grid monitor, UPS (NUT), emergency light, heavy loads only after the grid is stable.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/08-power-outage-and-ups.yaml
+#
+# Run knx-actions, the network and the KNX interface on a UPS so it keeps working during an outage.
+# Grid monitor states: up (all checks normal for upAfter), unstable (a value out of range), down (a check fails).
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+grid:
+  region: eu                                            # normal ranges: eu (207-253 V, 49.5-50.5 Hz), uk, au, na, nz, cn, in, kr, jp-east, jp-west
+  downAfter: 5s
+  unstableAfter: 10s
+  upAfter: 1m
+  checks:
+    - { name: L1 voltage,  modbus: { host: 192.168.1.72, unit: 240, sunspec: meter.PhVphA, timeout: 1s }, measure: voltage }
+    - { name: frequency,   modbus: { host: 192.168.1.72, unit: 240, sunspec: meter.Hz, timeout: 1s }, measure: frequency }
+    - { name: grid relay,  ga: 0/7/1, value: true }     # binary input on a relay powered from the grid, not from the UPS
+
+ups:
+  rack: { host: 192.168.1.5, ups: ups }                 # a NUT server (Synology / QNAP "network UPS server", upsd)
+
+groupAddresses:
+  0/7/1: { name: Grid relay (binary input), dpt: "1.001" }
+  1/9/1: { name: Emergency lighting,        dpt: "1.001" }
+  7/3/1: { name: Heating rod,               dpt: "1.001" }
+  7/3/2: { name: Heating rod status,        dpt: "1.001" }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+
+rules:
+
+  - name: Power outage - emergency light and push
+    when: { type: grid, event: down }
+    then:
+      - { action: write, ga: 1/9/1, value: true }
+      - { action: webhook, url: *ntfy, body: "Power outage: {{reason}}" }
+
+  - name: Grid out of spec - push
+    when: { type: grid, event: unstable }
+    cooldown: 30m
+    then:
+      - { action: webhook, url: *ntfy, body: "Grid unstable: {{reason}}" }
+
+  - name: Power back after an outage (stable for 1 minute) - emergency light off
+    when: { type: grid, event: up, from: down }
+    then:
+      - { action: write, ga: 1/9/1, value: false }
+      - { action: webhook, url: *ntfy, body: "Power is back after {{downFor}}" }
+
+  - name: Grid stable for 15 minutes - heavy loads allowed again
+    when: { type: grid, event: up, for: 15m }           # canceled if the grid fails again before the 15 minutes
+    then:
+      - { action: log, message: "grid stable for 15 min, heavy loads may start" }
+
+  - name: Heating rod only while the grid is fine
+    when: { type: schedule, at: "12:00" }
+    if: { grid: up }                                    # never on a UPS / battery or with a bad grid
+    then:
+      - { action: write, ga: 7/3/1, value: true, verify: { ga: 7/3/2 } }
+
+  - name: UPS on battery for 1 minute - heating rod off
+    when: { type: ups, ups: rack, field: onBattery, value: true, for: 1m }
+    then:
+      - { action: write, ga: 7/3/1, value: false }
+      - { action: webhook, url: *ntfy, body: "UPS is on battery" }
+
+  - name: UPS battery low - push
+    when: { type: ups, ups: rack, field: battery.charge, below: 30 }
+    then:
+      - { action: webhook, url: *ntfy, body: "UPS battery at {{value}} %" }

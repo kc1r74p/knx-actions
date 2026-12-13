@@ -1,0 +1,72 @@
+# Data from the internet: public transport, RSS, river levels, stocks, drones/aircraft, calendar events.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/17-feeds-and-fun.yaml
+#
+# Every feed section is optional. The first fetch after a start is the baseline: nothing fires for old data.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+departures:                                             # Transitous (open data, most of Europe)
+  stops:
+    work: { stop: "de-VBB_de:11000:900003201::5", line: S5, direction: Spandau, walk: 6m }   # walk: skip what you can't reach
+
+rss:
+  bun: { url: "https://github.com/oven-sh/bun/releases.atom", every: 1h }
+
+water:
+  gauges:
+    rhine: { source: pegelonline, station: "KÖLN" }       # level in cm; also ea (England), usgs (US)
+
+stocks:
+  symbols:
+    dax: "^GDAXI"                                       # indices start with ^ (quote it); stocks: AAPL, SAP.DE; crypto: BTC-EUR
+
+aircraft:                                               # your own ADS-B receiver (readsb / tar1090), adsb.lol or OpenSky
+  url: http://192.168.1.30/tar1090/data/aircraft.json
+  every: 1s
+  center: { latitude: 52.5201, longitude: 13.4049 }     # e.g. a drone landing pad
+
+groupAddresses:
+  1/9/5: { name: Landing pad lights, dpt: "1.001" }
+  1/3/2: { name: Hall light,         dpt: "1.001" }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/CHANGE-ME-to-a-secret-topic
+
+rules:
+
+  - name: Train more than 5 minutes late - push before leaving
+    when: { type: departure, stop: work, above: 5 }     # field: delay (default), cancelled or in (minutes left)
+    if: { days: [mon, tue, wed, thu, fri], between: ["06:30", "08:30"] }
+    then:
+      - { action: webhook, url: *ntfy, body: "{{line}} to {{direction}} +{{value}} min, leaves {{departs}}" }
+
+  - name: New Bun release - push
+    when: { type: rss, feed: bun }                      # match: "text" filters by title / summary
+    then:
+      - { action: webhook, url: *ntfy, body: "{{title}}: {{link}}" }
+
+  - name: Rhine above 7 m - push
+    when: { type: water, gauge: rhine, above: 700 }
+    then:
+      - { action: webhook, url: *ntfy, body: "{{name}} at {{value}} cm" }
+
+  - name: DAX dropped 3 % within a day - push
+    when: { type: stock, symbol: dax, drop: "3%", within: 1d }
+    then:
+      - { action: webhook, url: *ntfy, body: "{{name}} at {{value}} ({{changePercent}} %)" }
+
+  - name: Drone within 100 m - landing pad lights on
+    when: { type: aircraft, hex: "a1b2c3", within: 100m }   # hex = the ICAO address the drone sends
+    then:
+      - { action: write, ga: 1/9/5, value: true }
+
+  - name: Drone beyond 150 m or lost - landing pad lights off
+    when: { type: aircraft, hex: "a1b2c3", within: 150m, event: leave }   # larger radius than "on": no flicker
+    then:
+      - { action: write, ga: 1/9/5, value: false }

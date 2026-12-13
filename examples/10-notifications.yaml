@@ -1,0 +1,73 @@
+# Push messages and email: ntfy, Pushover, Telegram, Gotify. Alerts that need an acknowledgment and escalate.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/10-notifications.yaml
+#
+# Secrets come from the environment (${VAR}), never put them into the file. The simplest push is a plain
+# "webhook" action to ntfy.sh (see the other examples); "notify" adds priorities, buttons and acknowledgment.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+interfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+notify:
+  ackUrl: https://knx.example.org                       # public URL of this server (reverse proxy) for the Acknowledge buttons;
+                                                        # expose only /ack/ (and /hooks/) there, never /status or /mcp
+  targets:
+    phone:   { ntfy: { topic: "${NTFY_TOPIC}", token: "${NTFY_TOKEN}", tags: [house] } }
+    partner: { pushover: { token: "${PUSHOVER_TOKEN}", user: "${PUSHOVER_USER}" } }   # ack messages go out as emergency priority
+    family:  { telegram: { token: "${TELEGRAM_TOKEN}", chat: "${TELEGRAM_CHAT}" } }
+    # nas:   { gotify: { url: https://gotify.example.org, token: "${GOTIFY_TOKEN}", priority: 8 } }
+
+mail:                                                   # only for the "email" action; skip it if you don't send mail
+  home:
+    user: alerts@example.com
+    password: "${MAIL_PASSWORD}"
+    from: "House <alerts@example.com>"
+    smtp: { host: smtp.example.com, port: 465 }
+
+groupAddresses:
+  1/0/0: { name: All lights (central), dpt: "1.001" }
+  8/0/3: { name: Water leak basement,  dpt: "1.005" }
+  8/0/4: { name: Basement door contact, dpt: "1.019" }
+
+rules:
+
+  - name: Water leak
+    when: { type: telegram, ga: 8/0/3, value: true }
+    then:
+      - action: notify
+        to: phone                                       # a target name or a list
+        title: Water leak
+        message: "Basement sensor {{ga}}: water!"
+        priority: urgent                                # low | normal | high | urgent
+        ack:                                            # without "ack" the message is just sent
+          within: 5m                                    # wait this long for an acknowledgment before each step
+          escalate:
+            - { to: partner }                           # nobody acknowledged: the partner gets it too
+            - then:                                     # still nobody: flash all lights (an ack stops it)
+                - action: repeat
+                  times: 100
+                  then:
+                    - { action: write, ga: 1/0/0, value: true }
+                    - { action: delay, for: 1s }
+                    - { action: write, ga: 1/0/0, value: false }
+                    - { action: delay, for: 1s }
+    # firing again while the alert is open sends nothing new
+
+  - name: Basement door opened - someone is dealing with the leak
+    when: { type: telegram, ga: 8/0/4, value: true }
+    then:
+      - { action: ack, rule: Water leak }               # stops the escalation
+
+  - name: Leak acknowledged - tell the family
+    when: { type: notify, rule: Water leak, event: ack }   # event: ack (default) | escalate | timeout
+    then:
+      - { action: notify, to: family, message: "Water leak acknowledged by {{by}}" }
+
+  - name: Leak nobody reacted to - email
+    when: { type: notify, rule: Water leak, event: timeout }
+    then:
+      - { action: email, to: [owner@example.org], subject: "Water leak not acknowledged", body: "Nobody reacted in time. Rule: {{rule}}" }
