@@ -299,4 +299,5 @@ Examples: `feat(grid): add unstable state with per-region limits`, `fix(modbus):
 ## Deploy constraints
 
 - Host networking (`network_mode: host` / `hostNetwork: true`) is the default; it's required for Multicast. Tunnelling should work without it (NAT mode), not yet verified on hardware.
+- The image runs one ahead-of-time compiled executable (`bun build --compile --aot`, Dockerfile `build` stage), not `bun src/index.ts`: about a third of the idle memory. It unpacks the native addon of serialport (a knxultimate dependency) to `BUN_TMPDIR=/data` and loads it from there, because `/tmp` is `noexec` in the hardened setups; keep `/data` executable. A new native dependency would need the same.
 - Exactly one replica (`Recreate` strategy): gateways have few tunnel slots, and two instances would run every action twice.
