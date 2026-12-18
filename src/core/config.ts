@@ -32,7 +32,9 @@ export function parseConfig(text: string, path = "config.yaml"): Config {
   try {
     raw = /\.json$/i.test(path) ? JSON.parse(text) : Bun.YAML.parse(text);
   } catch (e) {
-    throw new Error(`Invalid config: cannot parse ${path}: ${(e as Error).message}`);
+    // Bun 1.5+ refuses an unquoted `{{x}}` / `${X}` in a flow mapping outright (older Bun parsed it into a bogus key)
+    const hint = !/\.json$/i.test(path) && /\{\{|\$\{/.test(text) ? ". If the file has {{placeholder}} or ${VAR}: quote values with braces, e.g. value: \"{{value}}\", host: \"${WLED_HOST}\"" : "";
+    throw new Error(`Invalid config: cannot parse ${path}: ${(e as Error).message}${hint}`);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Invalid config: ${path} must contain a mapping (key: value pairs)`);
   const unquoted = findUnquotedPlaceholders(raw);
