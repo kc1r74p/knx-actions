@@ -1024,7 +1024,7 @@ rules:
 
   # --- SNMP and new devices on the network ---------------------------------------------------
   # snmp polls one OID (v1/v2c GET, read-only, no v3): printers, switches, NAS, UPS cards. Keep the community read-only
-  # and on your LAN. `network` fires when a device that isn't in presence.people shows up on a router (its first poll is the baseline).
+  # and on your LAN. Finding the OID of a value: walk the device or use a MIB browser or oid-base.com (docs/integrations.md "Finding the OID"). `network` fires when a device that isn't in presence.people shows up on a router (its first poll is the baseline).
 
   - name: Printer toner low
     when: { type: snmp, host: 192.168.1.40, oid: "1.3.6.1.2.1.43.11.1.1.9.1.1", community: "${PRINTER_COMMUNITY}", every: 1h, below: 15 }   # prtMarkerSuppliesLevel: % on most printers

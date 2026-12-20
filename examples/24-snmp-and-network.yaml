@@ -7,6 +7,7 @@
 #
 # Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
 # Check it: bun run check examples/24-snmp-and-network.yaml --allow-missing-env
+# Finding the OID of the value you want (walk the device, a MIB browser, oid-base.com): docs/integrations.md "Finding the OID".
 # Reference: docs/integrations.md "SNMP", docs/monitors.md "New devices on the network".
 
 timezone: Europe/Berlin
@@ -36,7 +37,7 @@ rules:
     when:
       type: snmp
       host: 192.168.1.40                                # "host:port", default port 161
-      oid: "1.3.6.1.2.1.43.11.1.1.9.1.1"                # prtMarkerSuppliesLevel of the first supply (translate names: snmptranslate -On)
+      oid: "1.3.6.1.2.1.43.11.1.1.9.1.1"                # prtMarkerSuppliesLevel of the first supply; find yours: snmpwalk -v2c -c public -On <host> | grep -i toner
       community: "${PRINTER_COMMUNITY}"                 # default "public"; anything else in ${VAR}
       every: 1h
       below: 15
