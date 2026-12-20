@@ -8,6 +8,7 @@
 - [Env](#env)
 - [Deploy](#deploy)
 - [Caveats (PoC)](#caveats-poc)
+- [Rule safety (circuit breaker and persisted state)](#rule-safety-circuit-breaker-and-persisted-state)
 - [Backup](#backup)
 - [Maintenance](#maintenance)
 - [License](#license)
@@ -203,6 +204,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_mqtt_messages_total` | | MQTT messages received |
 | `knx_actions_rule_fired_total` | `rule` | |
 | `knx_actions_rule_skipped_total` | `rule`, `reason` | `reason="cooldown"` |
+| `knx_actions_rule_tripped_total` | `rule` | rules paused by their [`maxFires` circuit breaker](#rule-safety-circuit-breaker-and-persisted-state) |
 | `knx_actions_rule_cancelled_total` | `rule` | runs canceled because the rule fired again (`mode: restart`) |
 | `knx_actions_polls_total` | `rule`, `result` | http/modbus polls, `result="ok"\|"error"` |
 | `knx_actions_actions_total` | `action`, `result` | `result="ok"\|"error"` |
@@ -468,6 +470,44 @@ not tested**: there's no high availability, no multi-site setup, and no load tes
 - Cooldowns, running delays, `if.state` values, presence, the grid state, poll baselines and `increase`/`for` state are kept in memory: a restart clears them
   (a light waiting in a `delay` to switch off stays on).
 - Config changes apply on save ([Config reload](#config-reload)); `knxInterfaces`, `mqtt` and `http` need a restart.
+
+## Rule safety (circuit breaker and persisted state)
+
+**Circuit breaker, `maxFires`.** A rule that runs far more often than you meant is almost always a mistake: a stuck button, a status
+telegram that starts the rule that causes it, two rules that start each other through MQTT. `maxFires` puts a limit on it:
+
+```yaml
+rules:
+  - name: Doorbell - staircase light flashes
+    when: { type: telegram, ga: Doorbell, value: true }
+    maxFires: { count: 10, per: 1h, notify: phone }      # notify: names from notify.targets (optional)
+    then:
+      - { action: repeat, times: 3, every: 400ms, then: [ ... ] }
+```
+
+The 11th run within an hour does not run. The rule is **paused** (like the `rule` action: until you resume it with `rule: { rule: ..., enabled: true }` or the
+server restarts), the trace says `circuit breaker: 10 runs within 1h`, the log has an error line, `/status` shows `paused` and `tripped` for the rule,
+`knx_actions_rule_tripped_total{rule}` counts it, and `notify` gets a high priority push. Cooldown skips and conditions that didn't hold don't count as runs, only
+runs that start. A [dry-run copy](#dry-run-and-trace) (simulate) never trips the real rule. A reload keeps the counts of rules that didn't change.
+
+**Persisted state, `persist`.** By default a restart forgets everything the engine keeps in memory: cooldowns start over, `if.fired` has nothing, `maxFires` counts from zero.
+That is simple to reason about, and usually fine. With `persist` the engine writes what it knows to `runtime.json` next to the state file (every 10 seconds
+when it changed, and on a clean stop) and reads it at start:
+
+```yaml
+persist: { maxAge: 7d }     # {} for the defaults; paused: true also keeps paused rules paused
+```
+
+| Kept | Not kept |
+| --- | --- |
+| cooldowns that haven't ended, so a rule that just ran isn't run again by the restart | runs waiting in a `delay` or `escalate` (they can't resume in the middle of a list of actions: the light that waited to go off stays as it is) |
+| when each rule last ran (`if.fired`, `/status` `lastFired`) | the baselines of triggers (the first value after a start is the baseline again, on purpose) |
+| the `maxFires` counts and trips | `variables`, which have their own file already; maintenance counters and history, also their own files |
+| with `paused: true`: rules paused by a `rule` action or the breaker | rules paused, by default: "a restart runs every rule as configured" |
+
+- Only rules that still exist, and nothing older than `maxAge` (default `7d`), are restored. A snapshot older than that is ignored.
+- A restart-field: changing `persist` needs a restart. Off without `STATE_PATH` (an empty `STATE_PATH` means memory only), and never from a dry-run instance, which could share `/data` with the live one.
+- The file is small JSON; delete it to forget everything. The [backup](#backup) sidecar keeps it with the rest of `/data`.
 
 ## Backup
 

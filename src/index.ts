@@ -10,6 +10,7 @@ import { circadian } from "./operators/circadian";
 import { gauge, metrics, renderMetrics } from "./core/metrics";
 import { log } from "./core/log";
 import { fileIO, Variables } from "./core/variables";
+import { Persist } from "./core/persist";
 import { Maintenance } from "./monitors/maintenance";
 import { simulate } from "./core/simulate";
 import { handleTelegrams, TelegramLog } from "./core/listen";
@@ -104,6 +105,21 @@ const dryRunNotice = (cfg: Config) => {
 };
 rt = buildRuntime(config, shared);
 dryRunNotice(config);
+// persist (opt-in): cooldowns, when rules last ran and the maxFires counts survive a restart; never from a dry-run instance (it could share /data with the live one)
+const persistCfg = config.persist;
+const persist = persistCfg && statePath && !config.dryRun ? new Persist(join(dirname(statePath), "runtime.json"), fileIO) : undefined;
+if (persistCfg && !persist) log.info(`persist: off (${config.dryRun ? "dry run" : "STATE_PATH is empty"})`);
+if (persist) {
+  const snap = persist.load();
+  const maxAge = parseDuration(persistCfg!.maxAge ?? "7d")!;
+  if (snap && Date.now() - snap.savedAt <= maxAge) {
+    rt.engine.restore(snap, Date.now(), maxAge);
+    if (persistCfg!.paused) for (const n of snap.paused ?? []) if (config.rules.some((r) => r.name === n)) shared.paused.add(n);
+    log.info(`persist: restored ${Object.keys(snap.locks).length} cooldown(s), ${Object.keys(snap.fired).length} last run(s)${snap.paused?.length && persistCfg!.paused ? `, ${snap.paused.length} paused rule(s)` : ""} from ${new Date(snap.savedAt).toISOString()}`);
+  }
+}
+const savePersist = () => void persist?.save({ ...rt.engine.snapshot(), ...(persistCfg?.paused && { paused: [...shared.paused] }) });
+const persistTimer = persist ? setInterval(savePersist, 10_000) : undefined;
 // Home Assistant MQTT discovery: the entities' commands become bus writes (through runAction: a dry run only logs them)
 if (mqtt && config.mqtt?.discovery) {
   discovery = new HaDiscovery(
@@ -295,6 +311,7 @@ const statusBody = () => ({
   ...(rt.config.variables && { variables: variables.status() }),
   ...(rt.config.maintenance && { maintenance: maintenance.status() }),
   ...(history && { history: rt.config.history?.token ? { rows: history.rowCount() } : history.status() }), // with a token: count only
+  ...(rt.derived && { derived: rt.derived.values() }),
   ...(rt.config.location && { sunPosition: sunPosition(new Date(), rt.config.location) }),
   ...(rt.config.location && { circadian: circadian(new Date(), rt.config.location, rt.config.circadian) }),
   ...(mqtt && { mqtt: { url: config.mqtt!.url, connected: mqtt.connected } }),
@@ -307,7 +324,8 @@ const rulesStatus = () => {
   return rt.config.rules.map((r) => ({
     name: r.name,
     enabled: r.enabled !== false,
-    paused: shared.paused.has(r.name) || undefined, // by a rule action, until resumed or restart
+    paused: shared.paused.has(r.name) || undefined, // by a rule action or the maxFires breaker, until resumed or restart
+    tripped: rt.engine.trips()[r.name],
     trigger: r.when.type,
     next: r.when.type === "schedule" && r.enabled !== false ? nextRun(r.when, new Date(), rt.config.location)?.toISOString() : undefined,
     lastFired: fired[r.name] === undefined ? undefined : new Date(fired[r.name]!).toISOString(), // since start (in memory)
@@ -429,6 +447,8 @@ const shutdown = async () => {
   alerts.stop();
   maintenance.stop();
   rt.engine.stop();
+  if (persistTimer) clearInterval(persistTimer);
+  savePersist();
   server.stop();
   await Promise.allSettled([hub.stop(), mqtt?.stop()]);
   history?.stop(); // last: flushes the queued values

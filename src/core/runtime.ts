@@ -1,7 +1,8 @@
 // Everything a config reload can swap: rule engine, pollers, presence (with its routers), grid monitor, feeds.
 // The KNX hub and the MQTT bridge live longer (tunnel slots, broker session); a reload reconfigures them.
 
-import { conditionBlocks, parseDuration, type Action, type Conditions, type Config } from "./config";
+import { conditionBlocks, parseDuration, type Action, type Conditions, type Config, type PollTrigger } from "./config";
+import { Derived } from "./derived";
 import type { ActionContext } from "./actions";
 import type { KnxHub } from "../integrations/knx";
 import type { MqttBridge } from "../integrations/mqtt";
@@ -29,6 +30,8 @@ import { DepartureFeed } from "../feeds/departures";
 import { OnvifFeed } from "../integrations/onvif";
 import { MailFeed } from "../integrations/imap";
 import { sendMail } from "../integrations/smtp";
+import { fetchSnapshot } from "../integrations/snapshot";
+import { renderString } from "./template";
 import { CallMonitor } from "../integrations/callmonitor";
 import { OwnTracks } from "../integrations/owntracks";
 import type { Variables } from "./variables";
@@ -44,6 +47,7 @@ import { log } from "./log";
 
 export interface Runtime {
   config: Config;
+  derived?: Derived;
   ctx: ActionContext;
   engine: RuleEngine;
   pollers: Pollers;
@@ -101,7 +105,7 @@ export interface Shared {
 const j = (v: unknown) => JSON.stringify(v);
 
 /** Top-level fields a reload can't apply (the connections would have to be rebuilt): they need a restart. */
-export const RESTART_FIELDS = ["knxInterfaces", "mqtt", "http", "updates"] as const;
+export const RESTART_FIELDS = ["knxInterfaces", "mqtt", "http", "updates", "persist"] as const;
 
 export function restartNeeded(before: Config, after: Config): string[] {
   const out: string[] = RESTART_FIELDS.filter((k) => j(before[k]) !== j(after[k]));
@@ -166,6 +170,8 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
     if (r.when.type === "telegram" && r.when.since && r.when.ga) add(r.when.interface, r.when.ga);
   }
   for (const c of cfg.grid?.checks ?? []) if (c.ga) add(c.interface, c.ga);
+  // derived values compute from addresses that must have a value early
+  for (const d of Object.values(cfg.derived ?? {})) for (const i of Object.values(d.inputs ?? {})) typeof i === "string" ? add(undefined, i) : "ga" in i && add(i.interface, i.ga);
   if (cfg.powerLimit?.ga) add(cfg.powerLimit.interface, cfg.powerLimit.ga);
   // entities show their state in Home Assistant right after a start
   for (const e of Object.values(cfg.entities ?? {})) for (const ga of [e.state, e.brightness?.state, e.colorTemp?.state, e.position?.state, e.setpoint?.state, e.temperature, e.enable?.state, e.preset?.state, e.active]) if (ga) add(e.interface, ga);
@@ -280,8 +286,23 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
         ? new Speech(cfg.speech, { audio: shared.audio, ...(shared.mqtt && { publish: (t, p, o) => shared.mqtt!.publish(t, p, o) }) })
         : undefined;
 
+  // derived values read the same live sources as the rules (their own context is built right below, so look it up lazily)
+  const derivedValues = cfg.derived
+    ? new Derived(cfg.derived, {
+        defaultInterface: hub.defaultInterface,
+        state: (iface, ga) => hub.state(iface, ga),
+        weather: (field) => weather?.values[field],
+        variable: (name) => shared.variables?.get(name),
+      })
+    : undefined;
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
+    derived: (name) => derivedValues?.value(name),
+    snapshot: async (name, trigger) => {
+      const def = cfg.snapshots?.[name];
+      if (!def) throw new Error(`no snapshot "${name}" in snapshots`);
+      return fetchSnapshot(def, renderString(def.url, trigger));
+    },
     write: (...a) => hub.write(...a),
     read: (...a) => hub.read(...a),
     waitFor: (...a) => hub.waitFor(...a),
@@ -330,6 +351,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
       return shared.alerts.alert(cfg.notify, msg, ack, rule, signal);
     },
     acknowledge: (rule, by) => shared.alerts?.ackRule(rule, by) ?? 0,
+    sendMail: (account, m) => sendMail(cfg.mail, account, m),
     serviced: (item) => {
       if (!shared.maintenance) throw new Error("maintenance not configured");
       shared.maintenance.serviced(item);
@@ -355,10 +377,11 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     prev.pollers.stop();
   }
   // pollers deliver to their own engine: a poll still in flight after a reload can't fire a rule in the new one
-  const pollers = new Pollers(cfg.rules, (r, ev) => void engine.onPoll(r, ev), poll, (r, v) => shared.history?.onPoll(r.name, v));
+  const pollFn = (t: PollTrigger) => (t.type === "derived" ? Promise.resolve({ derived: t.derived, value: derivedValues?.value(t.derived) }) : poll(t));
+  const pollers = new Pollers(cfg.rules, (r, ev) => void engine.onPoll(r, ev), pollFn, (r, v) => shared.history?.onPoll(r.name, v));
   fresh.push(pollers);
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, speech, baselines, fresh };
+  return { config: cfg, derived: derivedValues, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, speech, baselines, fresh };
 }

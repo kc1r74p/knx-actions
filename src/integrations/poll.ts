@@ -27,6 +27,7 @@ export async function httpPoll(t: HttpTrigger): Promise<PollEvent> {
 
 export async function poll(t: PollTrigger): Promise<PollEvent> {
   if (t.type === "http") return httpPoll(t);
+  if (t.type === "derived") throw new Error("derived values are computed by the runtime, not polled");
   if (t.type === "snmp") return { host: t.host, oid: t.oid, value: await snmpRead(t, parseDuration(t.timeout ?? "5s")!) };
   if (t.sunspec !== undefined) return { host: t.host, unit: t.unit ?? 1, sunspec: t.sunspec, value: await sunspecRead({ ...t, sunspec: t.sunspec }) };
   return { host: t.host, unit: t.unit ?? 1, register: t.register, value: await modbusRead(t as ModbusTarget) };

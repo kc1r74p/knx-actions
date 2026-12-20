@@ -151,6 +151,37 @@ export interface SnmpTrigger extends Tracking {
   below?: number;
 }
 
+/** Where an input of a derived value comes from: a group address (address or name), or an object saying which kind. */
+export type DerivedInput = string | { ga: string; interface?: string } | { weather: string } | { variable: string } | { derived: string };
+
+/**
+ * A value computed from others (top-level `derived`): `expr` uses the names of `inputs` with + - * / % ^, ( ) and
+ * min, max, avg, sum, abs, sqrt, floor, ceil, round, pow, clamp. Unknown while an input is unknown.
+ */
+export interface DerivedConfig {
+  expr: string; // "import - export", "round(heat / power, 2)"
+  inputs: Record<string, DerivedInput>;
+  round?: number; // digits of the result, default 6
+}
+
+/** Fires on a derived value like the http trigger on a polled one: when it enters value/above/below, else on change; the first value is the baseline. */
+export interface DerivedTrigger extends Tracking {
+  type: "derived";
+  derived: string; // a name in `derived`
+  every: string; // how often it is computed, at least 1s
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** if.derived entry: the derived value now compared like any number (unknown never matches). */
+export interface DerivedCondition {
+  name: string;
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
 export type ModbusKind = "holding" | "input" | "coil" | "discrete";
 export type ModbusFormat = "uint16" | "int16" | "uint32" | "int32" | "float32" | "bool";
 
@@ -549,6 +580,7 @@ export type Trigger =
   | ZoneTrigger
   | CallTrigger
   | SnmpTrigger
+  | DerivedTrigger
   | NetworkTrigger
   | AnomalyTrigger
   | ApplianceTrigger
@@ -584,11 +616,11 @@ export type Trigger =
   | WeatherTrigger
   | ReachableTrigger;
 /** Triggers that look at a value (all but schedule, grid, price and reachable): value/above/below, increase, for. */
-export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | SnmpTrigger | WeatherTrigger;
+export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | SnmpTrigger | DerivedTrigger | WeatherTrigger;
 export const isValueTrigger = (t: Trigger): t is ValueTrigger =>
-  ["telegram", "mqtt", "http", "modbus", "snmp", "weather", "space"].includes(t.type);
-export type PollTrigger = HttpTrigger | ModbusTrigger | SnmpTrigger;
-export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus" || t.type === "snmp";
+  ["telegram", "mqtt", "http", "modbus", "snmp", "derived", "weather", "space"].includes(t.type);
+export type PollTrigger = HttpTrigger | ModbusTrigger | SnmpTrigger | DerivedTrigger;
+export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus" || t.type === "snmp" || t.type === "derived";
 
 /** Last known value of a group address (from the bus, our own writes, or a read at connect). */
 export interface StateCondition {
@@ -638,6 +670,7 @@ export interface Conditions {
   fired?: { rule: string; within: string }; // that rule fired within the last `within` (use not: for "didn't")
   seen?: SeenCondition[]; // each: a telegram / MQTT message (with that value) came within `within`
   climate?: ClimateCondition[]; // dew point, absolute humidity, mold risk, airing, from temperature and humidity addresses
+  derived?: DerivedCondition[]; // a value of the top-level `derived` section
   history?: HistoryCondition[]; // recorded values (top-level history): { ga: 1/2/3, window: 24h, stat: avg, above: 21 }
   anomaly?: AnomalySpec[]; // each: that recorded value is unusual now, like the anomaly trigger (without for)
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
@@ -812,6 +845,7 @@ export interface NotifyAction {
   priority?: NotifyPriority; // overrides the target's priority
   click?: string; // URL to open when the message is tapped (ntfy, gotify)
   tags?: string[]; // ntfy tags / emojis, added to the target's
+  attach?: string; // a name in `snapshots`: the picture is sent with the message (ntfy, Pushover, Telegram; Gotify has no attachments)
   ack?: NotifyAck;
 }
 
@@ -900,12 +934,20 @@ export interface NotifyConfig {
 }
 
 /** Send an email through a mail account's smtp server (top-level `mail`). Fields may hold {{placeholders}}. */
+/** A camera picture for `attach`: the URL answers with a jpeg / png / gif / webp (placeholders of the trigger event are filled in, e.g. a Frigate event id). */
+export interface SnapshotConfig {
+  url: string;
+  headers?: Record<string, string>; // e.g. { Authorization: "Basic ${CAM_AUTH}" }
+  timeout?: string; // default "10s"
+}
+
 export interface EmailAction {
   action: "email";
   account?: string; // name in mail; may be left out when only one account has smtp
   to: string | string[]; // "a@example.com", "Name <a@example.com>", a list, or comma-separated
   subject: string;
   body?: string; // plain text
+  attach?: string; // a name in `snapshots`: the picture goes along as an attachment
 }
 
 /**
@@ -1076,6 +1118,11 @@ export interface Rule {
    * restart (default): the earlier run is canceled. parallel: both keep running.
    */
   mode?: "restart" | "parallel";
+  /**
+   * Circuit breaker for a rule that loops or flaps: more than `count` runs within `per` pauses the rule (like the `rule` action,
+   * until it is resumed or the server restarts), says so in the trace and the log, and sends a push to `notify`.
+   */
+  maxFires?: { count: number; per: string; notify?: string | string[] };
 }
 
 const DURATION = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:(\d+)ms)?$/;
@@ -1367,6 +1414,12 @@ export interface HistoryConfig {
 }
 
 /** Daily check for a newer knx-actions release (GitHub tags feed); on unless check: false. */
+/** Keep cooldowns, when rules last ran and the maxFires counts across restarts (a file next to the state file). */
+export interface PersistConfig {
+  paused?: boolean; // also keep rules paused by a `rule` action or the breaker (default false: a restart runs every rule as configured)
+  maxAge?: string; // forget what is older than this at start, default "7d"
+}
+
 export interface UpdatesConfig {
   check?: boolean; // default true
   every?: string; // default "24h", at least "1h"
@@ -1461,6 +1514,8 @@ export interface Config {
   presence?: PresenceConfig;
   grid?: GridConfig;
   prices?: PricesConfig;
+  snapshots?: Record<string, SnapshotConfig>; // camera pictures for `attach` on notify and email
+  derived?: Record<string, DerivedConfig>; // values computed from others: net power, a heat pump COP, delta-T
   tariffs?: Record<string, TariffWindow | TariffWindow[]>; // named fixed time windows: peak / off-peak, grid fee slots (if.tariff)
   weather?: WeatherConfig;
   monitors?: Record<string, MonitorConfig>;
@@ -1488,6 +1543,7 @@ export interface Config {
   /** Counters of running time and starts that say when something is due for service. */
   maintenance?: Record<string, MaintenanceItemConfig>;
   ocpp?: OcppConfig;
+  persist?: PersistConfig;
   updates?: UpdatesConfig;
   /** Push messages (ntfy, Pushover, Telegram, Gotify): named targets for the notify action. */
   notify?: NotifyConfig;

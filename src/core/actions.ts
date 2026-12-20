@@ -2,6 +2,7 @@
 
 import { parseDuration, type Action, type Conditions, type ModbusTarget, type NotifyAck, type OcppCommand, type Verify } from "./config";
 import type { Outgoing } from "./alerts";
+import type { SnapshotImage } from "../integrations/snapshot";
 import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
 import { modbusRead, modbusWrite, sunspecRead, sunspecWrite } from "../integrations/modbus";
@@ -43,6 +44,8 @@ export interface ActionContext {
   prices?(): PriceSlot[] | undefined;
   /** Is the named tariff window on at `now` (if.tariff); undefined for a name that isn't configured. */
   tariff?(name: string, now: Date): boolean | undefined;
+  /** The value of a `derived` entry now (if.derived); undefined while an input is unknown or the name isn't configured. */
+  derived?(name: string): number | undefined;
   /** Latest weather value (for if.weather); undefined when unknown. */
   weather?(field: string): number | undefined;
   /** Renewable share slots (renewable triggers, if.renewable); undefined without `renewables`. */
@@ -89,7 +92,9 @@ export interface ActionContext {
   /** Current circadian light values ({{circadian.*}}); undefined without location. */
   circadian?(): CircadianValues | undefined;
   /** Send an email through a mail account's smtp server (email action); throws when mail isn't configured. */
-  sendMail?(account: string | undefined, m: { to: { name?: string; address: string }[]; subject: string; text: string }): Promise<void>;
+  sendMail?(account: string | undefined, m: { to: { name?: string; address: string }[]; subject: string; text: string; attachments?: { name: string; mime: string; bytes: Uint8Array }[] }): Promise<void>;
+  /** A camera picture of the top-level `snapshots` (attach on notify / email); throws a short reason when it can't be fetched. */
+  snapshot?(name: string, trigger?: TriggerEvent | { error: string }): Promise<SnapshotImage>;
   /** Speak a text on named speakers (say action); throws when speech isn't configured or a speaker failed. */
   say?(speakers: string[], text: string, opts: { volume?: number; voice?: string }, signal?: AbortSignal): Promise<void>;
   /** Play a sound on named Sonos speakers (sound action); throws when speech isn't configured or a speaker failed. */
@@ -183,6 +188,17 @@ function notifyText(a: Extract<Action, { action: "notify" }>, trigger?: TriggerE
     ...(a.tags && { tags: a.tags.map((t) => renderString(t, trigger)) }),
   };
 }
+/** A snapshot for attach: the picture, or why there is none (a failing camera must never stop the message). */
+async function picture(ctx: ActionContext, name: string, t?: TriggerEvent | { error: string }): Promise<{ image?: SnapshotImage; failed?: string }> {
+  if (!ctx.snapshot) return { failed: "snapshots are not configured" };
+  try {
+    return { image: await ctx.snapshot(name, t) };
+  } catch (e) {
+    log.warn(`snapshot ${name}: ${(e as Error).message}`);
+    return { failed: (e as Error).message };
+  }
+}
+
 /** The say action with its {{placeholders}} filled in. */
 function say(a: Extract<Action, { action: "say" }>, trigger?: TriggerEvent | { error: string }) {
   const volume = a.volume === undefined ? undefined : Number(render(a.volume, trigger));
@@ -463,12 +479,14 @@ const ACTIONS: Handlers = {
   email: {
     dry: (a, _ctx, t) => {
       const to = render(a.to, t);
-      return `email${a.account ? ` via ${a.account}` : ""} to ${(Array.isArray(to) ? to : [to]).join(", ")}: ${renderString(a.subject, t)}`;
+      return `email${a.account ? ` via ${a.account}` : ""} to ${(Array.isArray(to) ? to : [to]).join(", ")}: ${renderString(a.subject, t)}${a.attach ? ` + snapshot ${a.attach}` : ""}`;
     },
-    run: (a, ctx, t) => {
+    run: async (a, ctx, t) => {
       if (!ctx.sendMail) throw new Error("mail not configured");
       const to = recipients(render(a.to, t));
-      return ctx.sendMail(a.account, { to, subject: renderString(a.subject, t), text: renderString(a.body ?? "", t) });
+      const pic = a.attach ? await picture(ctx, a.attach, t) : undefined;
+      await ctx.sendMail(a.account, { to, subject: renderString(a.subject, t), text: renderString(a.body ?? "", t) + (pic?.failed ? `\n\n(no snapshot: ${pic.failed})` : ""), ...(pic?.image && { attachments: [pic.image] }) });
+      return pic?.failed ? `email sent without the snapshot: ${pic.failed}` : undefined;
     },
   },
   set: {
@@ -482,11 +500,15 @@ const ACTIONS: Handlers = {
     dry: (a, _ctx, t) => {
       const m = notifyText(a, t);
       const steps = a.ack?.escalate?.length ?? 0;
-      return `notify ${m.to.join(", ")}: ${j(m.title ? `${m.title}: ${m.message}` : m.message)}${a.ack ? ` (ack within ${a.ack.within}${steps ? `, ${steps} escalation step(s)` : ""})` : ""}`;
+      return `notify ${m.to.join(", ")}: ${j(m.title ? `${m.title}: ${m.message}` : m.message)}${a.attach ? ` + snapshot ${a.attach}` : ""}${a.ack ? ` (ack within ${a.ack.within}${steps ? `, ${steps} escalation step(s)` : ""})` : ""}`;
     },
     run: async (a, ctx, t, signal) => {
       if (!ctx.notify) throw new Error("notify not configured");
-      return ctx.notify(notifyText(a, t), a.ack, ctx.rule ?? "", signal);
+      const m = notifyText(a, t);
+      const pic = a.attach ? await picture(ctx, a.attach, t) : undefined;
+      if (pic?.failed) m.message += `\n(no snapshot: ${pic.failed})`;
+      const r = await ctx.notify({ ...m, ...(pic?.image && { image: pic.image }) }, a.ack, ctx.rule ?? "", signal);
+      return pic?.failed ? `notify sent without the snapshot: ${pic.failed}` : r;
     },
   },
   serviced: {

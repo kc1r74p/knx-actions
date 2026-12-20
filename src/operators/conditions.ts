@@ -26,6 +26,8 @@ export interface FeedLookups {
   price?: () => number | undefined;
   /** Price slots, for the rank of the current price (if.price cheapest / expensive). */
   priceSlots?: () => RankSlot[] | undefined;
+  /** A derived value (top-level `derived`); undefined = unknown. */
+  derived?: (name: string) => number | undefined;
   /** Is a named tariff window on now (if.tariff); undefined = no such tariff. */
   tariff?: (name: string) => boolean | undefined;
   weather?: (field: string) => number | undefined;
@@ -239,6 +241,11 @@ export function conditionFailure(
     const r = aggregate(a, (ga) => state?.({ ga, interface: a.interface }));
     if (r.value === undefined) return `${a.fn} of ${a.gas.join(", ")} unknown`;
     if (!matchesValue(a, r.value)) return `${a.fn} of ${a.gas.join(", ")} is ${r.value} (want ${want(a)})`;
+  }
+  for (const d of c.derived ?? []) {
+    const v = feeds?.derived?.(d.name);
+    if (v === undefined) return `derived ${d.name} unknown`;
+    if (!matchesValue(d, v)) return `derived ${d.name} is ${v} (want ${want(d)})`;
   }
   for (const q of c.climate ?? []) {
     const f = q.field ?? "dewPoint";

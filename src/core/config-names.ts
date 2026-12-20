@@ -83,6 +83,18 @@ function conditions(n: Names, c: unknown, at: string) {
   conditions(n, c.not, `${at}.not`);
 }
 
+/** Inputs of the derived values: a group address as a plain string or { ga }. */
+function derived(n: Names, d: unknown, at: string) {
+  if (!isObj(d)) return;
+  for (const [name, def] of Object.entries(d)) {
+    if (!isObj(def) || !isObj(def.inputs)) continue;
+    for (const [k, i] of Object.entries(def.inputs)) {
+      if (typeof i === "string") n.field(def.inputs, k, `${at}.${name}.inputs`);
+      else if (isObj(i)) n.field(i, "ga", `${at}.${name}.inputs.${k}`);
+    }
+  }
+}
+
 /** Actions: write / read, the verify status address, and the actions nested in then, onFail and ack.escalate. */
 function actions(n: Names, list: unknown, at: string) {
   if (!Array.isArray(list)) return;
@@ -134,6 +146,7 @@ export function resolveNames(cfg: Config): string[] {
   }
   for (const [id, m] of Object.entries(isObj(cfg.maintenance) ? cfg.maintenance : {})) n.field(m, "ga", `maintenance.${id}`);
   if (isObj(cfg.grid) && Array.isArray(cfg.grid.checks)) cfg.grid.checks.forEach((c, i) => n.field(c, "ga", `grid.checks[${i}]`));
+  derived(n, cfg.derived, "derived");
   n.field(cfg.powerLimit, "ga", "powerLimit");
   if (isObj(cfg.history) && Array.isArray(cfg.history.record)) cfg.history.record.forEach((s, i) => n.field(s, "ga", `history.record[${i}]`));
   for (const [id, e] of Object.entries(isObj(cfg.entities) ? cfg.entities : {})) entity(n, e, `entities.${id}`);

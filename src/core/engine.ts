@@ -69,6 +69,7 @@ import {
   type NotifyEvent,
   type AnomalyEvent,
 } from "./events";
+import type { Snapshot } from "./persist";
 import { isAnomalous } from "../operators/anomaly";
 import { onvifMatches } from "../integrations/onvif";
 import type { MailFollowUp, MailMessage } from "../integrations/imap";
@@ -128,6 +129,9 @@ function queryValue(raw: string | undefined, want: unknown): unknown {
 export class RuleEngine {
   /** rule name -> epoch ms until which the rule is locked (in memory: resets on restart) */
   private lockedUntil = new Map<string, number>();
+  /** maxFires: when each rule ran lately, and the rules whose breaker tripped (rule -> epoch ms) */
+  private fireTimes = new Map<string, number[]>();
+  private trippedAt = new Map<string, number>();
   /** rule name -> its runs still in progress (restart mode cancels them) */
   private running = new Map<string, Set<AbortController>>();
   /** rule name -> for/increase state */
@@ -199,6 +203,7 @@ export class RuleEngine {
       {
         price: () => slotAt(this.ctx.prices?.() ?? [], now.getTime())?.price,
         priceSlots: () => this.ctx.prices?.(),
+        derived: (n) => this.ctx.derived?.(n),
         tariff: (n) => this.ctx.tariff?.(n, now),
         weather: (f) => this.ctx.weather?.(f),
         reachable: (m) => this.ctx.reachable?.(m),
@@ -248,6 +253,10 @@ export class RuleEngine {
       if (ran) this.scheduledOn.set(r.name, ran);
       const until = old.lockedUntil.get(r.name);
       if (until) this.lockedUntil.set(r.name, until);
+      const ft = old.fireTimes.get(r.name);
+      if (ft) this.fireTimes.set(r.name, [...ft]);
+      const tr = old.trippedAt.get(r.name);
+      if (tr) this.trippedAt.set(r.name, tr);
       const t = old.tracks.get(r.name);
       if (t?.baseline !== undefined) this.tracks.set(r.name, { baseline: t.baseline, last: t.last });
       const p = old.priceRuns.get(r.name);
@@ -449,9 +458,63 @@ export class RuleEngine {
       return false;
     }
     if (!this.acquire(r, now, ev)) return false;
+    if (r.maxFires && !this.shadow && this.tripped(r, now, ev)) return false;
     this.firedAt.set(r.name, now.getTime());
     if ((isValueTrigger(r.when) && r.when.increase !== undefined) || isRate(r.when as Tracking)) this.moveBaseline(r);
     return true;
+  }
+
+  /** maxFires: counts this run; true (and the rule is paused) when it is one too many within `per`. */
+  private tripped(r: Rule, now: Date, ev?: object | "schedule"): boolean {
+    const { count, per, notify } = r.maxFires!;
+    const t = now.getTime();
+    const times = (this.fireTimes.get(r.name) ?? []).filter((x) => x > t - parseDuration(per)!);
+    if (times.length < count) {
+      this.fireTimes.set(r.name, [...times, t]);
+      return false;
+    }
+    const why = `circuit breaker: ${times.length} runs within ${per} (maxFires ${count}): paused until it is resumed or the server restarts`;
+    this.trippedAt.set(r.name, t);
+    this.fireTimes.delete(r.name);
+    metrics.ruleTripped.inc({ rule: r.name });
+    log.error(`rule "${r.name}" ${why}`);
+    this.note(r, `skipped: ${why}`, ev);
+    this.ctx.setRuleEnabled?.(r.name, false);
+    if (notify && this.ctx.notify)
+      this.ctx
+        .notify({ to: [notify].flat(), title: `Rule paused: ${r.name}`, message: `"${r.name}" ran ${times.length} times within ${per} and was paused (circuit breaker). Check it, then resume it or restart.`, priority: "high" }, undefined, r.name)
+        .catch((e: Error) => log.warn(`rule "${r.name}": breaker notification failed: ${e.message}`));
+    return true;
+  }
+
+  /** What a restart would otherwise forget (top-level `persist`): see core/persist.ts. */
+  snapshot(now = Date.now()): Omit<Snapshot, "paused"> {
+    const plain = (m: Map<string, number>, keep: (v: number) => boolean = () => true) => Object.fromEntries([...m].filter(([, v]) => keep(v)));
+    return {
+      version: 1,
+      savedAt: now,
+      locks: plain(this.lockedUntil, (until) => until > now),
+      fired: plain(this.firedAt),
+      fires: Object.fromEntries(this.fireTimes),
+      trips: plain(this.trippedAt),
+    };
+  }
+
+  /** Load a snapshot from before the restart: only rules that exist, nothing older than maxAgeMs. */
+  restore(s: Snapshot, now = Date.now(), maxAgeMs = 7 * 86_400_000) {
+    const known = new Set(this.rules.map((r) => r.name));
+    for (const [name, until] of Object.entries(s.locks ?? {})) if (known.has(name) && until > now) this.lockedUntil.set(name, until);
+    for (const [name, at] of Object.entries(s.fired ?? {})) if (known.has(name) && now - at <= maxAgeMs) this.firedAt.set(name, at);
+    for (const [name, times] of Object.entries(s.fires ?? {})) {
+      const fresh = times.filter((t) => now - t <= maxAgeMs);
+      if (known.has(name) && fresh.length) this.fireTimes.set(name, fresh);
+    }
+    for (const [name, at] of Object.entries(s.trips ?? {})) if (known.has(name) && now - at <= maxAgeMs) this.trippedAt.set(name, at);
+  }
+
+  /** Rules whose breaker tripped since start, for /status (ISO time). */
+  trips(): Record<string, string> {
+    return Object.fromEntries([...this.trippedAt].map(([n, t]) => [n, new Date(t).toISOString()]));
   }
 
   /** Remaining lock in ms per rule, for /status. */

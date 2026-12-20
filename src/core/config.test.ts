@@ -70,7 +70,7 @@ describe("shipped examples", () => {
     const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k", PHONE_TOKEN: "0123456789abcdef", INTERCOM_TOKEN: "0123456789abcdef", FRONTDOOR_PASSWORD: "x", MAIL_PASSWORD: "x", OCPP_PASSWORD: "x".repeat(16), NTFY_TOPIC: "alerts_x1", NTFY_TOKEN: "tk", PRINTER_COMMUNITY: "private", FRITZ_PASSWORD: "x", PUSHOVER_TOKEN: "a", PUSHOVER_USER: "u", TELEGRAM_TOKEN: "1:a", TELEGRAM_CHAT: "1" });
     expect(() => validate(cfg)).not.toThrow();
     const types = new Set(cfg.rules.map((r) => r.when.type));
-    expect([...types].sort()).toEqual(["aggregate", "aircraft", "anomaly", "appliance", "busload", "calendar", "call", "departure", "earthquake", "grid", "http", "limit", "mail", "modbus", "moon", "mqtt", "network", "notify", "ocpp", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "snmp", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook", "zone"]);
+    expect([...types].sort()).toEqual(["aggregate", "aircraft", "anomaly", "appliance", "busload", "calendar", "call", "departure", "derived", "earthquake", "grid", "http", "limit", "mail", "modbus", "moon", "mqtt", "network", "notify", "ocpp", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "snmp", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook", "zone"]);
   });
 });
 

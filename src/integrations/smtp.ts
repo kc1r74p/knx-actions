@@ -15,6 +15,8 @@ export interface OutgoingMail {
   subject: string;
   text: string;
   date?: Date;
+  /** Files to send along (a camera picture): the message becomes multipart/mixed. */
+  attachments?: { name: string; mime: string; bytes: Uint8Array }[];
 }
 
 const clean = (s: string) => s.replace(/[\r\n]+/g, " "); // no header injection through templates
@@ -26,17 +28,27 @@ export function buildMessage(m: OutgoingMail): string {
   const domain = from.address.split("@")[1]!;
   const nonLatin = [...m.text].filter((c) => c.codePointAt(0)! > 0xff).length;
   const base64 = nonLatin > m.text.length / 3;
-  const headers = [
+  const top = [
     `From: ${formatAddress(from)}`,
     `To: ${m.to.map(formatAddress).join(", ")}`,
     `Subject: ${encodeWord(clean(m.subject))}`,
     `Date: ${rfc5322Date(m.date ?? new Date())}`,
     `Message-ID: <${Date.now().toString(36)}.${randomBytes(8).toString("hex")}@${domain}>`,
     "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=utf-8",
-    `Content-Transfer-Encoding: ${base64 ? "base64" : "quoted-printable"}`,
   ];
-  return `${headers.join("\r\n")}\r\n\r\n${base64 ? encodeBase64(m.text) : encodeQP(m.text)}`;
+  const textPart = [`Content-Type: text/plain; charset=utf-8`, `Content-Transfer-Encoding: ${base64 ? "base64" : "quoted-printable"}`];
+  const body = base64 ? encodeBase64(m.text) : encodeQP(m.text);
+  if (!m.attachments?.length) return `${[...top, ...textPart].join("\r\n")}\r\n\r\n${body}`;
+  const boundary = `knx-actions-${randomBytes(12).toString("hex")}`; // random: it can't appear in the base64 of a picture
+  const parts = [
+    `--${boundary}\r\n${textPart.join("\r\n")}\r\n\r\n${body}`,
+    ...m.attachments.map((a) => {
+      const name = clean(a.name).replace(/["\\]/g, "_");
+      const data = (Buffer.from(a.bytes).toString("base64").match(/.{1,76}/g) ?? []).join("\r\n");
+      return `--${boundary}\r\nContent-Type: ${a.mime}; name="${name}"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${name}"\r\n\r\n${data}`;
+    }),
+  ];
+  return `${[...top, `Content-Type: multipart/mixed; boundary="${boundary}"`].join("\r\n")}\r\n\r\n${parts.join("\r\n")}\r\n--${boundary}--`;
 }
 
 /** A line starting with "." gets a second one (RFC 5321 4.5.2); the end marker is added by the caller. */
