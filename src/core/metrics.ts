@@ -58,6 +58,7 @@ export const metrics = {
   telegrams: reg(new Counter(`${P}_telegrams_total`, "KNX telegrams received (own echoes excluded).")),
   mqttMessages: reg(new Counter(`${P}_mqtt_messages_total`, "MQTT messages received on subscribed topics.")),
   ruleFired: reg(new Counter(`${P}_rule_fired_total`, "Rules whose trigger and conditions matched and that ran.")),
+  ruleTripped: reg(new Counter(`${P}_rule_tripped_total`, "Rules paused by their maxFires circuit breaker.")),
   ruleSkipped: reg(new Counter(`${P}_rule_skipped_total`, "Rules that matched but were skipped (reason=cooldown).")),
   ruleCancelled: reg(new Counter(`${P}_rule_cancelled_total`, "Rule runs canceled because the rule fired again (mode restart).")),
   polls: reg(new Counter(`${P}_polls_total`, "http/modbus trigger polls by rule and result (ok|error).")),

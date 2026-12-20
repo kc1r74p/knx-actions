@@ -224,6 +224,31 @@ ocpp:
 variables:
   mode: { values: [home, away, vacation, party, sleep], default: home }
 
+# Optional: keep cooldowns, when rules last ran (if.fired) and the maxFires counts across restarts, in runtime.json next to the
+# state file. Without it a restart runs every rule as configured, with nothing remembered. A restart-field. Not kept: runs waiting in a delay.
+persist: { maxAge: 7d }                       # paused: true also keeps rules paused by a `rule` action or the circuit breaker
+
+# Optional: values computed from others, for `derived` triggers and if.derived: group addresses, weather fields, variables
+# and other derived values with + - * / % ^ and min max avg sum abs sqrt floor ceil round pow clamp. Unknown while an input is unknown.
+derived:
+  grid_import:                                # W from the grid: house consumption minus PV production (negative: exporting)
+    expr: "house - pv"
+    inputs: { house: House power, pv: PV power }
+  grid_import_kw:
+    expr: "grid / 1000"
+    inputs: { grid: { derived: grid_import } }
+    round: 2
+  self_sufficiency:                           # % of the consumption the PV covers right now
+    expr: "clamp(pv / max(house, 1) * 100, 0, 100)"
+    inputs: { house: House power, pv: PV power }
+    round: 0
+
+# Optional: camera pictures for `attach` on notify and email (ntfy, Pushover and Telegram take them; Gotify can't). The URL
+# answers with a jpeg/png; {{placeholders}} of the trigger work (a Frigate event id from MQTT). Fetched when the message is sent.
+snapshots:
+  door: { url: "http://frigate.local:5000/api/front_door/latest.jpg" }                                        # headers: { Authorization: ... } if the camera wants one
+  event: { url: "http://frigate.local:5000/api/events/{{payload.after.id}}/snapshot.jpg", timeout: 5s }       # for an mqtt trigger on Frigate's events
+
 # Optional: record values over time (SQLite, history.db next to STATE_PATH) for if.history
 # ("average of the last 24 h", "warmer than this time yesterday"). GET /history shows what is stored.
 history:
@@ -817,6 +842,7 @@ rules:
 
   - name: Doorbell - staircase light flashes 3 times
     when: { type: telegram, ga: 1/3/1, value: true }
+    maxFires: { count: 10, per: 1h, notify: phone }   # a circuit breaker: a stuck button can't flash all night; the rule is paused and you get a push
     then:
       - action: repeat
         times: 3
@@ -1143,3 +1169,22 @@ rules:
         - { distance: { ben: { below: 300 } } }   # m from home
     then:
       - { action: write, ga: Staircase light, value: true }
+
+  # --- Derived values and camera snapshots ---------------------------------------------------
+
+  - name: Exporting more than 3 kW for 5 minutes
+    when: { type: derived, derived: grid_import, every: 30s, below: -3000, for: 5m }   # a derived trigger: like a polled value, computed every `every` (at least 1s)
+    cooldown: 1h
+    then:
+      - { action: log, message: "exporting {{value}} W to the grid" }
+
+  - name: Heating rod when the PV covers the house
+    when: { type: schedule, every: 15m }
+    if: { derived: [{ name: self_sufficiency, above: 90 }, { name: grid_import_kw, below: -1 }] }   # if.derived: the value now
+    then:
+      - { action: log, message: "PV covers the house and exports: the heating rod could run" }
+
+  - name: Doorbell - push with a picture of the front door
+    when: { type: telegram, ga: Doorbell, value: true }
+    then:
+      - { action: notify, to: phone, title: "Front door", message: "Someone rang", attach: door }   # a camera that is down never stops the push: it says "(no snapshot: ...)"

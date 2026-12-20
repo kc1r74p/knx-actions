@@ -9,6 +9,7 @@
 - [History (recorded values)](#history-recorded-values)
 - [Anomalies and leaks](#anomalies-and-leaks)
 - [Room climate (dew point, mold, airing)](#room-climate-dew-point-mold-airing)
+- [Derived values (virtual sensors)](#derived-values-virtual-sensors)
 
 ## Conditions on bus state
 
@@ -439,3 +440,52 @@ value from a room's temperature and humidity addresses (Magnus formula) and comp
   each (re)connect like `if.state`. Names work like everywhere.
 - Unknown values (no telegram yet, humidity 0 or above 100) never match, also not inside `not`.
 - The formulas are good for -45 to 60 °C. A sensor's own error counts: 3 % humidity is about 0.6 °C of dew point.
+
+
+## Derived values (virtual sensors)
+
+A value the house doesn't measure but you can compute: net power from the grid, the share of the consumption the PV covers, a heat pump's COP,
+the flow/return difference. `derived` names a formula over other values; rules react to it like to any sensor.
+
+```yaml
+derived:
+  grid_import:                         # W; negative while exporting
+    expr: "house - pv"
+    inputs: { house: House power, pv: PV power }            # group addresses by address or name
+  self_sufficiency:
+    expr: "clamp(pv / max(house, 1) * 100, 0, 100)"
+    inputs: { house: House power, pv: PV power }
+    round: 0
+  heat_pump_cop:
+    expr: "heat / power"
+    inputs: { heat: Heat pump heat, power: Heat pump power }
+    round: 1
+  feels_like:                          # other kinds of input: a weather field, a variable, another derived value
+    expr: "t - wind * 0.1 + offset + grid / 100000"
+    inputs: { t: { weather: temperature }, wind: { weather: wind }, offset: { variable: comfort_offset }, grid: { derived: grid_import } }
+
+rules:
+  - name: Exporting more than 3 kW for 5 minutes
+    when: { type: derived, derived: grid_import, every: 30s, below: -3000, for: 5m }
+    then:
+      - { action: write, ga: 7/3/1, value: true }                  # {{value}} is the number: -3412
+
+  - name: The sun covers the house
+    when: { type: schedule, every: 15m }
+    if: { derived: [{ name: self_sufficiency, above: 95 }] }       # the value now
+    then:
+      - { action: log, message: "PV covers the house" }
+```
+
+- **Formula:** numbers, the names of `inputs`, `+ - * / % ^`, parentheses and `min`, `max`, `avg`, `sum`, `abs`, `sqrt`, `floor`, `ceil`, `round(x, digits)`, `pow`,
+  `clamp(x, lo, hi)`. `^` is a power and binds tighter than a minus: `-2 ^ 2` is `-4`. It is a small parser of its own, not `eval`:
+  a config can compute, never run code. Longer than 300 characters or nested deeper than 40 levels is refused.
+- **Inputs:** a group address (address or name, must be in `groupAddresses`), `{ ga, interface }`, `{ weather: field }`, `{ variable: name }` (a number or
+  boolean; text is unknown) or `{ derived: name }` (no circles: validation refuses `a` using `b` using `a`). Booleans count as 1 and 0. Addresses are read after each (re)connect like `if.state`.
+- **Unknown, never zero:** while an input has no value yet, or the result isn't a finite number (a division by zero, `sqrt(-1)`), the derived value is unknown:
+  a trigger doesn't fire, `if.derived` doesn't hold (also not inside `not`). That is why a COP of "power 0" is unknown while the compressor is off.
+- **`round`** digits of the result, default 6 (so `0.1 + 0.2` is `0.3`).
+- **Trigger:** `type: derived` is computed every `every` (at least `1s`) and fires like an `http` poll: when it enters `value` / `above` / `below` (with `for`), else on every change; the first value is the baseline.
+  Also `increase`, `since`, `rise`, `drop`. `{{value}}` is the number. `history.record: [{ poll: <rule> }]` records it, and `anomaly` can learn from that.
+- **Condition:** `if.derived: [{ name, above | below | value }]`. `/status` shows the derived values known now (`derived`).
+- Values that depend on a GA are only as fresh as the bus: a sensor that sends every 10 minutes gives a COP that is up to 10 minutes old.

@@ -2,6 +2,8 @@
 // Acknowledgment: ntfy gets an http action button that POSTs to our /ack URL, Telegram an inline URL button and
 // Gotify a click URL (both open the /ack confirm page); Pushover uses its own emergency priority (receipt + polling).
 
+import type { SnapshotImage } from "./snapshot";
+import { log } from "../core/log";
 import { parseDuration, type NotifyPriority, type NotifyTargetConfig, type NtfyButton, type PushoverTarget } from "../core/config";
 
 export type Provider = "ntfy" | "pushover" | "telegram" | "gotify";
@@ -14,6 +16,8 @@ export interface NotifyMessage {
   tags?: string[];
   /** Acknowledge URL (with token) for this target; for Pushover: send as emergency (priority 2) instead. */
   ack?: string | true;
+  /** A camera picture to send along (ntfy, Pushover, Telegram; Gotify can't). */
+  image?: SnapshotImage;
 }
 
 export const providerOf = (t: NotifyTargetConfig): Provider =>
@@ -97,14 +101,67 @@ export function notifyRequest(t: NotifyTargetConfig, m: NotifyMessage): { url: s
   };
 }
 
+/** A header value: plain when ASCII, else an RFC 2047 encoded word (ntfy decodes it; fetch refuses non-ASCII header values). */
+const hdr = (s: string) => {
+  const one = s.replace(/[\r\n]+/g, " ");
+  return /^[\x20-\x7e]*$/.test(one) ? one : `=?UTF-8?B?${Buffer.from(one, "utf8").toString("base64")}?=`;
+};
+
+/** The request that sends a message with its picture (no network): ntfy takes the file as the body of a PUT, Pushover and Telegram a multipart form. */
+export function notifyUpload(t: NotifyTargetConfig, m: NotifyMessage & { image: SnapshotImage }): { url: string; method: string; headers: Record<string, string>; body: string | FormData | Uint8Array<ArrayBuffer> } {
+  const img = m.image;
+  const file = new Blob([img.bytes as Uint8Array<ArrayBuffer>], { type: img.mime });
+  const req = notifyRequest(t, m);
+  if (t.ntfy) {
+    const b = req.body as { topic: string; message: string; title?: string; priority?: number; tags?: string[]; click?: string; actions?: unknown[] };
+    return {
+      url: `${req.url}/${encodeURIComponent(b.topic)}`,
+      method: "PUT",
+      headers: {
+        "content-type": img.mime,
+        filename: img.name,
+        message: hdr(b.message),
+        ...(b.title && { title: hdr(b.title) }),
+        ...(b.priority && { priority: String(b.priority) }),
+        ...(b.tags?.length && { tags: hdr(b.tags.join(",")) }),
+        ...(b.click && { click: b.click }),
+        ...(b.actions?.length && { actions: JSON.stringify(b.actions) }),
+        ...(req.headers.authorization && { authorization: req.headers.authorization }),
+      },
+      body: img.bytes as Uint8Array<ArrayBuffer>,
+    };
+  }
+  const form = new FormData();
+  if (t.pushover) {
+    for (const [k, v] of Object.entries(req.body as Record<string, unknown>)) form.append(k, String(v));
+    form.append("attachment", file, img.name);
+    return { url: req.url, method: "POST", headers: {}, body: form };
+  }
+  if (t.telegram) {
+    const b = req.body as { chat_id: string | number; text: string; disable_notification?: boolean; reply_markup?: unknown };
+    form.append("chat_id", String(b.chat_id));
+    form.append("caption", b.text.slice(0, 1024)); // Telegram's caption limit
+    if (b.disable_notification) form.append("disable_notification", "true");
+    if (b.reply_markup) form.append("reply_markup", JSON.stringify(b.reply_markup));
+    form.append("photo", file, img.name);
+    return { url: req.url.replace(/\/sendMessage$/, "/sendPhoto"), method: "POST", headers: {}, body: form };
+  }
+  throw new Error("gotify can't take attachments");
+}
+
 /** Send one message; returns the Pushover receipt of an emergency message. Errors leave secrets out. */
 export async function sendNotify(t: NotifyTargetConfig, m: NotifyMessage, timeoutMs = 10_000, signal?: AbortSignal): Promise<{ receipt?: string }> {
-  const req = notifyRequest(t, m);
-  const timeout = AbortSignal.timeout(timeoutMs);
+  let image = m.image;
+  if (image && t.gotify) {
+    log.warn("notify: gotify can't take attachments: the message goes without the picture");
+    image = undefined;
+  }
+  const req = image ? notifyUpload(t, { ...m, image }) : (() => { const r = notifyRequest(t, m); return { url: r.url, method: "POST", headers: r.headers, body: JSON.stringify(r.body) as string | FormData | Uint8Array<ArrayBuffer> }; })();
+  const timeout = AbortSignal.timeout(Math.max(timeoutMs, image ? 30_000 : 0)); // a picture takes longer
   const res = await fetch(req.url, {
-    method: "POST",
+    method: req.method,
     headers: req.headers,
-    body: JSON.stringify(req.body),
+    body: req.body,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   const text = await res.text();

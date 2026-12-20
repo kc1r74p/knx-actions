@@ -1,0 +1,129 @@
+# Derived values, camera snapshots, and two safety nets for the engine itself:
+#   derived    values computed from others: net power, PV self-sufficiency, a heat pump's COP, delta-T. A formula over group
+#              addresses, weather fields, variables and other derived values; a `derived` trigger and if.derived use them.
+#   snapshots  a camera picture sent with a push or an email (`attach: door`). Frigate, go2rtc, an IP camera's snapshot URL.
+#   maxFires   a circuit breaker per rule: too many runs within a time pauses the rule and tells you.
+#   persist    cooldowns, "when did it last run" and the breaker counts survive a restart.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/28-sensors-and-cameras.yaml --allow-missing-env
+# Reference: docs/conditions.md "Derived values", docs/integrations.md "Camera snapshots", docs/operations.md "Rule safety".
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+persist: { maxAge: 7d }          # needs STATE_PATH (the image has /data); paused: true also keeps paused rules paused
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt:
+  url: "mqtt://localhost:1883"   # Frigate publishes its events here
+
+weather: {}
+
+variables:
+  mode: { values: [home, away, vacation], default: home }
+  comfort_offset: { values: [-1, 0, 1], default: 0 }   # a number: derived values can use it
+
+notify:
+  targets:
+    phone: { ntfy: { topic: "${NTFY_TOPIC}", token: "${NTFY_TOKEN}" } }   # ntfy, Pushover and Telegram take the picture; Gotify can't
+
+mail:
+  home:
+    user: alerts@example.com
+    password: "${MAIL_PASSWORD}"
+    from: "House <alerts@example.com>"
+    smtp: { host: smtp.example.com, port: 465 }
+
+groupAddresses:
+  1/3/1: { name: Doorbell,           dpt: "1.001" }
+  1/2/2: { name: Staircase light,    dpt: "1.001" }
+  7/3/10: { name: PV power,          dpt: "14.056" }   # W
+  7/5/1: { name: House power,        dpt: "14.056" }   # W
+  6/1/1: { name: Heat pump flow,     dpt: "9.001" }    # degrees
+  6/1/2: { name: Heat pump return,   dpt: "9.001" }
+  6/1/3: { name: Heat pump heat,     dpt: "14.056" }   # W, from the heat meter
+  6/1/4: { name: Heat pump power,    dpt: "14.056" }   # W, from the electricity meter
+
+derived:
+  grid_import:                       # W from the grid; negative = exporting
+    expr: "house - pv"
+    inputs: { house: House power, pv: PV power }
+  self_sufficiency:                  # % of the consumption the PV covers right now
+    expr: "clamp(pv / max(house, 1) * 100, 0, 100)"
+    inputs: { house: House power, pv: PV power }
+    round: 0
+  heat_pump_cop:                     # unknown while the compressor is off (power 0: no division by zero, just "unknown")
+    expr: "heat / power"
+    inputs: { heat: Heat pump heat, power: Heat pump power }
+    round: 1
+  delta_t:
+    expr: "flow - back"
+    inputs: { flow: Heat pump flow, back: Heat pump return }
+    round: 1
+  heating_target:                    # a weather field and a variable (a number); { derived: name } would use another derived value
+    expr: "20 - clamp(t, -10, 15) * 0.2 + offset"
+    inputs: { t: { weather: temperature }, offset: { variable: comfort_offset } }
+    round: 1
+
+snapshots:
+  door: { url: "http://frigate.local:5000/api/front_door/latest.jpg" }
+  door_basic: { url: "http://192.168.1.60/snapshot.jpg", headers: { Authorization: "Basic ${CAM_AUTH}" }, timeout: 5s }
+  event: { url: "http://frigate.local:5000/api/events/{{payload.after.id}}/snapshot.jpg" }   # {{...}} comes from the trigger: Frigate's event id
+
+rules:
+
+  # --- Derived values ---
+
+  - name: Exporting more than 3 kW for 5 minutes
+    when: { type: derived, derived: grid_import, every: 30s, below: -3000, for: 5m }   # computed every `every`; fires like any polled value
+    cooldown: 1h
+    then:
+      - { action: log, message: "exporting {{value}} W to the grid" }
+
+  - name: Heat pump efficiency is poor
+    when: { type: derived, derived: heat_pump_cop, every: 1m, below: 2.2, for: 30m }
+    cooldown: 12h
+    then:
+      - { action: notify, to: phone, message: "Heat pump COP is {{value}} for 30 minutes: check it" }
+
+  - name: PV covers the house - run the washer now
+    when: { type: schedule, every: 15m }
+    if: { derived: [{ name: self_sufficiency, above: 95 }, { name: grid_import, below: -500 }] }   # all must hold; unknown never matches
+    then:
+      - { action: log, message: "the sun covers the house and exports: a good time for the washer" }
+
+  # --- Camera snapshots: the picture goes with the message; a camera that is down never stops the push ---
+
+  - name: Doorbell - push with a picture of the front door
+    when: { type: telegram, ga: Doorbell, value: true }
+    then:
+      - { action: notify, to: phone, title: "Front door", message: "Someone rang", attach: door }
+
+  - name: Doorbell - mail with the picture
+    when: { type: telegram, ga: Doorbell, value: true }
+    if: { not: { variable: { mode: home } } }       # only when nobody is home
+    then:
+      - { action: email, to: me@example.com, subject: "Doorbell while away", body: "Someone is at the door.", attach: door_basic }
+
+  - name: Frigate sees a person - push with the event's own snapshot
+    when: { type: mqtt, topic: frigate/events, path: after.label, value: person }    # the event JSON has after.id, after.camera, ...
+    cooldown: 2m
+    then:
+      - { action: notify, to: phone, title: "{{payload.after.camera}}", message: "Person detected", attach: event }
+
+  # --- The engine's own safety net: maxFires pauses a rule that runs too often (a stuck button, a loop through MQTT) ---
+
+  - name: Doorbell - staircase light flashes
+    when: { type: telegram, ga: Doorbell, value: true }
+    maxFires: { count: 10, per: 1h, notify: phone }   # the 11th run within an hour pauses the rule, says so in the trace and sends a push
+    then:
+      - action: repeat
+        times: 3
+        every: 400ms
+        then:
+          - { action: write, ga: Staircase light, value: true }
+          - { action: delay, for: 400ms }
+          - { action: write, ga: Staircase light, value: false }

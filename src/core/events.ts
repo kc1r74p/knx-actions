@@ -48,7 +48,13 @@ export interface SnmpPollEvent {
   value: number | string;
 }
 
-export type PollEvent = HttpPollEvent | ModbusPollEvent | SnmpPollEvent;
+/** Result of a derived trigger evaluation. */
+export interface DerivedPollEvent {
+  derived: string;
+  value: number | undefined;
+}
+
+export type PollEvent = HttpPollEvent | ModbusPollEvent | SnmpPollEvent | DerivedPollEvent;
 
 /** A price trigger fired: the slot's price (below/above) or the block's average (cheapest/expensive). */
 export interface PriceEvent {

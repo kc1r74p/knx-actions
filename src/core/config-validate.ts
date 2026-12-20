@@ -6,6 +6,7 @@ import { checkTimeSpec, MOON_PHASES, type Location } from "../operators/sun";
 import { CIRCADIAN_DEFAULTS, usesCircadian } from "../operators/circadian";
 import { parseMonthDay, parseMonths, SEASONS } from "../operators/dates";
 import { AGGREGATE_FNS, type AggregateSpec } from "../operators/aggregate";
+import { exprNames, FUNCTIONS, parseExpr } from "../operators/expr";
 import { HISTORY_STATS, historyKey, resolveGa, type HistorySource } from "../operators/history";
 import { ANOMALY_DEFAULTS, ANOMALY_DIRECTIONS, anomalySamples, type AnomalySpec } from "../operators/anomaly";
 import { isMac } from "../integrations/wol";
@@ -19,7 +20,7 @@ import { parseTarget } from "../monitors/reachability";
 import { parseDistance } from "../feeds/aircraft";
 import { patternError } from "../operators/match";
 import { DEFS, ROOT, type KeyNode } from "./config-keys";
-import { APPLIANCE_STATES, type Action, CALL_EVENTS, type Conditions, type Config, ENTITY_TYPES, type EntityConfig, type HueAction, type ImapServerConfig, type InterfaceConfig, type ModbusFormat, type ModbusKind, type ModbusSource, type ModbusTarget, NOTIFY_PRIORITIES, type NotifyEscalation, type NotifyTargetConfig, OCPP_COMMANDS, OCPP_EVENTS, OCPP_FIELDS, OCPP_STATUSES, ONVIF_DETECTS, type OcppCommand, type OwnTracksZone, ROUTER_TYPES, type RouterConfig, type RouterType, type SayAction, type SpeakerConfig, type SpeechConfig, type Tracking, type ValueTrigger, type VariableConfig, type WeatherCondition, type WledAction, caFileError, isPollTrigger, isRate, isValueTrigger, parseDuration, parseOffset, BUILTIN_SOUNDS, SOUND_FILE_TYPES, type SoundAction, type TariffWindow, CLIMATE_FIELDS, conditionBlocks } from "./config-types";
+import { APPLIANCE_STATES, type Action, CALL_EVENTS, type Conditions, type Config, ENTITY_TYPES, type EntityConfig, type HueAction, type ImapServerConfig, type InterfaceConfig, type ModbusFormat, type ModbusKind, type ModbusSource, type ModbusTarget, NOTIFY_PRIORITIES, type NotifyEscalation, type NotifyTargetConfig, OCPP_COMMANDS, OCPP_EVENTS, OCPP_FIELDS, OCPP_STATUSES, ONVIF_DETECTS, type OcppCommand, type OwnTracksZone, ROUTER_TYPES, type RouterConfig, type RouterType, type SayAction, type SpeakerConfig, type SpeechConfig, type Tracking, type ValueTrigger, type VariableConfig, type WeatherCondition, type WledAction, caFileError, isPollTrigger, isRate, isValueTrigger, parseDuration, parseOffset, BUILTIN_SOUNDS, SOUND_FILE_TYPES, type SoundAction, type TariffWindow, CLIMATE_FIELDS, conditionBlocks, type DerivedConfig } from "./config-types";
 
 // Config validation: validate() (every startup error comes from here), its checkers, and unknownFields().
 // Types and helpers: config-types.ts. Re-exported by config.ts.
@@ -255,6 +256,80 @@ function checkEntities(cfg: Config, err: (m: string) => void) {
         ga(e.command, `${at}.command`);
         if (!(Number.isInteger(e.value) && e.value! >= 0)) err(`${at}: a scene needs "value", the number written to the scene GA (KNX scenes are 0-based: scene 1 = 0)`);
         break;
+    }
+  }
+}
+
+/** derived.*: formulas over group addresses, weather fields, variables and other derived values. */
+function checkDerived(cfg: Config, knx: boolean, err: (m: string) => void) {
+  const all = cfg.derived as unknown;
+  if (!isMapping(all) || !Object.keys(all).length) return err("derived must be a mapping of names to { expr, inputs }, like { net_power: { expr: \"import - export\", inputs: { import: 7/5/1, export: 7/5/2 } } }");
+  const names = Object.keys(all);
+  const vars = cfg.variables ?? {};
+  const deps = new Map<string, string[]>();
+  for (const [name, raw] of Object.entries(all)) {
+    const at = `derived.${name}`;
+    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) err(`${at}: the name must be letters, digits, _ or -`);
+    if (!isMapping(raw)) {
+      err(`${at} must be a mapping with expr and inputs`);
+      continue;
+    }
+    const d = raw as unknown as DerivedConfig;
+    for (const k of Object.keys(d)) if (!["expr", "inputs", "round"].includes(k)) err(`${at}: unknown field "${k}" (expr, inputs, round)`);
+    if (d.round !== undefined && !(Number.isInteger(d.round) && d.round >= 0 && d.round <= 10)) err(`${at}: round must be a whole number of digits 0-10`);
+    const inputs = isMapping(d.inputs) ? d.inputs : {};
+    if (!isMapping(d.inputs) || !Object.keys(inputs).length) err(`${at}: needs "inputs", a mapping like { import: 7/5/1, outdoor: { weather: temperature } }`);
+    const used: string[] = [];
+    for (const [k, i] of Object.entries(inputs)) {
+      const ia = `${at}.inputs.${k}`;
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) err(`${ia}: the input name must be letters, digits or _, not starting with a digit`);
+      else if (k in FUNCTIONS) err(`${ia}: "${k}" is a function name; pick another input name`);
+      if (typeof i === "string") {
+        if (!knx) err(`${ia}: a group address input needs a KNX interface (top-level "knxInterfaces")`);
+        else if (!GROUP_ADDR.test(i)) err(`${ia}: "${i}" is not a group address (or a name from groupAddresses)`);
+        else if (!cfg.groupAddresses?.[i]) err(`${ia}: ${i} must be listed in groupAddresses (its DPT decodes the value)`);
+      } else if (isMapping(i)) {
+        const m = i as unknown as Record<string, any>;
+        const kind = (["ga", "weather", "variable", "derived"] as const).filter((x) => m[x] !== undefined);
+        if (kind.length !== 1) err(`${ia}: give exactly one of ga, weather, variable, derived`);
+        else if (kind[0] === "ga") {
+          if (!knx) err(`${ia}: a group address input needs a KNX interface (top-level "knxInterfaces")`);
+          else if (typeof m.ga !== "string" || !GROUP_ADDR.test(m.ga) || !cfg.groupAddresses?.[m.ga]) err(`${ia}: ga must be a group address listed in groupAddresses`);
+          if (m.interface !== undefined && !(cfg.knxInterfaces ?? []).some((x) => x.name === m.interface)) err(`${ia}: unknown interface "${String(m.interface)}"`);
+        } else if (kind[0] === "weather") {
+          if (!cfg.weather) err(`${ia}: weather needs the top-level "weather" config`);
+          else if (typeof m.weather !== "string" || !WEATHER_FIELDS.includes(m.weather)) err(`${ia}: unknown weather field "${String(m.weather)}"`);
+        } else if (kind[0] === "variable") {
+          if (typeof m.variable !== "string" || !(m.variable in vars)) err(`${ia}: unknown variable "${String(m.variable)}" (not in variables)`);
+        } else {
+          if (typeof m.derived !== "string" || !names.includes(m.derived)) err(`${ia}: unknown derived value "${String(m.derived)}"`);
+          else if (m.derived === name) err(`${ia}: a derived value can't use itself`);
+          else used.push(m.derived);
+        }
+      } else err(`${ia}: must be a group address or { weather: field } | { variable: name } | { derived: name } | { ga, interface }`);
+    }
+    deps.set(name, used);
+    try {
+      const tree = parseExpr(d.expr);
+      for (const v of exprNames(tree)) if (!(v in inputs)) err(`${at}: the formula uses "${v}", which is not in inputs (${Object.keys(inputs).join(", ") || "none"})`);
+    } catch (e) {
+      err(`${at}: expr: ${(e as Error).message}`);
+    }
+  }
+  // no cycles: a -> b -> a
+  const visit = (n: string, path: string[]): string[] | undefined => {
+    if (path.includes(n)) return [...path.slice(path.indexOf(n)), n];
+    for (const d of deps.get(n) ?? []) {
+      const c = visit(d, [...path, n]);
+      if (c) return c;
+    }
+    return undefined;
+  };
+  for (const n of names) {
+    const c = visit(n, []);
+    if (c) {
+      err(`derived: values use each other in a circle (${c.join(" -> ")})`);
+      break;
     }
   }
 }
@@ -763,6 +838,24 @@ export function validate(cfg: Config): Config {
       });
   }
 
+  const derivedNames = new Set(isMapping(cfg.derived) ? Object.keys(cfg.derived) : []);
+  if (cfg.derived !== undefined) checkDerived(cfg, knx, (m) => errs.push(m));
+  if (cfg.snapshots !== undefined) {
+    const sn = cfg.snapshots as unknown;
+    if (!isMapping(sn) || !Object.keys(sn).length) errs.push('snapshots must be a mapping of names to { url }, like { door: { url: "http://frigate:5000/api/door/latest.jpg" } }');
+    else
+      for (const [name, s] of Object.entries(sn)) {
+        const at = `snapshots.${name}`;
+        if (!isMapping(s)) {
+          errs.push(`${at} must be a mapping like { url: "http://camera/snapshot.jpg" }`);
+          continue;
+        }
+        for (const k of Object.keys(s)) if (!["url", "headers", "timeout"].includes(k)) errs.push(`${at}: unknown field "${k}" (url, headers, timeout)`);
+        if (typeof s.url !== "string" || !/^https?:\/\/[^\s/]+/i.test(s.url)) errs.push(`${at}: url must start with http:// or https:// (a URL that answers with a jpeg/png picture; {{placeholders}} of the trigger work)`);
+        if (s.headers !== undefined && !isMapping(s.headers)) errs.push(`${at}: headers must be a mapping`);
+        if (s.timeout !== undefined && !parseDuration(s.timeout as string)) errs.push(`${at}: timeout must be a duration like "10s"`);
+      }
+  }
   if (cfg.tariffs !== undefined) {
     if (!isMapping(cfg.tariffs) || !Object.keys(cfg.tariffs).length) errs.push('tariffs must be a mapping of names to windows, like { peak: { between: ["07:00", "20:00"], days: [mon, tue, wed, thu, fri] } }');
     else
@@ -912,6 +1005,15 @@ export function validate(cfg: Config): Config {
 
   const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   const isUrl = (v: unknown) => typeof v === "string" && /^https?:\/\/[^\s/]+/.test(v);
+  if (cfg.persist !== undefined) {
+    const p = cfg.persist as unknown;
+    if (!isMap(p)) errs.push("persist must be a mapping like { paused: false, maxAge: 7d } ({} for the defaults)");
+    else {
+      for (const k of Object.keys(p)) if (k !== "paused" && k !== "maxAge") errs.push(`persist has an unknown field "${k}" (paused, maxAge)`);
+      if (p.paused !== undefined && typeof p.paused !== "boolean") errs.push("persist.paused must be true or false");
+      if (p.maxAge !== undefined && !((parseDuration(p.maxAge as string) ?? 0) >= 60_000)) errs.push('persist.maxAge must be a duration of at least 1m, like "7d"');
+    }
+  }
   if (cfg.updates !== undefined) {
     const u = cfg.updates;
     if (!isMap(cfg.updates)) errs.push("updates must be a mapping like { check: false }");
@@ -1391,6 +1493,12 @@ export function validate(cfg: Config): Config {
       if (!/^https?:\/\//.test(a.url ?? "")) errs.push(`${where}: webhook url must start with http:// or https://`);
       if (a.timeout !== undefined && !parseDuration(a.timeout)) errs.push(`${where}: webhook timeout must be a duration like "10s"`);
     }
+    if ((a.action === "notify" || a.action === "email") && a.attach !== undefined) {
+      const names = isMapping(cfg.snapshots) ? Object.keys(cfg.snapshots) : [];
+      if (!cfg.snapshots) errs.push(`${where}: ${a.action} attach needs the top-level "snapshots" config`);
+      else if (typeof a.attach !== "string" || isPlaceholder(a.attach)) errs.push(`${where}: ${a.action} attach must be a name of snapshots (no placeholder), one of: ${names.join(", ")}`);
+      else if (!names.includes(a.attach)) errs.push(`${where}: ${a.action} attach: unknown snapshot "${a.attach}" (snapshots has: ${names.join(", ")})`);
+    }
     if (a.action === "notify") {
       const err = (m: string) => errs.push(`${where}: notify ${m}`);
       const checkTo = (to: unknown, at: string) => {
@@ -1594,6 +1702,18 @@ export function validate(cfg: Config): Config {
       else cond.any.forEach((x, i) => checkIf(x, `${where} if.any[${i}]`));
     }
     if (cond.not !== undefined) checkIf(cond.not, `${where} if.not`);
+    if (cond.derived !== undefined) {
+      if (!cfg.derived) errs.push(`${where}: if.derived needs the top-level "derived" config`);
+      else if (!Array.isArray(cond.derived) || !cond.derived.length) errs.push(`${where}: if.derived must be a list like [{ name: net_power, above: 500 }]`);
+      else
+        cond.derived.forEach((d, i) => {
+          const at = `${where}: if.derived[${i}]`;
+          if (!isMapping(d)) return void errs.push(`${at} must be a mapping`);
+          if (!derivedNames.has(d.name)) errs.push(`${at}: unknown derived value "${String(d.name)}" (derived has: ${[...derivedNames].join(", ")})`);
+          if (d.value === undefined && d.above === undefined && d.below === undefined) errs.push(`${at}: needs value, above or below`);
+          checkMatch(d, at, (m) => errs.push(m));
+        });
+    }
     if (cond.climate !== undefined) {
       if (!Array.isArray(cond.climate) || !cond.climate.length) errs.push(`${where}: if.climate must be a list like [{ temperature: 2/1/1, humidity: 2/1/2, field: dewPoint, above: 14 }]`);
       else
@@ -1913,6 +2033,12 @@ export function validate(cfg: Config): Config {
     if (r.when?.type === "modbus") {
       checkModbusSource(r.when, (m) => errs.push(`${where}: ${m}`));
       checkMatch(r.when, "modbus", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "derived") {
+      const w = r.when;
+      if (!cfg.derived) errs.push(`${where}: derived trigger needs the top-level "derived" config`);
+      else if (!derivedNames.has(w.derived)) errs.push(`${where}: unknown derived value "${String(w.derived)}" (derived has: ${[...derivedNames].join(", ")})`);
+      checkMatch(w, "derived", (m) => errs.push(`${where}: ${m}`));
     }
     if (r.when?.type === "snmp") {
       const w = r.when;
@@ -2244,6 +2370,21 @@ export function validate(cfg: Config): Config {
       if (r.when.event !== "down" && r.when.event !== "up") errs.push(`${where}: reachable trigger needs event: down or up`);
     }
     if (r.mode !== undefined && r.mode !== "restart" && r.mode !== "parallel") errs.push(`${where}: mode must be "restart" or "parallel"`);
+    if (r.maxFires !== undefined) {
+      const m = r.maxFires;
+      if (!isMapping(m)) errs.push(`${where}: maxFires must be a mapping like { count: 20, per: 1h }`);
+      else {
+        for (const k of Object.keys(m)) if (!["count", "per", "notify"].includes(k)) errs.push(`${where}: maxFires has an unknown field "${k}" (count, per, notify)`);
+        if (!(Number.isInteger(m.count) && m.count >= 1 && m.count <= 100000)) errs.push(`${where}: maxFires count must be a whole number of runs, like 20`);
+        if (!((parseDuration(m.per) ?? 0) >= 1000)) errs.push(`${where}: maxFires per must be a duration of at least 1s, like "1h"`);
+        if (m.notify !== undefined) {
+          const to = Array.isArray(m.notify) ? m.notify : [m.notify];
+          const targets = isMapping(cfg.notify?.targets) ? Object.keys(cfg.notify!.targets!) : [];
+          if (!cfg.notify) errs.push(`${where}: maxFires notify needs the top-level "notify" config`);
+          else if (!to.length || !to.every((n) => typeof n === "string" && targets.includes(n))) errs.push(`${where}: maxFires notify must name targets of notify.targets (${targets.join(", ") || "none"})`);
+        }
+      }
+    }
     if (r.cooldown !== undefined && parseDuration(r.cooldown) === null)
       errs.push(`${where}: cooldown must look like "90s", "30m", "2h", "1h30m" or "1d"`);
     checkIf(r.if, where);

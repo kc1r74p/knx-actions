@@ -7,6 +7,7 @@
 - [Webhooks](#webhooks)
 - [Incoming webhooks](#incoming-webhooks)
 - [Push messages and acknowledgment](#push-messages-and-acknowledgment)
+- [Camera snapshots](#camera-snapshots)
 - [Speech (text to speech)](#speech-text-to-speech)
 - [ONVIF events](#onvif-events)
 - [OCPP wallboxes](#ocpp-wallboxes)
@@ -435,6 +436,45 @@ rules:
   or removed rule drops its alert silently) and are lost on restart. `/status` lists open alerts under `alerts`.
 - [Dry run](operations.md#dry-run-and-trace) only describes the message (no secrets) and opens no alert.
 - From outside: expose only `/ack/` (and `/hooks/`) through the reverse proxy, never `/status`, `/simulate` or `/mcp`.
+
+## Camera snapshots
+
+A push that says "someone rang" is better with a picture. `snapshots` names a URL that answers with a picture, and `attach: <name>` on a
+`notify` or `email` action sends it along. The picture is fetched when the message is sent and never stored.
+
+```yaml
+snapshots:
+  door:  { url: "http://frigate.local:5000/api/front_door/latest.jpg" }                                   # Frigate's latest frame
+  gate:  { url: "http://192.168.1.60/snapshot.jpg", headers: { Authorization: "Basic ${GATE_CAM_AUTH}" }, timeout: 5s }   # an IP camera that wants a login
+  event: { url: "http://frigate.local:5000/api/events/{{payload.after.id}}/snapshot.jpg" }               # {{...}} comes from the trigger event
+
+rules:
+  - name: Doorbell - push with a picture
+    when: { type: telegram, ga: Doorbell, value: true }
+    then:
+      - { action: notify, to: phone, title: "Front door", message: "Someone rang", attach: door }
+
+  - name: Frigate sees a person
+    when: { type: mqtt, topic: frigate/events, path: after.label, value: person }
+    cooldown: 2m
+    then:
+      - { action: notify, to: phone, title: "{{payload.after.camera}}", message: "Person detected", attach: event }
+      - { action: email, to: me@example.com, subject: "Person at {{payload.after.camera}}", attach: event }
+```
+
+| Where | What happens |
+| --- | --- |
+| ntfy | The picture is the body of a `PUT` to the topic, the message, title, priority and tags go in headers (non-ASCII text is encoded as RFC 2047, which ntfy understands). Acknowledge buttons ride along as an `Actions` header: whether a picture message keeps them depends on your ntfy server version |
+| Pushover | A multipart message with the picture as `attachment` (Pushover's limit is 5 MB) |
+| Telegram | `sendPhoto`; the text is the caption (cut at Telegram's 1024 characters) |
+| Gotify | No attachments: the message goes without the picture, with a log line |
+| `email` | `multipart/mixed`: the text, then the picture as an attachment |
+
+- **A camera that is down never stops the message.** The text gets `(no snapshot: <reason>)` appended and the trace says why. The reasons don't contain the URL (a token may be in it): a wrong status (`frigate.local:5000 -> HTTP 404`), a timeout, an answer that isn't a jpeg, png, gif or webp picture (a login page), or a picture over 5 MB.
+- **Placeholders** in `url` are filled from the trigger event (`{{payload.after.id}}` of a Frigate MQTT event). `attach` itself is a fixed name, not a placeholder.
+- **Quiet hours** hold messages as text only: the held message is a digest, it doesn't carry pictures. An `ack` alert repeats its pictures with each step.
+- **Dry run** says `+ snapshot door` and fetches nothing.
+- The camera must be reachable from knx-actions (the same network, or host networking), with plain HTTP(S) and Basic or token auth through `headers`. Digest auth and RTSP streams aren't supported: use the camera's snapshot URL, or go2rtc / Frigate in front of it.
 
 ## Speech (text to speech)
 
