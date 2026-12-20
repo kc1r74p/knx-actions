@@ -1,0 +1,99 @@
+# Starlink: react to the dish. The dish has no plain HTTP/JSON API (its local API is gRPC on 192.168.100.1), so a small
+# community tool does the talking and publishes the values to MQTT, and knx-actions reads them like any MQTT device:
+# starlink-grpc-tools by sparky8512 (https://github.com/sparky8512/starlink-grpc-tools, `dish_grpc_mqtt.py`).
+# Recipe text, the sidecar and the network note: docs/recipes.md "Recipes: Starlink".
+#
+# The topic layout and field names below are what that tool published when this was written: CHECK them on your dish first:
+#   mosquitto_sub -h <broker> -t 'starlink/#' -v
+# and adjust the topics/values: replace the example dish id (ut01234567-89abcdef-01234567) with yours. A trigger with `for` needs one topic, no
+# wildcard; `silent` takes a wildcard.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/27-starlink.yaml --allow-missing-env
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/my-knx-alerts
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt:
+  url: "mqtt://localhost:1883"
+
+monitors:                                               # the other half of the picture: is the internet really gone?
+  internet: { targets: ["1.1.1.1:443", "8.8.8.8:53", "9.9.9.9:443"] }
+
+ups:
+  rack: { host: 192.168.1.5, ups: ups }                 # NUT: tells a power cut from a dish problem
+
+groupAddresses:
+  7/6/1: { name: LTE backup router,  dpt: "1.001" }     # a switch actuator channel that powers the backup router
+  7/6/2: { name: Dish heater status, dpt: "1.001" }
+
+rules:
+
+  # --- Connection state: CONNECTED, SEARCHING, BOOTING, STOWED, ... (the dish's own words) ---
+
+  - name: Starlink searching for 3 minutes - switch on the LTE backup
+    when: { type: mqtt, topic: "starlink/dish_status/ut01234567-89abcdef-01234567/state", value: SEARCHING, for: 3m }
+    then:
+      - { action: write, ga: LTE backup router, value: true }
+      - { action: webhook, url: *ntfy, body: "Starlink has lost the satellites for 3 minutes: LTE backup on" }
+
+  - name: Starlink connected again for 2 minutes - LTE backup off
+    when: { type: mqtt, topic: "starlink/dish_status/ut01234567-89abcdef-01234567/state", value: CONNECTED, for: 2m }
+    then:
+      - { action: write, ga: LTE backup router, value: false }
+
+  - name: Starlink stowed or rebooting
+    when: { type: mqtt, topic: "starlink/dish_status/ut01234567-89abcdef-01234567/state", value: BOOTING }
+    then:
+      - { action: log, message: "Starlink dish is booting (a reboot, or power came back)" }
+
+  # --- Quality: obstruction, latency, packet loss ---
+
+  - name: Starlink obstructed
+    when: { type: mqtt, topic: "starlink/dish_status/ut01234567-89abcdef-01234567/fraction_obstructed", above: 0.05, for: 10m }   # 0..1: 5 % of the sky
+    cooldown: 12h
+    then:
+      - { action: webhook, url: *ntfy, body: "Starlink dish is obstructed ({{value}}): trees, snow or a new obstacle?" }
+
+  - name: Starlink latency high for 10 minutes
+    when: { type: mqtt, topic: "starlink/dish_status/ut01234567-89abcdef-01234567/pop_ping_latency_ms", above: 120, for: 10m }
+    cooldown: 6h
+    then:
+      - { action: log, message: "Starlink latency {{value}} ms for 10 minutes" }
+
+  - name: Starlink loses many packets
+    when: { type: mqtt, topic: "starlink/dish_status/ut01234567-89abcdef-01234567/pop_ping_drop_rate", above: 0.2, for: 5m }      # 0..1
+    cooldown: 6h
+    then:
+      - { action: webhook, url: *ntfy, body: "Starlink drops {{value}} of the packets" }
+
+  # --- The dish's alerts (alert_detail mode of the tool): booleans per alert ---
+
+  - name: Starlink dish is heating (snow melt)
+    when: { type: mqtt, topic: "starlink/dish_status/ut01234567-89abcdef-01234567/alert_is_heating", value: true }
+    then:
+      - { action: write, ga: Dish heater status, value: true }
+
+  # --- Is the dish telling us at all? A dead sidecar or a dead dish both stop the messages ---
+
+  - name: No Starlink data for 10 minutes
+    when: { type: silent, topic: "starlink/dish_status/+/state", after: 10m }
+    then:
+      - { action: webhook, url: *ntfy, body: "No Starlink values for 10 minutes: sidecar, MQTT, or the dish itself is down" }
+
+  # --- Dish or power? The reachability monitor and the UPS know the rest ---
+
+  - name: Starlink down - mains power gone or the dish?
+    when: { type: schedule, every: 5m }
+    if:
+      unreachable: [internet]
+      ups: [{ ups: rack, field: onBattery, value: false }]     # the UPS is on mains: it is not a power cut at home
+    cooldown: 1h
+    then:
+      - { action: log, message: "Internet is down while the house has power: dish, provider or router. Check the Starlink app." }
