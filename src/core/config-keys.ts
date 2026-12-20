@@ -822,6 +822,9 @@ export const DEFS: Record<string, KeyNode> = {
    "call": {
     "ref": "CallTrigger"
    },
+   "snmp": {
+    "ref": "SnmpTrigger"
+   },
    "network": {
     "ref": "NetworkTrigger"
    },
@@ -981,6 +984,41 @@ export const DEFS: Record<string, KeyNode> = {
     "items": null
    },
    "answered": null
+  }
+ },
+ "SnmpTrigger": {
+  "keys": {
+   "type": null,
+   "host": null,
+   "oid": null,
+   "community": null,
+   "version": null,
+   "every": null,
+   "timeout": null,
+   "scale": null,
+   "value": null,
+   "above": null,
+   "below": null,
+   "increase": {
+    "ref": "IncreaseRange"
+   },
+   "since": {
+    "keys": {
+     "ga": null,
+     "interface": null,
+     "value": null
+    }
+   },
+   "for": null,
+   "rise": null,
+   "drop": null,
+   "within": null
+  }
+ },
+ "IncreaseRange": {
+  "keys": {
+   "min": null,
+   "max": null
   }
  },
  "NetworkTrigger": {
@@ -1287,12 +1325,6 @@ export const DEFS: Record<string, KeyNode> = {
    "rise": null,
    "drop": null,
    "within": null
-  }
- },
- "IncreaseRange": {
-  "keys": {
-   "min": null,
-   "max": null
   }
  },
  "ScheduleTrigger": {

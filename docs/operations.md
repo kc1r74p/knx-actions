@@ -8,6 +8,7 @@
 - [Env](#env)
 - [Deploy](#deploy)
 - [Caveats (PoC)](#caveats-poc)
+- [Backup](#backup)
 - [Maintenance](#maintenance)
 - [License](#license)
 - [Dev](#dev)
@@ -467,6 +468,44 @@ not tested**: there's no high availability, no multi-site setup, and no load tes
 - Cooldowns, running delays, `if.state` values, presence, the grid state, poll baselines and `increase`/`for` state are kept in memory: a restart clears them
   (a light waiting in a `delay` to switch off stays on).
 - Config changes apply on save ([Config reload](#config-reload)); `knxInterfaces`, `mqtt` and `http` need a restart.
+
+## Backup
+
+What is worth keeping: `config/` (your rules; also in git, hopefully), and `data/` with `state.json` (variables), `maintenance.json`
+(counters) and `history.db` (recorded values, anomaly baselines). The image holds nothing else. A backup does not need
+support in knx-actions itself: it is a separate small container that copies those two folders somewhere safe, so
+the server has no cloud credentials and no network code for it.
+
+```bash
+# .env next to compose.yaml
+RESTIC_REPOSITORY=s3:https://s3.eu-central-003.backblazeb2.com/my-bucket/knx     # or sftp:user@nas:/backups/knx, rclone:nextcloud:knx, /mnt/usb/knx
+RESTIC_PASSWORD=...                       # encrypts everything; store a copy outside the house (password manager)
+AWS_ACCESS_KEY_ID=...                     # for S3 / B2
+AWS_SECRET_ACCESS_KEY=...
+
+docker compose --profile backup up -d --build
+```
+
+The [`backup/`](../backup/) sidecar runs [restic](https://restic.net) (BSD-2-Clause; encrypted, deduplicated, incremental) once at start and then
+daily. Anything restic or rclone can reach works as the target: S3-compatible storage, Backblaze B2, SFTP, a WebDAV or Nextcloud
+share, Google Drive and many more through [rclone](https://rclone.org) (`RESTIC_REPOSITORY=rclone:remote:path`, mount your `rclone.conf` and
+set `RCLONE_CONFIG`), or a local disk.
+
+- **What is in a snapshot:** `/config`, `/data` and a consistent copy of `history.db` made by sqlite (the live file is in WAL mode, a plain
+  copy while the server writes can be torn, so the live `history.db*` files are left out). `BACKUP_HISTORY=false` leaves history out
+  (it can be large and is only values you could record again).
+- **Kept:** 7 daily, 4 weekly and 6 monthly snapshots (`BACKUP_KEEP`, restic `forget` options); older ones are pruned.
+- **Knowing it works:** set `BACKUP_PING_URL` to a [healthchecks.io](https://healthchecks.io) style check: it is called after each successful run, so you
+  hear about a backup that stopped, not about the one that never ran. The log has one `backup: ok` or `backup: FAILED` line per run.
+- **Secrets:** the sidecar sees `config/` as written, with `${VAR}` placeholders, not their values; inline secrets
+  in the config file end up in the (encrypted) backup, so use `${VAR}` and back up the `.env` separately.
+- **Restore:** stop knx-actions, then restore into the same folders. With the sidecar's tools:
+  `docker compose --profile backup run --rm --entrypoint restic backup snapshots`, then
+  (make `./restore` first, writable for uid 1000) `docker compose --profile backup run --rm --entrypoint restic -v ./restore:/restore backup restore latest --target /restore`,
+  and copy `config/` and `data/` (and `stage/history.db` as `data/history.db`) back, uid 1000 owning `data/`.
+  Without Docker: any machine with restic and the repository password.
+- **Kubernetes:** run the same image as a CronJob that mounts the config map and the `/data` volume, with `BACKUP_EVERY` large and a
+  `restartPolicy: Never` job, or use your cluster's own volume backup (Velero, CSI snapshots): then you only need the `/data` volume.
 
 ## Maintenance
 

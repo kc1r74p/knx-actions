@@ -1,0 +1,156 @@
+# Conditions cookbook: the `if` part with everything the world offers: prices (cheapest N %) and tariff windows, renewable share,
+# months, room climate (mold, airing), sun position, warnings, moon, reachability, UPS, river level, stocks, space weather,
+# washing machine state, learned anomalies, OwnTracks zones and distance, and `any` / `not` to combine blocks.
+# All conditions of a rule must hold; `any: [block, block]` is "or", `not: block` negates. Unknown values (a feed that hasn't
+# answered yet) never match, also not inside `not`.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/25-conditions-cookbook.yaml --allow-missing-env
+# Most rules only log or push: swap in the action for your house. Reference: docs/conditions.md, docs/feeds.md.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/my-knx-alerts
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt: { url: "mqtt://localhost:1883" }                       # the OwnTracks app publishes here (or POST /owntracks over http)
+
+groupAddresses:
+  1/1/2: { name: Garden light,             dpt: "1.001" }
+  1/2/2: { name: Staircase light,          dpt: "1.001" }
+  1/3/1: { name: Doorbell,                 dpt: "1.001" }
+  2/1/5: { name: Bedroom temperature,      dpt: "9.001" }
+  2/1/7: { name: Bedroom humidity,         dpt: "9.007" }   # %
+  2/1/8: { name: Bedroom wall temperature, dpt: "9.001" }   # coldest wall / window
+  3/2/1: { name: Awning terrace,           dpt: "1.008" }
+  7/4/1: { name: Bathroom heater,          dpt: "1.001" }
+  7/5/1: { name: House power,              dpt: "14.056" }  # W, from the meter
+  7/5/3: { name: Washing machine power,    dpt: "14.056" }
+  8/1/1: { name: Hallway presence,         dpt: "1.018" }
+
+presence:                                                   # home / away, and OwnTracks zones for if.zone / if.distance
+  people:
+    anna: ["aa:bb:cc:dd:ee:01"]
+    ben:  ["aa:bb:cc:dd:ee:03"]
+  owntracks:
+    users: { anna: anna, ben: ben }
+    zones: { home: { radius: 150 } }
+
+prices: { source: energy-charts, zone: DE-LU }              # if.price: below / above / cheapest / expensive
+tariffs:                                                    # if.tariff: fixed windows
+  peak:  { between: ["07:00", "20:00"], days: [mon, tue, wed, thu, fri] }
+  night: [{ between: ["22:00", "06:00"] }, { days: [sat, sun] }]
+renewables: { country: de }                                 # if.renewable
+weather: {}                                                 # if.weather, and the outdoor air for the climate "airing" check
+warnings: { sources: [{ source: dwd }] }                    # if.warning
+space: {}                                                   # if.space (kp, iss.*)
+monitors:
+  internet: { targets: ["1.1.1.1:443", "8.8.8.8:53"] }      # if.reachable / if.unreachable
+ups:
+  rack: { host: 192.168.1.5, ups: ups }                     # NUT; if.ups
+water:
+  gauges: { rhine: { source: pegelonline, station: KÖLN } }  # if.water
+stocks: { symbols: { dax: "^GDAXI" } }                      # if.stock
+appliances:
+  washer: { ga: 7/5/3, start: 10, finish: 5 }               # if.appliance: idle | running | done
+history:                                                    # if.anomaly learns the usual value from this
+  record: [{ ga: House power }]
+
+rules:
+
+  - name: Boiler may heat in the cheap part of the day
+    when: { type: schedule, every: 30m }
+    if:
+      price: { cheapest: 30, below: 0.30 }        # among the cheapest 30 % of the next 24 h and under 30 ct (expensive: 20 = the dearest 20 %; of: 12h changes the window)
+      not: { tariff: peak }                       # the fixed windows of the top-level tariffs
+      renewable: { above: 40 }                    # share of renewables in the grid, %
+      months: [oct..apr]                          # ranges wrap the year
+    then:
+      - { action: log, message: "cheap, green and off-peak: boiler can heat" }
+
+  - name: Bedroom wall near the mold limit - air out
+    when: { type: schedule, every: 1h }
+    if:
+      climate:                                    # physical values from temperature + humidity addresses
+        - { temperature: Bedroom temperature, humidity: Bedroom humidity, field: moldRisk, surface: Bedroom wall temperature, above: 80 }   # % humidity at the cold wall
+        - { temperature: Bedroom temperature, humidity: Bedroom humidity, field: airing, above: 1.5 }   # outside air is 1.5 g/m3 drier (needs the weather feed); also dewPoint, absoluteHumidity
+      any: [{ days: [sat, sun] }, { home: [anna, ben] }]   # at least one of the blocks
+    cooldown: 6h
+    then:
+      - { action: webhook, url: *ntfy, body: "Mold risk at the bedroom wall: open the window for a few minutes" }
+
+  - name: Terrace awning out in the afternoon sun, unless it is windy
+    when: { type: schedule, every: 10m }
+    if:
+      sun: { azimuth: [200, 290], elevation: { above: 15 } }
+      weather: [{ field: temperature, above: 22 }]
+      not: { warning: { severity: moderate, match: wind } }   # no official wind warning
+    then:
+      - { action: write, ga: 3/2/1, value: true }
+
+  - name: Dark moonless night - garden light on when someone is in the hallway
+    when: { type: telegram, ga: Hallway presence, value: true }
+    if: { moon: { illumination: { below: 25 } }, between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: Garden light, value: true }
+
+  - name: Internet and mains power both gone
+    when: { type: schedule, every: 5m }
+    if:
+      unreachable: [internet]                     # reachability monitors; `reachable` is the opposite
+      ups: [{ ups: rack, field: onBattery, value: true }]
+    cooldown: 1h
+    then:
+      - { action: log, message: "Internet down and the UPS is on battery: a power outage" }
+
+  - name: UPS battery weak after an outage
+    when: { type: schedule, at: "03:00" }
+    if:
+      reachable: [internet]
+      ups: [{ ups: rack, field: battery.charge, below: 90 }]
+    then:
+      - { action: webhook, url: *ntfy, body: "UPS battery is below 90 % after the outage: check it" }
+
+  - name: Rhine high - check the cellar pump
+    when: { type: schedule, every: 1h }
+    if: { water: [{ gauge: rhine, above: 600 }] }   # field: level (cm, default) or trend
+    cooldown: 12h
+    then:
+      - { action: webhook, url: *ntfy, body: "The Rhine is above 600 cm: check the cellar pump" }
+
+  - name: DAX down hard at the morning check
+    when: { type: schedule, at: "09:30" }
+    if: { stock: [{ symbol: dax, field: change, below: -3 }], days: [mon, tue, wed, thu, fri] }   # change in % against the previous close
+    then:
+      - { action: webhook, url: *ntfy, body: "DAX is down more than 3 %" }
+
+  - name: Aurora chance tonight
+    when: { type: schedule, at: "22:00" }
+    if: { space: [{ field: kp, above: 5 }], weather: [{ field: cloud, below: 40 }] }
+    then:
+      - { action: webhook, url: *ntfy, body: "Kp above 5 and a clear sky: look north" }
+
+  - name: Washer done and still not emptied at 20:00
+    when: { type: schedule, at: "20:00" }
+    if: { appliance: { washer: done }, home: [anna, ben] }
+    then:
+      - { action: webhook, url: *ntfy, body: "The washing machine is done" }
+
+  - name: Heater on while the house already draws unusually much
+    when: { type: telegram, ga: Bathroom heater, value: true }
+    if: { anomaly: [{ ga: House power, direction: above, sigma: 3, min: 500 }] }   # usual for this hour, learned from the history
+    then:
+      - { action: webhook, url: *ntfy, body: "Heater switched on while the house already draws more than usual" }
+
+  - name: Doorbell - front light on when family is arriving
+    when: { type: telegram, ga: Doorbell, value: true }
+    if:
+      any:
+        - { zone: { anna: home } }                # OwnTracks zones
+        - { distance: { ben: { below: 300 } } }   # m from home
+    then:
+      - { action: write, ga: Staircase light, value: true }

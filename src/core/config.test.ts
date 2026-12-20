@@ -67,10 +67,68 @@ describe("loadConfig", () => {
 describe("shipped examples", () => {
   test("config/config.example.yaml is valid", () => {
     const text = readFileSync(join(import.meta.dir, "../../config/config.example.yaml"), "utf8");
-    const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k", PHONE_TOKEN: "0123456789abcdef", INTERCOM_TOKEN: "0123456789abcdef", FRONTDOOR_PASSWORD: "x", MAIL_PASSWORD: "x", OCPP_PASSWORD: "x".repeat(16), NTFY_TOPIC: "alerts_x1", NTFY_TOKEN: "tk", PUSHOVER_TOKEN: "a", PUSHOVER_USER: "u", TELEGRAM_TOKEN: "1:a", TELEGRAM_CHAT: "1" });
+    const cfg = substituteEnv(parseConfig(text), { HUE_KEY: "k", PHONE_TOKEN: "0123456789abcdef", INTERCOM_TOKEN: "0123456789abcdef", FRONTDOOR_PASSWORD: "x", MAIL_PASSWORD: "x", OCPP_PASSWORD: "x".repeat(16), NTFY_TOPIC: "alerts_x1", NTFY_TOKEN: "tk", PRINTER_COMMUNITY: "private", FRITZ_PASSWORD: "x", PUSHOVER_TOKEN: "a", PUSHOVER_USER: "u", TELEGRAM_TOKEN: "1:a", TELEGRAM_CHAT: "1" });
     expect(() => validate(cfg)).not.toThrow();
     const types = new Set(cfg.rules.map((r) => r.when.type));
-    expect([...types].sort()).toEqual(["aggregate", "aircraft", "anomaly", "appliance", "busload", "calendar", "call", "departure", "earthquake", "grid", "http", "mail", "modbus", "moon", "mqtt", "notify", "ocpp", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook", "zone"]);
+    expect([...types].sort()).toEqual(["aggregate", "aircraft", "anomaly", "appliance", "busload", "calendar", "call", "departure", "earthquake", "grid", "http", "limit", "mail", "modbus", "moon", "mqtt", "network", "notify", "ocpp", "onvif", "price", "reachable", "renewable", "rss", "schedule", "sequence", "silent", "snmp", "space", "stock", "sun", "telegram", "ups", "variable", "warning", "water", "weather", "webhook", "zone"]);
+  });
+});
+
+describe("feature coverage of the examples", () => {
+  // Every trigger, condition, action and top-level section is used by a rule or section of examples/ or config.example.yaml
+  // (commented lines don't count), so a new feature comes with an example: the list below is what is left out on purpose.
+  const OFF_ON_PURPOSE = ["dryRun"]; // true would switch every changing action off
+  test("nothing is missing", async () => {
+    const { ROOT, DEFS } = await import("./config-keys");
+    const res = (n: any): any => (n?.ref ? { ...DEFS[n.ref], ...n } : n);
+    const rule = res(ROOT!.keys!.rules!.items);
+    const all = {
+      triggers: Object.keys(res(rule.keys.when).variants ?? {}),
+      conditions: Object.keys(res(rule.keys.if).keys ?? {}),
+      actions: Object.keys(res(rule.keys.then.items).variants ?? {}),
+      sections: Object.keys(ROOT!.keys!),
+    };
+    const used = { triggers: new Set<string>(), conditions: new Set<string>(), actions: new Set<string>(), sections: new Set<string>() };
+    const conds = (c: any) => {
+      if (!c || typeof c !== "object") return;
+      for (const k of Object.keys(c)) used.conditions.add(k);
+      (c.any ?? []).forEach(conds);
+      conds(c.not);
+    };
+    const acts = (l: any) => {
+      for (const a of Array.isArray(l) ? l : []) {
+        if (!a?.action) continue;
+        used.actions.add(a.action);
+        acts(a.then);
+        (a.steps ?? []).forEach((st: any) => acts(st.then));
+        acts(a.verify?.onFail);
+        conds(a.while);
+      }
+    };
+    const files: string[] = [join(import.meta.dir, "../../config/config.example.yaml")];
+    const walk = (d: string) => {
+      for (const f of readdirSync(d, { withFileTypes: true })) {
+        if (f.isDirectory()) walk(join(d, f.name));
+        else if (f.name.endsWith(".yaml")) files.push(join(d, f.name));
+      }
+    };
+    walk(join(import.meta.dir, "../../examples"));
+    for (const f of files) {
+      const cfg: any = Bun.YAML.parse(readFileSync(f, "utf8").replace(/\$\{[A-Z_]+\}/g, "x")) ?? {};
+      for (const k of Object.keys(cfg)) used.sections.add(k);
+      for (const r of cfg.rules ?? []) {
+        used.triggers.add(r.when?.type);
+        conds(r.if);
+        acts(r.then);
+      }
+    }
+    const missing = (list: string[], u: Set<string>) => list.filter((x) => !u.has(x) && !OFF_ON_PURPOSE.includes(x));
+    expect({
+      "triggers without an example": missing(all.triggers, used.triggers),
+      "conditions without an example": missing(all.conditions, used.conditions),
+      "actions without an example": missing(all.actions, used.actions),
+      "sections without an example": missing(all.sections, used.sections),
+    }).toEqual({ "triggers without an example": [], "conditions without an example": [], "actions without an example": [], "sections without an example": [] });
   });
 });
 

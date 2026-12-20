@@ -14,6 +14,7 @@
 - [Phone calls (FRITZ!Box call monitor)](#phone-calls-fritzbox-call-monitor)
 - [Polling HTTP APIs](#polling-http-apis)
 - [Modbus TCP](#modbus-tcp)
+- [SNMP](#snmp)
 - [WLED](#wled)
 - [Philips Hue](#philips-hue)
 - [Wake-on-LAN](#wake-on-lan)
@@ -1073,6 +1074,100 @@ looking up registers, formats and scale factors:
   revert timer (`InOutWRte_RvrtTms`) so a crash or restart can't leave the battery blocked, check your inverter's
   manual for which `StorCtl_Mod` bits it honors, and try with `dryRun` first.
 - Not SunSpec, so use registers: Sungrow, Huawei, Growatt and most heat pumps.
+
+## SNMP
+
+Printers, switches, NAS boxes, UPS network cards, heat pump gateways and many industrial devices expose values over SNMP.
+The `snmp` trigger asks one OID (SNMP v1 or v2c GET over UDP, port 161) every `every` and fires like the
+[`http` trigger](#polling-http-apis): when the value enters `value` / `above` / `below`, else on every change; the first poll is
+the baseline. `for`, `increase` / `since` and `rise` / `drop` work too.
+
+```yaml
+rules:
+  - name: Printer toner low
+    when:
+      type: snmp
+      host: 192.168.1.40                              # "host:port", default port 161
+      oid: "1.3.6.1.2.1.43.11.1.1.9.1.1"              # prtMarkerSuppliesLevel, first supply (% on most printers)
+      community: "${PRINTER_COMMUNITY}"               # default "public"
+      every: 1h
+      below: 15
+    then:
+      - { action: notify, to: phone, message: "Toner is at {{value}} %" }
+
+  - name: NAS too hot
+    when: { type: snmp, host: 192.168.1.20, oid: "1.3.6.1.4.1.6574.1.2.0", every: 5m, above: 55, for: 10m }   # Synology system temperature
+    then:
+      - { action: say, speaker: kitchen, text: "The NAS is at {{value}} degrees" }
+
+  - name: Switch port 12 (access point) went down
+    when: { type: snmp, host: 192.168.1.2, oid: "1.3.6.1.2.1.2.2.1.8.12", every: 30s, value: 2 }   # ifOperStatus: 1 up, 2 down
+    then:
+      - { action: notify, to: phone, message: "Access point lost its link" }
+```
+
+- `oid` is numeric; a scalar value ends in `.0`. Tables (`ifOperStatus.12`) are asked by their full OID: there is no walk.
+  How to find the number for what you want to read: [Finding the OID](#finding-the-oid) below.
+- **Values:** integers, counters, gauges and time ticks are numbers; text that is a number ("42.5") counts as one; other text stays text
+  (`value: "OK"`). `scale` multiplies a number (tenths of a degree: `scale: 0.1`).
+- `version` `"2c"` (default) or `"1"`; quote it. `timeout` `5s`. **SNMPv3 (users, keys) is not supported.**
+- **Safety:** v1/v2c send the community in clear text. Use a read-only community, restrict it to this machine's IP in the device, keep the
+  device on your LAN, and put a non-default community in `${VAR}`. The trigger only reads; knx-actions never sets an OID.
+- An answer that doesn't come ("no answer in 5000 ms") is a wrong host or community or UDP 161 blocked; "no such object" is a wrong OID.
+  Failures are logged and counted in `knx_actions_polls_total{result="error"}`; `/status` shows the last value per rule.
+- Needs UDP to the device: fine with host networking, and with the default bridge network too (replies come back to the same port).
+- `history.record: [{ poll: "<rule name>" }]` records the values over time like any poll.
+- Tested against a fake agent. If your device answers something odd, please report the OID and what it returned.
+
+### Finding the OID
+
+An OID is the address of one value, like `1.3.6.1.2.1.1.5.0` (the device's name). Three ways to find yours, easiest first:
+
+1. **Ask the device: walk it.** One command lists everything the device offers, with names and values, and you search it for the
+   thing you know ("toner", "temp", "battery"). Any machine with the `net-snmp` tools, or without installing anything, in Docker:
+
+   ```bash
+   # everything (a few hundred lines; -On prints the numbers you need, drop it to see names)
+   docker run --rm --network host alpine sh -c "apk add -q net-snmp-tools && snmpwalk -v2c -c public -On 192.168.1.40" | tee walk.txt
+   # then look for the value you want
+   grep -i -E "toner|black|level" walk.txt
+   # a printer's supplies only:  snmpwalk -v2c -c public -On 192.168.1.40 1.3.6.1.2.1.43.11
+   ```
+
+   Values change when the device does: walk twice (say with the door open and closed, the printer idle and printing) and
+   compare the two files (`diff walk1.txt walk2.txt`) to see which OID is the one that moves. On Linux or macOS with `net-snmp` installed, drop the Docker
+   part. Windows: use the Docker line, WSL, or a point-and-click tool below.
+2. **A MIB browser**: a program that walks the device and shows it as a tree with the descriptions from the vendor's MIB files,
+   so you click the value and copy its OID. Free ones: [iReasoning MIB Browser](https://www.ireasoning.com/mibbrowser.shtml) (personal edition),
+   [Paessler SNMP Tester](https://www.paessler.com/tools/snmptester) (Windows). The vendor's MIB file (Downloads or Support page of the device)
+   makes the names readable.
+3. **Look a name up on a website.** You know the object's name (from a manual or forum), and want its number:
+   - [oid-base.com](https://oid-base.com) / [oid-info.com](https://oid-info.com): search "prtMarkerSuppliesLevel" or any OID and get the number, description and
+     the standard it is from.
+   - [mibbrowser.online](https://mibbrowser.online) and the [Circitor MIB database](https://www.circitor.fr/Mibs/Mib.php): search the object name or browse by vendor.
+   - Cisco devices: the [Cisco SNMP Object Navigator](https://snmp.cloudapps.cisco.com/Support/SNMP/do/BrowseOID.do).
+   - Offline, with a MIB file loaded: `snmptranslate -On -m +ALL IF-MIB::ifOperStatus.12` prints `.1.3.6.1.2.1.2.2.1.8.12`.
+
+Before you start: SNMP is **off by default** on many devices (printers often on, NAS and routers usually not). Switch it on in the
+device's settings, set a read-only community (v1/v2c), and test with `snmpget -v2c -c <community> <host> 1.3.6.1.2.1.1.5.0` (the name): if that answers,
+the trigger will too. "No answer" is a wrong community, SNMP off, or a firewall on UDP 161.
+
+Common ones (standard MIBs, the same on every brand that implements them; `<n>` is an index: 1 for the first):
+
+| What | OID | Value |
+| --- | --- | --- |
+| Device name | `1.3.6.1.2.1.1.5.0` | text |
+| Uptime | `1.3.6.1.2.1.1.3.0` | time ticks, 1/100 s |
+| Network port status | `1.3.6.1.2.1.2.2.1.8.<n>` | `1` up, `2` down (`<n>` is the port's `ifIndex`; the names are at `1.3.6.1.2.1.2.2.1.2.<n>`) |
+| Traffic counters | `1.3.6.1.2.1.2.2.1.10.<n>` in, `.16.<n>` out | bytes, ever growing: use `increase`, not `above` |
+| CPU load per core | `1.3.6.1.2.1.25.3.3.1.2.<n>` | % |
+| Printer supply level | `1.3.6.1.2.1.43.11.1.1.9.1.<n>` | in units of the supply's capacity (`...8.1.<n>`); `-1` other, `-2` unknown, `-3` "some left" |
+| UPS charge, runtime | `1.3.6.1.2.1.33.1.2.4.0` %, `1.3.6.1.2.1.33.1.2.3.0` minutes | UPS-MIB (RFC 1628) |
+| UPS output source | `1.3.6.1.2.1.33.1.4.1.0` | `3` normal, `5` on battery |
+| Synology temperature, status | `1.3.6.1.4.1.6574.1.2.0`, `1.3.6.1.4.1.6574.1.1.0` | degrees, `1` normal |
+
+Vendor values start with `1.3.6.1.4.1.<enterprise number>` (`6574` Synology, `9` Cisco, `2636` Juniper, `14988` MikroTik, ...): their MIB file or
+a walk is the way to find them.
 
 ## WLED
 

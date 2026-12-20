@@ -1,10 +1,11 @@
-// Poll triggers: http (GET a URL) and modbus (read a register) every `every`, fire on edges (pollStep).
+// Poll triggers: http (GET a URL), modbus (read a register) and snmp (GET an OID) every `every`, fire on edges (pollStep).
 
 import { isPollTrigger, parseDuration, type HttpTrigger, type ModbusTarget, type PollTrigger, type Rule } from "../core/config";
 import { pollStep, type PollState } from "../operators/match";
 import type { PollEvent } from "../core/events";
 import { parsePayload } from "./mqtt";
 import { modbusRead, sunspecRead } from "./modbus";
+import { snmpRead } from "./snmp";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
 
@@ -26,6 +27,7 @@ export async function httpPoll(t: HttpTrigger): Promise<PollEvent> {
 
 export async function poll(t: PollTrigger): Promise<PollEvent> {
   if (t.type === "http") return httpPoll(t);
+  if (t.type === "snmp") return { host: t.host, oid: t.oid, value: await snmpRead(t, parseDuration(t.timeout ?? "5s")!) };
   if (t.sunspec !== undefined) return { host: t.host, unit: t.unit ?? 1, sunspec: t.sunspec, value: await sunspecRead({ ...t, sunspec: t.sunspec }) };
   return { host: t.host, unit: t.unit ?? 1, register: t.register, value: await modbusRead(t as ModbusTarget) };
 }

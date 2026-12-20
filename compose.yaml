@@ -38,6 +38,29 @@ services:
     volumes:
       - ./config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
 
+  # Optional encrypted daily backup of config/ and data/ (restic + rclone, separate programs, built here):
+  # set RESTIC_REPOSITORY and RESTIC_PASSWORD in .env, then docker compose --profile backup up -d --build
+  # docs/operations.md "Backup" (where it can go, how to restore)
+  backup:
+    build: ./backup
+    profiles: [backup]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "1000:1000"
+    environment:
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}   # s3:https://..., sftp:user@host:/path, rclone:remote:path
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}         # keep a copy elsewhere: without it the backup is unreadable
+      # BACKUP_EVERY: "86400"                # seconds between runs
+      # BACKUP_PING_URL: https://hc-ping.com/your-uuid   # healthchecks.io: alerts you when backups stop
+      # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (S3, B2), RCLONE_CONFIG=/rclone/rclone.conf, ...
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data                          # read-write: sqlite needs the history db's -shm file to make a consistent copy
+      # - ./rclone:/rclone:ro                 # rclone.conf for rclone: repositories (WebDAV, Nextcloud, Google Drive, ...)
+
   # Optional local text to speech for the "say" action (Piper, GPL-3.0, built from PyPI, a separate program):
   # docker compose --profile tts up -d --build, then in config.yaml: speech.engine.url: http://localhost:5000
   # (knx-actions uses host networking, so it reaches the port published on this machine). docs/integrations.md "Speech".

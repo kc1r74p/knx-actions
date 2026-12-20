@@ -1,0 +1,101 @@
+# Safety nets and operations: an escalation ladder that ends by itself, the grid operator's power limit (section 14a),
+# speakers (Sonos and any UPnP / DLNA renderer), and the opt-in endpoints: MCP for AI assistants, listen mode for
+# commissioning, the update check. Everything here is off unless it is in the config.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/26-safety-and-operations.yaml --allow-missing-env
+# Reference: docs/actions.md "Escalation ladder", docs/monitors.md "Power limit", docs/operations.md.
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+# dryRun: true      # try a whole config on the real bus first: changing actions are only logged (see /trace, POST /simulate)
+
+updates: { check: true, every: 24h }          # a daily look at the repository's tags feed: /status "release", metric, log line. check: false turns it off
+
+mcp:
+  token: "${MCP_TOKEN}"                       # POST /mcp for AI assistants: read-only tools (status, state, rules, trace, lint, validate, simulate). At least 16 characters
+listen:
+  token: "${LISTEN_TOKEN}"                    # GET /telegrams and `bun run listen`: bus telegrams with names, for commissioning. At least 16 characters
+  keep: 200                                   # telegrams kept in memory
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/my-knx-alerts
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+speech:
+  baseUrl: http://192.168.1.5:8080            # this server as the speakers reach it
+  engine: { url: "http://localhost:5000", voice: en_US-joe-medium }
+  speakers:
+    hall:    { type: sonos, host: 192.168.1.60, volume: 35 }
+    kitchen: { type: upnp, url: "http://192.168.1.70:49152/description.xml", volume: 30 }   # any other UPnP / DLNA renderer: its device description
+
+groupAddresses:
+  1/0/0: { name: All lights (central),       dpt: "1.001" }
+  2/3/1: { name: Roof window contact,        dpt: "1.019" }   # true = open
+  2/3/2: { name: Front door contact,         dpt: "1.019" }
+  2/1/9: { name: Outdoor temperature,        dpt: "9.001" }
+  0/7/5: { name: Grid operator limit relay,  dpt: "1.001" }   # control box contact: true = power limited
+  7/3/1: { name: Heating rod,                dpt: "1.001" }
+
+powerLimit:                                   # the grid operator's control box (section 14a EnWG): a relay contact on a binary input, or mqtt: { topic, path }
+  ga: Grid operator limit relay
+  limit: 4200                                 # W while limited
+  timeout: 10m                                # no signal for 10 minutes = the failsafe: limited until the next one (send cyclically)
+
+weather: {}
+
+mqtt: { url: "mqtt://localhost:1883" }
+
+rules:
+
+  # --- Escalation ladder: steps at growing delays, counted from the start of the action. `while` is checked every 2 seconds
+  #     and before each step: when it stops holding (the door closes), the ladder ends and the trace says why. A step that
+  #     fails doesn't stop the next one. mode: restart (default) starts the ladder over when the door opens again. ---
+
+  - name: Front door open too long
+    when: { type: telegram, ga: Front door contact, value: true }
+    then:
+      - action: escalate
+        while: { state: [{ ga: Front door contact, value: true }] }
+        steps:
+          - { after: 30s, then: [{ action: sound, speaker: hall, sound: chime }] }
+          - { after: 2m,  then: [{ action: say, speaker: [hall, kitchen], text: "The front door has been open for two minutes" }] }
+          - { after: 10m, then: [{ action: webhook, url: *ntfy, body: "Front door open for 10 minutes" }] }
+          - { after: 30m, then: [{ action: webhook, url: *ntfy, body: "Front door STILL open after half an hour" }, { action: write, ga: All lights (central), value: true }] }
+
+  - name: Roof window open while it freezes
+    when: { type: telegram, ga: Roof window contact, value: true }
+    then:
+      - action: escalate
+        while:                                # any condition: the window is open AND it is cold
+          state: [{ ga: Roof window contact, value: true }]
+          weather: [{ field: temperature, below: 3 }]
+        steps:
+          - { after: 0s,  then: [{ action: log, message: "Roof window open while it freezes" }] }
+          - { after: 20m, then: [{ action: say, speaker: kitchen, text: "The roof window is open and it is freezing outside" }] }
+          - { after: 1h,  then: [{ action: webhook, url: *ntfy, body: "Roof window open for an hour at freezing temperatures" }] }
+
+  # --- Power limit (section 14a): the limit starts and ends. Loads that must go off first, then back when it ends. ---
+
+  - name: Grid operator limit starts - heating rod off, wallbox to minimum
+    when: { type: limit }                     # event: start (default) | end | change (a new limit while limited)
+    then:
+      - { action: write, ga: Heating rod, value: false }
+      - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: minpv }
+      - { action: webhook, url: *ntfy, body: "Grid operator limit: {{limit}} W" }
+
+  - name: Grid operator limit ended
+    when: { type: limit, event: end }
+    then:
+      - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: pv }
+      - { action: webhook, url: *ntfy, body: "Grid operator limit is over" }
+
+  - name: Heating rod when the sun is out - never while limited
+    when: { type: schedule, every: 15m }
+    if: { limited: false, weather: [{ field: today.sunHours, above: 6 }] }   # `limited: false` is only true while a signal says "not limited"
+    cooldown: 1h
+    then:
+      - { action: write, ga: Heating rod, value: true }

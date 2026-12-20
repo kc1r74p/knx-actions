@@ -1,0 +1,71 @@
+# Devices on the network: SNMP values (printer toner, NAS temperature, a switch port) and strangers on the Wi-Fi.
+#
+# snmp polls one OID (v1/v2c GET, read-only, no v3) like the http trigger polls a URL: fires when the value enters
+# the range, else on every change; the first poll is the baseline. Keep the community read-only and on your LAN.
+# network fires when a router lists a device that is in nobody's presence.people (the first poll of a router is the
+# baseline: what is there at start is not new). Needs presence.routers.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/24-snmp-and-network.yaml --allow-missing-env
+# Finding the OID of the value you want (walk the device, a MIB browser, oid-base.com): docs/integrations.md "Finding the OID".
+# Reference: docs/integrations.md "SNMP", docs/monitors.md "New devices on the network".
+
+timezone: Europe/Berlin
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/my-knx-alerts
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+presence:
+  routers:                                              # any brand, a device seen by any counts; ARP is off with routers
+    fritz: { type: fritzbox, host: 192.168.178.1, user: knx, password: "${FRITZ_PASSWORD}" }
+    ap:    { type: openwrt, host: 192.168.1.2, password: "${OPENWRT_PASSWORD}" }          # Wi-Fi clients
+    # unifi: { type: unifi, host: 192.168.1.1, apiKey: "${UNIFI_API_KEY}" }
+    # fw:    { type: opnsense, host: 192.168.1.1, apiKey: "${OPNSENSE_KEY}", apiSecret: "${OPNSENSE_SECRET}" }
+  people:
+    anna: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]    # phone, watch: these never count as strangers
+    ben:  ["aa:bb:cc:dd:ee:03"]
+
+history:                                                # record the polled values over time (Grafana, if.history, anomaly)
+  record: [{ poll: Toner level }, { poll: NAS temperature }]
+
+rules:
+
+  - name: Toner level                                   # polled every hour; fires when it drops below 15 %
+    when:
+      type: snmp
+      host: 192.168.1.40                                # "host:port", default port 161
+      oid: "1.3.6.1.2.1.43.11.1.1.9.1.1"                # prtMarkerSuppliesLevel of the first supply; find yours: snmpwalk -v2c -c public -On <host> | grep -i toner
+      community: "${PRINTER_COMMUNITY}"                 # default "public"; anything else in ${VAR}
+      every: 1h
+      below: 15
+    then:
+      - { action: webhook, url: *ntfy, body: "Printer toner is at {{value}} %" }
+
+  - name: NAS temperature
+    when: { type: snmp, host: 192.168.1.20, oid: "1.3.6.1.4.1.6574.1.2.0", every: 5m, above: 55, for: 10m }   # Synology system temperature, steady for 10 minutes
+    then:
+      - { action: webhook, url: *ntfy, body: "The NAS is at {{value}} degrees" }
+
+  - name: Switch port 12 (the access point) lost its link
+    when: { type: snmp, host: 192.168.1.2, version: "1", oid: "1.3.6.1.2.1.2.2.1.8.12", every: 30s, value: 2 }   # ifOperStatus: 1 up, 2 down; quote the version
+    then:
+      - { action: webhook, url: *ntfy, body: "The access point lost its link" }
+
+  - name: Temperature in tenths of a degree
+    when: { type: snmp, host: 192.168.1.60, oid: "1.3.6.1.4.1.9.9.13.1.3.1.3.1", scale: 0.1, every: 5m, above: 45 }   # raw 455 = 45.5
+    then:
+      - { action: log, message: "Switch temperature {{value}} degrees" }
+
+  - name: Unknown device on the network
+    when: { type: network, ignore: ["b8:27:eb", "a4:cf:12"] }   # MACs or their first bytes you accept (your own gadgets)
+    then:
+      - { action: webhook, url: *ntfy, body: "New device {{mac}} {{name}} ({{ip}}) on {{router}}" }
+
+  - name: Unknown device on the access point only
+    when: { type: network, router: ap }                 # a name from presence.routers
+    if: { between: ["23:00", "06:00"] }                 # nobody should join at night
+    then:
+      - { action: webhook, url: *ntfy, body: "A device joined the Wi-Fi at night: {{mac}} {{name}}" }

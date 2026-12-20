@@ -44,6 +44,10 @@ if one stops being valid.
 | [20-voice-assistants.yaml](20-voice-assistants.yaml) | lights, blinds, sensors and scenes as devices in Home Assistant, Alexa, Google Home and Apple Home (`entities`) |
 | [21-voice-shortcuts-and-webhooks.yaml](21-voice-shortcuts-and-webhooks.yaml) | Siri Shortcuts, Alexa through fauxmo, Google through IFTTT, announcements on assistant speakers |
 | [22-floor-heating.yaml](22-floor-heating.yaml) | hydronic floor heating: HVAC mode on away / vacation / open window / workdays, summer lockout, frost, PV and cheap-hour boost, watchdogs |
+| [23-media-players.yaml](23-media-players.yaml) | the lights follow what plays: Plex (polled), Jellyfin (webhook plugin), Spotify Connect (librespot / spotifyd event script) |
+| [24-snmp-and-network.yaml](24-snmp-and-network.yaml) | SNMP values (printer toner, NAS temperature, a switch port) and unknown devices on the Wi-Fi, with routers of several brands |
+| [25-conditions-cookbook.yaml](25-conditions-cookbook.yaml) | the `if` part with everything: cheapest hours and tariff windows, renewables, mold and airing, sun, warnings, moon, UPS, river, stocks, space weather, appliances, anomalies, zones, `any` / `not` |
+| [26-safety-and-operations.yaml](26-safety-and-operations.yaml) | an escalation ladder that ends by itself, the grid operator power limit, Sonos and UPnP speakers, MCP, listen mode, the update check |
 
 One config in several files (the main file, the addresses and a rules file per room): [split-config/](split-config/config.yaml), see [Splitting the config](../docs/config.md#splitting-the-config-into-files).
 
