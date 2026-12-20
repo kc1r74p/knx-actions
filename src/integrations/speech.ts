@@ -1,5 +1,5 @@
 // Text to speech for the `say` action. Two kinds of speakers:
-//   - audio speakers (sonos): the text goes to a TTS engine (Piper's HTTP server, default, or any OpenAI-compatible
+//   - audio speakers (sonos, upnp): the text goes to a TTS engine (Piper's HTTP server, default, or any OpenAI-compatible
 //     /v1/audio/speech server, local or cloud), the audio is kept for a few minutes in the AudioStore and served at
 //     /tts/<id>.<ext> by this server, and the speaker is told to play that URL.
 //   - text speakers (mqtt, http): the text itself is sent on (Home Assistant tts.speak, ESPHome, node-sonos-http-api, ...).
@@ -10,7 +10,7 @@ import { parseDuration, SOUND_FILE_TYPES, type SpeakerConfig, type SpeechConfig,
 import { metrics } from "../core/metrics";
 import { render, renderString } from "../core/template";
 import { isBuiltinSound, renderSound } from "./sounds";
-import { sonosAnnounce, sonosCaller, type AnnounceOptions } from "./sonos";
+import { sonosAnnounce, sonosCaller, upnpCaller, type AnnounceOptions } from "./sonos";
 import type { PublishOptions } from "./mqtt";
 
 export const MAX_TEXT = 600;
@@ -133,7 +133,7 @@ export interface SpeechDeps {
   audio: AudioStore;
   publish?: (topic: string, payload: string, opts?: PublishOptions) => Promise<void>;
   fetch?: typeof fetch;
-  /** Plays a clip URL on a Sonos speaker (default: sonosAnnounce); replaced in tests. */
+  /** Plays a clip URL on a Sonos (host) or UPnP renderer (description URL) speaker (default: sonosAnnounce); replaced in tests. */
   announce?: (host: string, url: string, o: AnnounceOptions) => Promise<void>;
 }
 
@@ -238,14 +238,20 @@ export class Speech {
     return `${base}/tts/${id}.${ext}`;
   }
 
-  /** Play a sound on Sonos speakers (other speaker types can't). Like say: at the same time, per speaker in order. */
+  /** Where an audio speaker is: a Sonos' host, or a UPnP renderer's description URL. */
+  private play(s: Extract<SpeakerConfig, { type: "sonos" | "upnp" }>, clip: string, volume: number | undefined): Promise<void> {
+    const opts = { ...(volume !== undefined && { volume }), ...(s.resume !== undefined && { resume: s.resume }) };
+    const where = s.type === "sonos" ? s.host : s.url;
+    if (this.deps.announce) return this.deps.announce(where, clip, opts);
+    return sonosAnnounce(s.type === "sonos" ? sonosCaller(s.host, 5000, this.deps.fetch) : upnpCaller(s.url, 5000, this.deps.fetch), clip, opts);
+  }
+
+  /** Play a sound on Sonos / UPnP speakers (other speaker types can't). Like say: at the same time, per speaker in order. */
   async sound(names: string[], spec: SoundSpec, o: { volume?: number } = {}, signal?: AbortSignal): Promise<void> {
     let url: Promise<string> | undefined; // made once for all speakers
     await this.onSpeakers(names, "sound", signal, async (name, s) => {
-      if (s.type !== "sonos") throw new Error(`speaker "${name}" is of type ${s.type}: only sonos speakers play sounds`);
-      const volume = o.volume ?? s.volume;
-      const announce = this.deps.announce ?? ((host, u, opts) => sonosAnnounce(sonosCaller(host, 5000, this.deps.fetch), u, opts));
-      await announce(s.host, await (url ??= this.soundUrl(spec)), { ...(volume !== undefined && { volume }), ...(s.resume !== undefined && { resume: s.resume }) });
+      if (s.type !== "sonos" && s.type !== "upnp") throw new Error(`speaker "${name}" is of type ${s.type}: only sonos and upnp speakers play sounds`);
+      await this.play(s, await (url ??= this.soundUrl(spec)), o.volume ?? s.volume);
     });
   }
 
@@ -260,13 +266,8 @@ export class Speech {
   }
 
   private async speak(name: string, s: SpeakerConfig, text: string, o: SayOptions, clip: () => Promise<string>): Promise<void> {
-    const volume = o.volume ?? (s.type === "sonos" ? s.volume : undefined);
-    if (s.type === "sonos") {
-      const url = await clip();
-      const announce = this.deps.announce ?? ((host, u, opts) => sonosAnnounce(sonosCaller(host, 5000, this.deps.fetch), u, opts));
-      await announce(s.host, url, { ...(volume !== undefined && { volume }), ...(s.resume !== undefined && { resume: s.resume }) });
-      return;
-    }
+    const volume = o.volume ?? (s.type === "sonos" || s.type === "upnp" ? s.volume : undefined);
+    if (s.type === "sonos" || s.type === "upnp") return this.play(s, await clip(), volume);
     const ev = { text, speaker: name, ...(volume !== undefined && { volume }) };
     if (s.type === "mqtt") {
       if (!this.deps.publish) throw new Error("mqtt is not configured");

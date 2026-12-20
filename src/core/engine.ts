@@ -61,6 +61,7 @@ import {
   type OnvifEvent,
   type MailEvent,
   type CallEvent,
+  type NetworkEvent,
   type ZoneEvent,
   type SourceKind,
   type WebhookEvent,
@@ -77,6 +78,7 @@ import {
   hhmm,
   mailMatches,
   matchesValue,
+  networkMismatch,
   matchingWarnings,
   mqttValue,
   pollStep,
@@ -190,6 +192,8 @@ export class RuleEngine {
       () => this.ctx.grid?.(),
       {
         price: () => slotAt(this.ctx.prices?.() ?? [], now.getTime())?.price,
+        priceSlots: () => this.ctx.prices?.(),
+        tariff: (n) => this.ctx.tariff?.(n, now),
         weather: (f) => this.ctx.weather?.(f),
         reachable: (m) => this.ctx.reachable?.(m),
         renewable: () => slotAt(this.ctx.renewables?.() ?? [], now.getTime())?.price,
@@ -950,6 +954,21 @@ export class RuleEngine {
       if (ev.event === "move" || w.zone?.toLowerCase() !== ev.zone.toLowerCase()) continue;
       if ((w.event ?? "enter") !== ev.event) {
         this.note(r, `${ev.person} ${ev.event === "enter" ? "entered" : "left"} ${ev.zone}`, ev);
+        continue;
+      }
+      if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
+    }
+    await Promise.all(runs);
+  }
+
+  /** A router shows a device nobody listed in presence.people: fires the network rules whose router / ignore filters match. */
+  async onNetwork(ev: NetworkEvent, now = new Date()) {
+    const runs: Promise<void>[] = [];
+    for (const r of this.active()) {
+      if (r.when.type !== "network") continue;
+      const why = networkMismatch(ev, r.when);
+      if (why) {
+        this.note(r, why, ev);
         continue;
       }
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));

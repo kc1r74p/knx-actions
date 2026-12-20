@@ -2,6 +2,7 @@
 // (YAML, ${VAR} substitution, defaults, validate()), but returns all problems instead of throwing.
 
 import { dirname, relative, resolve } from "node:path";
+import { lintConfig } from "./lint";
 import { applyIncludes, parseConfig, substituteEnv, validate, type Config } from "./config";
 
 export interface CheckResult {
@@ -9,6 +10,8 @@ export interface CheckResult {
   errors: string[];
   /** ${VAR} names not set in the environment (an error unless allowMissingEnv). */
   missingEnv: string[];
+  /** Advice about a valid config (rules that fight each other, loops, unused definitions); never makes it fail. */
+  warnings?: string[];
   /** Short overview of what the config contains, when it parsed. */
   summary?: string[];
 }
@@ -37,7 +40,8 @@ export function checkConfig(text: string, path: string, env: Record<string, stri
     const msg = (e as Error).message;
     errors.push(...(msg.startsWith("Invalid config:\n") ? msg.split("\n  - ").slice(1) : [msg]));
   }
-  return { ok: errors.length === 0, errors, missingEnv, summary: [...summarize(cfg), ...(included.length ? [`included: ${included.length} file(s): ${included.join(", ")}`] : [])] };
+  const warnings = errors.length ? [] : lintConfig(cfg).map((f) => `${f.level}: ${f.message}`);
+  return { ok: errors.length === 0, errors, missingEnv, ...(warnings.length && { warnings }), summary: [...summarize(cfg), ...(included.length ? [`included: ${included.length} file(s): ${included.join(", ")}`] : [])] };
 }
 
 function summarize(cfg: Config): string[] {

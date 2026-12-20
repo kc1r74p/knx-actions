@@ -12,6 +12,7 @@ import { circadian } from "../operators/circadian";
 import { Presence } from "../monitors/presence";
 import { GridMonitor } from "../monitors/grid";
 import { PriceFeed, RenewableFeed } from "../feeds/prices";
+import { tariffActive } from "../operators/tariff";
 import { SpaceFeed } from "../feeds/space";
 import { QuakeFeed } from "../feeds/quakes";
 import { WarningFeed } from "../feeds/warnings";
@@ -140,6 +141,7 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
     const walk = (c: Conditions | undefined): void => {
       if (!c) return;
       for (const s of c.state ?? []) add(s.interface, s.ga);
+      for (const q of c.climate ?? []) for (const ga of [q.temperature, q.humidity, q.surface]) if (ga) add(q.interface, ga);
       for (const a of c.aggregate ?? []) for (const ga of a.gas ?? []) add(a.interface, ga);
       c.any?.forEach(walk);
       walk(c.not);
@@ -193,6 +195,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   };
 
   const presence = keepOrMake(prev?.presence, !!cfg.presence, same("presence"), () => new Presence(cfg.presence!));
+  if (presence) presence.onNewDevice = (d) => void shared.current().onNetwork({ kind: "network", event: "new", ...d });
   // OwnTracks feeds presence: a new presence (config changed) or another home location means a new one
   const owntracks = keepOrMake(prev?.owntracks, !!cfg.presence?.owntracks, presence === prev?.presence && same("location"), () =>
     new OwnTracks(cfg.presence!.owntracks!, cfg.location, presence, (ev) => void shared.current().onZone(ev)),
@@ -288,6 +291,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     distance: (person) => owntracks?.distanceFor(person),
     grid: () => grid?.state,
     prices: () => prices?.slots,
+    tariff: (name, now) => (cfg.tariffs?.[name] ? tariffActive(cfg.tariffs[name]!, now, cfg.location) : undefined),
     weather: (field) => weather?.values[field],
     reachable: (name) => monitors?.isUp(name),
     renewables: () => renewables?.slots,

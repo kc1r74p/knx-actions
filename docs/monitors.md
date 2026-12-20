@@ -114,6 +114,29 @@ presence:
 - Tested against fake devices built from the vendors' documentation, not yet on every brand's hardware: please
   report what your router answers when something doesn't match.
 
+### New devices on the network
+
+A router that lists connected devices can also tell you about ones nobody expects: a guest, a new gadget, a stranger on
+your Wi-Fi. A `network` trigger fires when a device shows up on a router that is **not** in `presence.people`.
+
+```yaml
+rules:
+  - name: Unknown device on the network
+    when: { type: network, ignore: ["b8:27:eb", "a4:cf:12"] }      # first bytes of gadgets you accept
+    then:
+      - { action: notify, to: phone, title: "New device", message: "{{mac}} {{name}} ({{ip}}) joined {{router}}" }
+```
+
+- `router` (a name from `presence.routers`, default any) and `ignore` (MACs or their first bytes, `a4:cf:12`).
+- What a router lists at start (its first poll) is the baseline and never fires, so after a restart the strangers that
+  are already there are not new. The list is in memory: restarting forgets who was seen, and a device that left and
+  comes back fires only once per start.
+- Placeholders: `{{router}}`, `{{mac}}` (lower case, colons), `{{ip}}` and `{{name}}` when the router tells them.
+- Devices of `people` never fire (that is presence). A device only counts when the router reports its MAC; a
+  phone with a random per-network MAC looks like a new device each time it joins a new network.
+- `/trace` shows the MAC with its last three bytes hidden (it is an open endpoint). Simulate with
+  `{ "network": "fritzbox", "mac": "aa:bb:cc:dd:ee:ff", "name": "unknown-phone" }`.
+
 ### LAN requirement
 
 **knx-actions must sit on the same LAN segment (subnet / VLAN) as the phones.** ARP never crosses a router,

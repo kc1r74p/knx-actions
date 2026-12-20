@@ -19,7 +19,7 @@ import { parseTarget } from "../monitors/reachability";
 import { parseDistance } from "../feeds/aircraft";
 import { patternError } from "../operators/match";
 import { DEFS, ROOT, type KeyNode } from "./config-keys";
-import { APPLIANCE_STATES, type Action, CALL_EVENTS, type Conditions, type Config, ENTITY_TYPES, type EntityConfig, type HueAction, type ImapServerConfig, type InterfaceConfig, type ModbusFormat, type ModbusKind, type ModbusSource, type ModbusTarget, NOTIFY_PRIORITIES, type NotifyEscalation, type NotifyTargetConfig, OCPP_COMMANDS, OCPP_EVENTS, OCPP_FIELDS, OCPP_STATUSES, ONVIF_DETECTS, type OcppCommand, type OwnTracksZone, ROUTER_TYPES, type RouterConfig, type RouterType, type SayAction, type SpeakerConfig, type SpeechConfig, type Tracking, type ValueTrigger, type VariableConfig, type WeatherCondition, type WledAction, caFileError, isPollTrigger, isRate, isValueTrigger, parseDuration, parseOffset, BUILTIN_SOUNDS, SOUND_FILE_TYPES, type SoundAction } from "./config-types";
+import { APPLIANCE_STATES, type Action, CALL_EVENTS, type Conditions, type Config, ENTITY_TYPES, type EntityConfig, type HueAction, type ImapServerConfig, type InterfaceConfig, type ModbusFormat, type ModbusKind, type ModbusSource, type ModbusTarget, NOTIFY_PRIORITIES, type NotifyEscalation, type NotifyTargetConfig, OCPP_COMMANDS, OCPP_EVENTS, OCPP_FIELDS, OCPP_STATUSES, ONVIF_DETECTS, type OcppCommand, type OwnTracksZone, ROUTER_TYPES, type RouterConfig, type RouterType, type SayAction, type SpeakerConfig, type SpeechConfig, type Tracking, type ValueTrigger, type VariableConfig, type WeatherCondition, type WledAction, caFileError, isPollTrigger, isRate, isValueTrigger, parseDuration, parseOffset, BUILTIN_SOUNDS, SOUND_FILE_TYPES, type SoundAction, type TariffWindow, CLIMATE_FIELDS } from "./config-types";
 
 // Config validation: validate() (every startup error comes from here), its checkers, and unknownFields().
 // Types and helpers: config-types.ts. Re-exported by config.ts.
@@ -282,7 +282,7 @@ function checkSpeech(cfg: Config, err: (m: string) => void) {
   for (const [name, s] of Object.entries(c.speakers)) {
     const at = `speech.speakers.${name}`;
     if (!isMapping(s)) {
-      err(`${at} must be a mapping with type: sonos | mqtt | http`);
+      err(`${at} must be a mapping with type: sonos | upnp | mqtt | http`);
       continue;
     }
     const sk = s as SpeakerConfig;
@@ -291,6 +291,11 @@ function checkSpeech(cfg: Config, err: (m: string) => void) {
       if (sk.volume !== undefined && !(typeof sk.volume === "number" && sk.volume >= 0 && sk.volume <= 100)) err(`${at}: volume must be 0-100`);
       if (sk.resume !== undefined && typeof sk.resume !== "boolean") err(`${at}: resume must be true or false`);
       if (!c.baseUrl) err(`${at}: a sonos speaker fetches the audio from this server, so speech.baseUrl is needed (e.g. http://192.168.1.5:8080)`);
+    } else if (sk.type === "upnp") {
+      if (typeof sk.url !== "string" || !/^https?:\/\/[^\s/]+/.test(sk.url)) err(`${at}: upnp needs "url", the renderer's device description, like http://192.168.1.70:49152/description.xml`);
+      if (sk.volume !== undefined && !(typeof sk.volume === "number" && sk.volume >= 0 && sk.volume <= 100)) err(`${at}: volume must be 0-100`);
+      if (sk.resume !== undefined && typeof sk.resume !== "boolean") err(`${at}: resume must be true or false`);
+      if (!c.baseUrl) err(`${at}: an upnp speaker fetches the audio from this server, so speech.baseUrl is needed (e.g. http://192.168.1.5:8080)`);
     } else if (sk.type === "mqtt") {
       if (typeof sk.topic !== "string" || !sk.topic.trim()) err(`${at}: mqtt needs "topic"`);
       if (!cfg.mqtt) err(`${at}: an mqtt speaker needs the top-level "mqtt" section`);
@@ -298,7 +303,7 @@ function checkSpeech(cfg: Config, err: (m: string) => void) {
       if (typeof sk.url !== "string" || !sk.url.trim()) err(`${at}: http needs "url"`);
       if (sk.timeout !== undefined && !parseDuration(sk.timeout)) err(`${at}: timeout must be a duration like "10s"`);
       if (sk.headers !== undefined && !isMapping(sk.headers)) err(`${at}: headers must be a mapping`);
-    } else err(`${at}: type must be sonos, mqtt or http`);
+    } else err(`${at}: type must be sonos, upnp, mqtt or http`);
   }
 }
 
@@ -312,9 +317,9 @@ function checkSay(a: SayAction, cfg: Config, err: (m: string) => void) {
   else if (cfg.speech) for (const n of names) if (!speakers.includes(n)) err(`say: unknown speaker "${n}" (speech.speakers has: ${speakers.join(", ") || "none"})`);
   if (a.volume !== undefined && !isPlaceholder(a.volume) && !(typeof a.volume === "number" && a.volume >= 0 && a.volume <= 100)) err("say volume must be 0-100 (%)");
   if (a.voice !== undefined && typeof a.voice !== "string") err("say voice must be text");
-  // a sonos speaker gets audio made by the engine
-  if (cfg.speech && !cfg.speech.engine && isMapping(cfg.speech.speakers) && names.some((n) => typeof n === "string" && (cfg.speech!.speakers as Record<string, { type?: string }>)[n]?.type === "sonos"))
-    err("say on a sonos speaker needs speech.engine (Piper's HTTP server or an OpenAI-compatible one)");
+  // a sonos / upnp speaker gets audio made by the engine
+  if (cfg.speech && !cfg.speech.engine && isMapping(cfg.speech.speakers) && names.some((n) => typeof n === "string" && ["sonos", "upnp"].includes((cfg.speech!.speakers as Record<string, { type?: string }>)[n]?.type ?? "")))
+    err("say on a sonos or upnp speaker needs speech.engine (Piper's HTTP server or an OpenAI-compatible one)");
 }
 
 function checkSound(a: SoundAction, cfg: Config, err: (m: string) => void) {
@@ -325,7 +330,7 @@ function checkSound(a: SoundAction, cfg: Config, err: (m: string) => void) {
     for (const n of names) {
       const sp = (cfg.speech!.speakers as Record<string, { type?: string }>)[n];
       if (!sp) err(`sound: unknown speaker "${n}" (speech.speakers has: ${Object.keys(cfg.speech!.speakers).join(", ")})`);
-      else if (sp.type !== "sonos") err(`sound: speaker "${n}" is of type ${sp.type}: only sonos speakers play sounds`);
+      else if (sp.type !== "sonos" && sp.type !== "upnp") err(`sound: speaker "${n}" is of type ${sp.type}: only sonos and upnp speakers play sounds`);
     }
   const given = (["sound", "file", "url"] as const).filter((f) => a[f] !== undefined);
   if (given.length !== 1) err(`sound action needs exactly one of: sound (${BUILTIN_SOUNDS.join(", ")}), file, url${given.length ? ` (got ${given.join(", ")})` : ""}`);
@@ -756,6 +761,34 @@ export function validate(cfg: Config): Config {
         } else if (!own) errs.push(`${where}: needs value, above or below (what "grid OK" looks like), or measure: voltage | frequency`);
         checkMatch(c, where, (m) => errs.push(m));
       });
+  }
+
+  if (cfg.tariffs !== undefined) {
+    if (!isMapping(cfg.tariffs) || !Object.keys(cfg.tariffs).length) errs.push('tariffs must be a mapping of names to windows, like { peak: { between: ["07:00", "20:00"], days: [mon, tue, wed, thu, fri] } }');
+    else
+      for (const [name, v] of Object.entries(cfg.tariffs)) {
+        const list: unknown[] = Array.isArray(v) ? v : [v];
+        if (!list.length) errs.push(`tariffs.${name}: needs at least one window`);
+        list.forEach((w, i) => {
+          const at = `tariffs.${name}${Array.isArray(v) ? `[${i}]` : ""}`;
+          if (!isMapping(w)) return void errs.push(`${at} must be a mapping like { between: ["07:00", "20:00"], days: [mon, fri] }`);
+          for (const k of Object.keys(w)) if (!["between", "days", "months"].includes(k)) errs.push(`${at}: unknown field "${k}" (between, days, months)`);
+          const tw = w as TariffWindow;
+          if (tw.between !== undefined) {
+            if (!(Array.isArray(tw.between) && tw.between.length === 2)) errs.push(`${at}: between needs exactly two times`);
+            else
+              for (const t of tw.between) {
+                const e = checkTimeSpec(t, !!cfg.location);
+                if (e) errs.push(`${at}: between ${e}`);
+              }
+          }
+          if (tw.days !== undefined && !(Array.isArray(tw.days) && tw.days.length && tw.days.every((d) => (["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as string[]).includes(d)))) errs.push(`${at}: days must be a list of sun..sat`);
+          if (tw.months !== undefined) {
+            if (!Array.isArray(tw.months) || !tw.months.length) errs.push(`${at}: months must be a list like [dec, jan] or [nov..mar]`);
+            else for (const m of tw.months) if (!parseMonths(m)) errs.push(`${at}: months: "${m}" is not a month (jan..dec) or a range like nov..mar`);
+          }
+        });
+      }
   }
 
   if (cfg.prices !== undefined) {
@@ -1537,6 +1570,32 @@ export function validate(cfg: Config): Config {
       else cond.any.forEach((x, i) => checkIf(x, `${where} if.any[${i}]`));
     }
     if (cond.not !== undefined) checkIf(cond.not, `${where} if.not`);
+    if (cond.climate !== undefined) {
+      if (!Array.isArray(cond.climate) || !cond.climate.length) errs.push(`${where}: if.climate must be a list like [{ temperature: 2/1/1, humidity: 2/1/2, field: dewPoint, above: 14 }]`);
+      else
+        cond.climate.forEach((q, i) => {
+          const at = `${where}: if.climate[${i}]`;
+          if (!isMapping(q)) return void errs.push(`${at} must be a mapping`);
+          if (!knx) errs.push(`${at}: ${needsKnx("a climate condition")}`);
+          for (const k of ["temperature", "humidity", "surface"] as const) {
+            const ga = q[k];
+            if (ga === undefined) {
+              if (k !== "surface") errs.push(`${at}: needs "${k}", a group address`);
+              continue;
+            }
+            if (typeof ga !== "string" || !GROUP_ADDR.test(ga)) errs.push(`${at}: ${k} "${ga}" is not a group address`);
+            else if (!cfg.groupAddresses?.[ga]) errs.push(`${at}: ${ga} must be listed in groupAddresses (its DPT decodes the value)`);
+          }
+          if (q.interface && !names.has(q.interface)) errs.push(`${at}: unknown interface "${q.interface}"`);
+          const f = q.field ?? "dewPoint";
+          if (!(CLIMATE_FIELDS as readonly string[]).includes(f)) errs.push(`${at}: field must be one of: ${CLIMATE_FIELDS.join(", ")}`);
+          if (f === "moldRisk" && q.surface === undefined) errs.push(`${at}: moldRisk needs "surface", the group address of the coldest wall's temperature`);
+          if (f !== "moldRisk" && q.surface !== undefined) errs.push(`${at}: surface only works with field: moldRisk`);
+          if (f === "airing" && !cfg.weather) errs.push(`${at}: airing needs the top-level "weather" config (the outdoor air)`);
+          if (q.value === undefined && q.above === undefined && q.below === undefined) errs.push(`${at}: needs value, above or below`);
+          checkMatch(q, at, (m) => errs.push(m));
+        });
+    }
     if (cond.aggregate !== undefined) {
       if (!Array.isArray(cond.aggregate) || !cond.aggregate.length) errs.push(`${where}: if.aggregate must be a list like [{ gas: [2/1/1, 2/1/2], fn: min, below: 18 }]`);
       else cond.aggregate.forEach((a, i) => checkAggregate(a ?? ({} as AggregateSpec), `${where}: if.aggregate[${i}]`, true));
@@ -1718,8 +1777,25 @@ export function validate(cfg: Config): Config {
     if (cond.price !== undefined) {
       const c = cond.price;
       if (!cfg.prices) errs.push(`${where}: if.price needs the top-level "prices" config`);
-      if (!c || (c.below === undefined && c.above === undefined)) errs.push(`${where}: if.price needs below or above, like { below: 0.15 }`);
-      else checkMatch(c, "if.price", (m) => errs.push(`${where}: ${m}`));
+      if (!c || (c.below === undefined && c.above === undefined && c.cheapest === undefined && c.expensive === undefined))
+        errs.push(`${where}: if.price needs below, above, cheapest or expensive, like { below: 0.15 } or { cheapest: 30 }`);
+      else {
+        checkMatch(c, "if.price", (m) => errs.push(`${where}: ${m}`));
+        for (const k of ["cheapest", "expensive"] as const)
+          if (c[k] !== undefined && !(typeof c[k] === "number" && c[k]! > 0 && c[k]! <= 100)) errs.push(`${where}: if.price ${k} must be a share in % (above 0, up to 100), like 30`);
+        if (c.cheapest !== undefined && c.expensive !== undefined) errs.push(`${where}: if.price takes cheapest or expensive, not both`);
+        if (c.of !== undefined) {
+          const d = parseDuration(c.of);
+          if (c.cheapest === undefined && c.expensive === undefined) errs.push(`${where}: if.price "of" only works with cheapest/expensive`);
+          if (!(d !== null && d >= 3_600_000 && d <= 48 * 3_600_000)) errs.push(`${where}: if.price of must be a duration from 1h to 48h, like "24h"`);
+        }
+      }
+    }
+    if (cond.tariff !== undefined) {
+      const names = Array.isArray(cond.tariff) ? cond.tariff : [cond.tariff];
+      if (!cfg.tariffs) errs.push(`${where}: if.tariff needs the top-level "tariffs" config`);
+      else if (!names.length || !names.every((n) => typeof n === "string")) errs.push(`${where}: if.tariff must be a tariff name or a list of them`);
+      else for (const n of names) if (!isMapping(cfg.tariffs) || !(n in cfg.tariffs)) errs.push(`${where}: if.tariff: unknown tariff "${n}" (tariffs has: ${Object.keys(cfg.tariffs).join(", ") || "none"})`);
     }
     if (cond.weather !== undefined) checkValueList(cond.weather, "weather", cfg, where, errs);
     if (cond.grid !== undefined) {
@@ -2000,6 +2076,14 @@ export function validate(cfg: Config): Config {
         if (w[k] !== undefined && !checkNumbers(w[k])) errs.push(`${where}: call ${k} must be a phone number or a list of them, quoted ("0301234567", "0171*" for a prefix, "anonymous")`);
       if (w.answered !== undefined && typeof w.answered !== "boolean") errs.push(`${where}: call answered must be true or false`);
       if (w.answered !== undefined && (w.event ?? "ring") !== "disconnect") errs.push(`${where}: call answered only works with event: disconnect`);
+    }
+    if (r.when?.type === "network") {
+      const w = r.when;
+      const routers = cfg.presence?.routers;
+      if (!isMapping(routers) || !Object.keys(routers).length) errs.push(`${where}: network trigger needs routers in presence.routers`);
+      else if (w.router !== undefined && !(w.router in routers)) errs.push(`${where}: unknown router "${w.router}" (presence.routers has: ${Object.keys(routers).join(", ")})`);
+      if (w.event !== undefined && w.event !== "new") errs.push(`${where}: network event must be new`);
+      if (w.ignore !== undefined && !(Array.isArray(w.ignore) && w.ignore.every((m) => typeof m === "string" && /^[0-9a-f]{2}([:-]?[0-9a-f]{2}){2,5}$/i.test(m.trim())))) errs.push(`${where}: network ignore must be a list of MAC addresses or their first bytes, like ["a4:cf:12", "b8:27:eb:11:22:33"]`);
     }
     if (r.when?.type === "anomaly") {
       const w = r.when;

@@ -20,6 +20,7 @@ export function describeEvent(ev?: object): string {
   if ("kind" in e) {
     const { kind, ...rest } = e;
     if (kind === "call") return `${kind} ${short({ ...rest, caller: maskNumber(rest.caller ?? ""), callee: maskNumber(rest.callee ?? "") })}`; // /trace is open
+    if (kind === "network") return `${kind} ${short({ ...rest, mac: String(rest.mac ?? "").replace(/(:[0-9a-f]{2}){3}$/, ":xx:xx:xx") })}`; // /trace is open: no full MACs
     return `${kind} ${short(rest)}`;
   }
   if ("ga" in e) return `telegram ${e.ga} ${e.event} ${short(e.value)} from ${e.src}`;

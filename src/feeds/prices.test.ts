@@ -185,6 +185,6 @@ describe("validation", () => {
     expect(() => validate(base(p, [rule({ type: "price", cheapest: "5m" })]))).toThrow(/15m to 24h/);
     expect(() => validate(base(p, [rule({ type: "price", below: 1, within: ["1:00", "2:00"] })]))).toThrow(/within only works/);
     expect(() => validate(base(p, [rule({ type: "price", cheapest: "1h", event: "middle" })]))).toThrow(/start or end/);
-    expect(() => validate(base(p, [rule({ type: "schedule", at: "10:00" }, { price: {} })]))).toThrow(/if.price needs below or above/);
+    expect(() => validate(base(p, [rule({ type: "schedule", at: "10:00" }, { price: {} })]))).toThrow(/if.price needs below, above, cheapest or expensive/);
   });
 });

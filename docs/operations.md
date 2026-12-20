@@ -134,6 +134,7 @@ claude mcp add --transport http knx http://knx-actions.local:8080/mcp --header "
 | `list_rules` | Every rule's name, trigger, when it last fired, cooldown left, runs in progress |
 | `get_rule` | One rule as written in the config, plus its [trace](#dry-run-and-trace): why it fired or didn't |
 | `recent` | The trace of all rules in time order (default: the last 60 minutes) |
+| `lint` | Advice about the running config: identical rules, rules that write one address differently on the same event, rules that start each other (ping-pong), unused group addresses; plus, since the start, enabled rules that never fired and listed addresses never seen on the bus (in memory: meaningful after some days of uptime) |
 | `validate_rule` | Checks draft rule YAML against the running config. A draft with an existing name replaces that rule. Nothing is saved |
 | `simulate` | [Simulate](#dry-run-and-trace) an event on a dry-run copy, optionally with draft rules (`rules_yaml`) |
 
@@ -504,7 +505,7 @@ MIT, see [LICENSE](../LICENSE).
 bun test         # rule engine tests (no KNX needed)
 bun run typecheck
 bun run licenses # all production deps (server + cli/) must be permissively licensed (MIT-compatible)
-bun run check    # validate config/config.yaml without starting
+bun run check    # validate config/config.yaml without starting; also prints advice (rules that fight, ping-pong loops, unused addresses)
 bun run config-keys   # after changing a config type in src/core/config.ts (the test fails until you do)
 cd cli && bun test && bun run typecheck   # the .knxproj importer
 ```

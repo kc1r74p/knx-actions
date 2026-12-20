@@ -129,11 +129,50 @@ Heavy loads still follow [Safety with heavy loads](recipes.md#safety-with-heavy-
   aren't all known yet (a window that starts before 13:00 the day before), it's picked among the known ones.
 - **`below` / `above`**: fires when a price slot starts that enters the range (`end`: that leaves it).
 - **`if.price: { below: 0.10 }`**: the current slot's price, in any rule. Unknown prices never match.
+- **`if.price: { cheapest: 30 }`**: the current price is among the cheapest 30 % of the next 24 hours (time-weighted, so
+  hourly and quarter-hour slots mix). `expensive: 20` is the dearest 20 %. `of: "12h"` changes the look-ahead (`1h` to
+  `48h`, default `24h`). It follows the day, not an absolute number: on a cheap day "cheap" still means something, on an
+  expensive one nothing runs at a price you'd never pay. Combine with `below` to add a ceiling. Unknown while prices
+  are known for less than half of the look-ahead (late in the evening, before tomorrow's prices arrive), and then it never
+  matches, also not inside `not`.
+
+  ```yaml
+  - name: Charge the boiler in the cheap part of the day, but never above 25 ct
+    when: { type: schedule, every: 15m }
+    if: { price: { cheapest: 30, below: 0.25 }, state: [{ ga: 5/1/1, below: 55 }] }   # boiler below 55 °C
+    then:
+      - { action: write, ga: 5/1/2, value: true }
+  ```
 - Placeholders: `{{price}}` (the slot's price or the block's average), `{{start}}`, `{{end}}` (ISO times), `{{event}}`.
 - Checked once a minute like schedules, so a block that started and ended while the service was down is missed.
 - Prices are fetched at start and every `every` (`1h`, at least `5m`), retried after 5 minutes on errors.
   `/status` shows the current price and how far ahead prices are known (`prices`), and the picked block per
   rule (`tracking.priceBlock`).
+
+### Fixed tariff windows
+
+A grid fee with time slots (peak / off-peak, a "module 3" tariff, a night rate) is not a price feed: the times are fixed.
+Name them once in the top-level `tariffs` and ask for them with `if.tariff`. No `prices` needed.
+
+```yaml
+tariffs:
+  peak:  { between: ["07:00", "20:00"], days: [mon, tue, wed, thu, fri] }
+  night:                                                       # a list: any window counts
+    - { between: ["22:00", "06:00"] }                          # wraps midnight
+    - { days: [sat, sun] }                                     # no `between`: the whole day
+
+rules:
+  - name: Heat the boiler off-peak
+    when: { type: schedule, every: 30m }
+    if: { not: { tariff: peak } }
+    then:
+      - { action: write, ga: 5/1/2, value: true }
+```
+
+- A window takes `between` (two times; `sunrise`/`sunset` work with `location`; wraps midnight), `days` and `months`
+  (`["nov..mar"]`). All it names must hold. Without `between` it is the whole day.
+- A night window belongs to the day it **starts** on: `{ between: ["22:00", "06:00"], days: [fri] }` runs until Saturday morning.
+- `if.tariff: peak` or a list `[peak, night]` (any of them). Combine with `not` for "off-peak". An unknown name is a config error.
 
 ## Renewable share (green hours)
 

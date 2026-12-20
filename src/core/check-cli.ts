@@ -16,6 +16,7 @@ if (!(await file.exists())) {
 const res = checkConfig(await file.text(), path, process.env, { allowMissingEnv });
 for (const line of res.summary ?? []) console.log(`  ${line}`);
 if (res.missingEnv.length && allowMissingEnv) console.log(`  not set (ignored): ${res.missingEnv.join(", ")}`);
+for (const w of res.warnings ?? []) console.log(`  ${w}`);
 if (res.ok) console.log(`${path}: OK`);
 else {
   console.error(`${path}: ${res.errors.length} problem(s)`);

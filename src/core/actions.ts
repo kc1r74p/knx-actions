@@ -41,6 +41,8 @@ export interface ActionContext {
   grid?(): "up" | "unstable" | "down" | undefined;
   /** Known electricity price slots (for price triggers and if.price); undefined without `prices`. */
   prices?(): PriceSlot[] | undefined;
+  /** Is the named tariff window on at `now` (if.tariff); undefined for a name that isn't configured. */
+  tariff?(name: string, now: Date): boolean | undefined;
   /** Latest weather value (for if.weather); undefined when unknown. */
   weather?(field: string): number | undefined;
   /** Renewable share slots (renewable triggers, if.renewable); undefined without `renewables`. */

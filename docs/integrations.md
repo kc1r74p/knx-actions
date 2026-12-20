@@ -466,6 +466,7 @@ rules:
 | `type` | What happens | Needs |
 | --- | --- | --- |
 | `sonos` | The text becomes audio (the engine), this server serves it at `/tts/<random id>.wav`, and the speaker is told to play that URL over UPnP (port 1400). Afterwards the old volume comes back and a queue or radio station that was playing resumes where it was. Also plays [sounds](#sounds-the-sound-action). | `speech.baseUrl`; the speaker's IP; for `say`: `speech.engine` |
+| `upnp` | Any other UPnP/DLNA media renderer (Denon/Marantz HEOS and many AV receivers, Kodi, Yamaha MusicCast, smart TVs, ...) with the same flow as `sonos`: `url` is the renderer's **device description** (e.g. `http://192.168.1.70:49152/description.xml`; the control URLs are read from it once). Volume and the previous source come back afterwards. Plays [sounds](#sounds-the-sound-action) too. A renderer that can't be reached or has no `AVTransport` service says so in the error. | `speech.baseUrl`; `url`; for `say`: `speech.engine` |
 | `mqtt` | Publishes the text to `topic`. `payload` defaults to the text; set an object to send JSON. Placeholders: `{{text}}`, `{{volume}}`, `{{speaker}}`. `retain` optional. | the top-level `mqtt` |
 | `http` | Sends the text to `url` (`method` POST, `headers`, `body` default `{ "text": "..." }`, `timeout` `10s`); same placeholders. Fits Home Assistant `tts.speak`, node-sonos-http-api (`/sayall/{{text}}`), anything with a REST call. | nothing else |
 
@@ -490,9 +491,15 @@ rules:
   its source would take it out of the group. Use the group's coordinator (the speaker the group was started from).
 - Metrics: `knx_actions_speeches_total{speaker,result}`, `knx_actions_speech_synth_total{result}` (a repeated text is `cached`).
 
+- **UPnP renderers:** find the description URL in your router's device list, the renderer's web UI, or with a UPnP browser
+  (it is the `LOCATION` of the device). The renderer must be able to fetch `speech.baseUrl`. Not every renderer restores what it
+  played: a radio stream it can't resume stays stopped (set `resume: false` to leave it alone). Tested against a fake renderer, not
+  on every brand: please report what yours answers. Snapcast, AirPlay and Chromecast aren't supported (they can't be told to play a URL
+  without extra software on their side).
+
 ### Sounds: the `sound` action
 
-A chime before an announcement, a doorbell, an alarm: the `sound` action plays a sound on **Sonos** speakers, with the same
+A chime before an announcement, a doorbell, an alarm: the `sound` action plays a sound on **Sonos** and **UPnP** speakers, with the same
 volume handling and "music comes back afterwards" as `say`. It needs no TTS engine, only a sonos speaker and `speech.baseUrl`.
 
 ```yaml
@@ -517,7 +524,7 @@ Exactly one of:
 | `file` | your own file: an absolute path to an `mp3`, `wav`, `flac`, `ogg`, `m4a` or `aac` file, up to 10 MB. This server serves it to the speaker, like the speech audio. In Docker the folder must be mounted: `./config:/config` is, so `/config/sounds/doorbell.mp3` works. **No placeholders in the path:** an incoming message must never pick which file is read |
 | `url` | an `http(s)` URL the speaker fetches itself (a clip on your NAS). The speaker plays it to its end (at most 2 minutes), so no live radio streams |
 
-Also `speaker` (a sonos speaker or a list) and `volume` (0-100; default the speaker's own). Only `sonos` speakers play sounds: MQTT and
+Also `speaker` (a sonos speaker or a list) and `volume` (0-100; default the speaker's own). Only `sonos` and `upnp` speakers play sounds: MQTT and
 HTTP speakers get text, so use `say` or an `mqtt` / `webhook` action for them.
 
 - **One after another:** sounds and announcements to one speaker queue in order (a `sound` then a `say` is "chime, then the words").

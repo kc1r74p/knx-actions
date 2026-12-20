@@ -77,6 +77,7 @@ function trigger(n: Names, w: unknown, at: string) {
 function conditions(n: Names, c: unknown, at: string) {
   if (!isObj(c)) return;
   for (const k of ["state", "seen", "history", "anomaly"] as const) if (Array.isArray(c[k])) (c[k] as unknown[]).forEach((x, i) => n.field(x, "ga", `${at}.${k}[${i}]`));
+  if (Array.isArray(c.climate)) c.climate.forEach((x, i) => (["temperature", "humidity", "surface"] as const).forEach((k) => n.field(x, k, `${at}.climate[${i}]`)));
   if (Array.isArray(c.aggregate)) c.aggregate.forEach((x, i) => n.list(x, "gas", `${at}.aggregate[${i}]`));
   if (Array.isArray(c.any)) c.any.forEach((b, i) => conditions(n, b, `${at}.any[${i}]`));
   conditions(n, c.not, `${at}.not`);
