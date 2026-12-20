@@ -10,6 +10,7 @@
 - [Anomalies and leaks](#anomalies-and-leaks)
 - [Room climate (dew point, mold, airing)](#room-climate-dew-point-mold-airing)
 - [Derived values (virtual sensors)](#derived-values-virtual-sensors)
+- [Compare two values](#compare-two-values)
 
 ## Conditions on bus state
 
@@ -309,10 +310,23 @@ rules:
 | --- | --- |
 | source | One of `ga`, `weather`, `space`, `ups` + `field`, `water` (+ `field`), `stock` (+ `field`), `poll` (a rule name), as in `record`. It must be recorded. |
 | `window` | The statistic over that span, like `24h`. Without: the value at that time. |
-| `stat` | `avg` (default; time-weighted: each value holds until the next), `mean` (plain average of the values), `min`, `max`, `sum`, `count`, `first`, `last`, `delta` (last - first, e.g. a meter's consumption). |
+| `stat` | `avg` (default; time-weighted: each value holds until the next), `mean` (plain average of the values), `min`, `max`, `sum`, `count`, `first`, `last`, `delta` (last - first, e.g. a meter's consumption), `slope` (the trend: a straight line through the samples, in units **per hour**; see below). |
 | `ago` | Shift back: the window ends (or the value is taken) that long ago, e.g. `ago: 24h` = same time yesterday. |
 | `change` | With `ago`: compare now with `ago` earlier (now minus then); with a `window`, the statistic of both windows. |
 | `above` / `below` | The comparison. Nothing recorded (yet) = unknown: doesn't hold. |
+
+**Trends with `stat: slope`.** The average says where a value is, the slope says where it is going: air pressure falling 1 hPa an hour, a room heating up 3 K an hour, a battery draining faster than usual.
+It is a least-squares line through the recorded samples of the `window` (the value that held at the start counts as a sample), in the value's unit per hour: negative is falling.
+It needs at least two samples with time between them, otherwise it is unknown (and doesn't hold, also not inside `not`). A value recorded only on change (a GA that sends when it changes) is fine; a longer window smooths noise.
+
+```yaml
+- name: Air pressure falling fast
+  when: { type: schedule, every: 30m }
+  if: { history: [{ ga: Air pressure, window: 3h, stat: slope, below: -1 }] }     # more than 1 hPa an hour down
+  cooldown: 6h
+  then:
+    - { action: notify, to: phone, message: "Pressure is falling: a storm may be coming" }
+```
 
 - Saved to `history.db` next to `STATE_PATH` (in the image `/data/history.db`), or `HISTORY_PATH`. Mount `/data`
   as a volume, like for the [variables](#house-mode-variables). With `STATE_PATH=""` the history stays in memory.
@@ -489,3 +503,30 @@ rules:
   Also `increase`, `since`, `rise`, `drop`. `{{value}}` is the number. `history.record: [{ poll: <rule> }]` records it, and `anomaly` can learn from that.
 - **Condition:** `if.derived: [{ name, above | below | value }]`. `/status` shows the derived values known now (`derived`).
 - Values that depend on a GA are only as fresh as the bus: a sensor that sends every 10 minutes gives a COP that is up to 10 minutes old.
+
+## Compare two values
+
+`if.state` compares a value with a number. To compare two **live** values (inside against outside, a room against its setpoint, the PV against the house) you need their difference or
+ratio. `if.compare` is a formula (the same as for [derived values](#derived-values-virtual-sensors)) over named inputs, compared on the spot, with no entry in `derived`:
+
+```yaml
+- name: Airing helps - the outside is cooler than the living room by 3 K
+  when: { type: schedule, every: 30m }
+  if:
+    compare:
+      - expr: "inside - outside"
+        inputs: { inside: Living room temperature, outside: { weather: temperature } }
+        above: 3
+  then:
+    - { action: log, message: "open the windows" }
+
+- name: PV exceeds the house by 500 W
+  when: { type: schedule, every: 5m }
+  if: { compare: [{ expr: "pv - house", inputs: { pv: PV power, house: House power }, above: 500 }] }
+  then:
+    - { action: write, ga: 7/3/1, value: true }
+```
+
+- Fields: `expr`, `inputs`, `round` (digits, default 6) like a derived value, plus `value` / `above` / `below`. Inputs are a group address (address or name), `{ ga, interface }`, `{ weather: field }`, `{ variable: name }` or `{ derived: name }`.
+- An input without a value (or a result that isn't a number, like a division by zero) is unknown, and an unknown value never matches, also not inside `not`.
+- For a comparison you want to use in several rules, or as a trigger, give it a name in [`derived`](#derived-values-virtual-sensors) instead.

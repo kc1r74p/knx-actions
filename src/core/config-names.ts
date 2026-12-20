@@ -77,22 +77,24 @@ function trigger(n: Names, w: unknown, at: string) {
 function conditions(n: Names, c: unknown, at: string) {
   if (!isObj(c)) return;
   for (const k of ["state", "seen", "history", "anomaly"] as const) if (Array.isArray(c[k])) (c[k] as unknown[]).forEach((x, i) => n.field(x, "ga", `${at}.${k}[${i}]`));
+  if (Array.isArray(c.compare)) c.compare.forEach((x, i) => isObj(x) && isObj(x.inputs) && inputs(n, x.inputs, `${at}.compare[${i}].inputs`));
   if (Array.isArray(c.climate)) c.climate.forEach((x, i) => (["temperature", "humidity", "surface"] as const).forEach((k) => n.field(x, k, `${at}.climate[${i}]`)));
   if (Array.isArray(c.aggregate)) c.aggregate.forEach((x, i) => n.list(x, "gas", `${at}.aggregate[${i}]`));
   if (Array.isArray(c.any)) c.any.forEach((b, i) => conditions(n, b, `${at}.any[${i}]`));
   conditions(n, c.not, `${at}.not`);
 }
 
-/** Inputs of the derived values: a group address as a plain string or { ga }. */
+/** The inputs of a formula (derived value or if.compare): a group address as a plain string or { ga }. */
+function inputs(n: Names, inp: Record<string, unknown>, at: string) {
+  for (const [k, i] of Object.entries(inp)) {
+    if (typeof i === "string") n.field(inp, k, at);
+    else if (isObj(i)) n.field(i, "ga", `${at}.${k}`);
+  }
+}
+
 function derived(n: Names, d: unknown, at: string) {
   if (!isObj(d)) return;
-  for (const [name, def] of Object.entries(d)) {
-    if (!isObj(def) || !isObj(def.inputs)) continue;
-    for (const [k, i] of Object.entries(def.inputs)) {
-      if (typeof i === "string") n.field(def.inputs, k, `${at}.${name}.inputs`);
-      else if (isObj(i)) n.field(i, "ga", `${at}.${name}.inputs.${k}`);
-    }
-  }
+  for (const [name, def] of Object.entries(d)) if (isObj(def) && isObj(def.inputs)) inputs(n, def.inputs, `${at}.${name}.inputs`);
 }
 
 /** Actions: write / read, the verify status address, and the actions nested in then, onFail and ack.escalate. */

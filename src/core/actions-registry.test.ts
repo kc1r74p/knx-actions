@@ -16,7 +16,7 @@ describe("the action registry", () => {
   });
 
   test("the types are what the config knows", () => {
-    expect([...ACTION_TYPES].sort()).toEqual(["ack", "delay", "email", "escalate", "fade", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "serviced", "set", "sound", "webhook", "wled", "wol", "write"]);
+    expect([...ACTION_TYPES].sort()).toEqual(["ack", "call", "delay", "email", "escalate", "fade", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "serviced", "set", "sound", "webhook", "wled", "wol", "write"]);
   });
 
   // an action that changes something has a one-line description; log, read, delay and repeat have none and run even in a dry run
@@ -51,7 +51,7 @@ describe("the action registry", () => {
   });
 
   test("every action type is covered above, or is one of those four", () => {
-    const covered = new Set([...changing.map(([a]) => a.action), "log", "read", "delay", "repeat"]);
+    const covered = new Set([...changing.map(([a]) => a.action), "log", "read", "delay", "repeat", "call"]);
     expect(ACTION_TYPES.filter((t) => !covered.has(t))).toEqual([]);
   });
 });

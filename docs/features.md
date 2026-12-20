@@ -26,6 +26,15 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [Pause and resume rules](actions.md#pause-and-resume-rules): `rule` action, switch rules off and on while running (vacation, a button)
 - [Repeat](actions.md#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
 - [Fade](actions.md#fade-dimming-ramps): `fade` action, a slow ramp: wake-up light, goodnight dim-out
+- [Escalation ladder](actions.md#escalation-ladder): `escalate` action, steps at growing delays (a chime, a spoken warning, a push, a mail) that end by themselves when the door closes
+- [Scripts](actions.md#scripts-named-lists-of-actions): `scripts` and the `call` action, one alarm sequence for many rules, with parameters
+- [Changes from a value](triggers.md#changes-from-a-value-from): `from` on `telegram`, `mqtt` and `variable` triggers (open to closed, away to home), not every repeat
+- [Derived values](conditions.md#derived-values-virtual-sensors): `derived` formulas over addresses, weather, variables (net power, COP, delta-T), a `derived` trigger and `if.derived`
+- [Compare two values](conditions.md#compare-two-values): `if.compare`, inside against outside, PV against house, with a margin
+- [Room climate](conditions.md#room-climate-dew-point-mold-airing): `if.climate`, dew point, mold risk at a cold wall, does airing help
+- [Price rank and tariffs](feeds.md#electricity-prices): `if.price: { cheapest: 30 }` (cheapest 30 % of the next 24 h), [fixed tariff windows](feeds.md#fixed-tariff-windows) (`tariffs`, `if.tariff`)
+- [Trends](conditions.md#history-recorded-values): `stat: slope` in `if.history`, pressure falling an hour, a room heating up fast
+- [Rule safety](operations.md#rule-safety-circuit-breaker-and-persisted-state): `maxFires` circuit breaker per rule, `persist` (cooldowns and last runs survive a restart)
 
 **Triggers and conditions from the outside world**
 
@@ -57,6 +66,11 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [Incoming webhooks](integrations.md#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
 - [Push messages and acknowledgment](integrations.md#push-messages-and-acknowledgment): `notify` to ntfy, Pushover, Telegram, Gotify;
   escalate when nobody acknowledges; quiet hours hold messages until morning
+- [Camera snapshots](integrations.md#camera-snapshots): `attach` a camera picture (Frigate, an IP camera) to a push or an email
+- [Speech](integrations.md#speech-text-to-speech): `say` and `sound` on Sonos and any [UPnP/DLNA renderer](integrations.md#the-speakers), local Piper voices
+- [SNMP](integrations.md#snmp): printers, switches, NAS and UPS cards as triggers, with [how to find the OID](integrations.md#finding-the-oid)
+- [New devices on the network](monitors.md#new-devices-on-the-network): a stranger on the Wi-Fi, from the routers presence already polls
+- [Backup](operations.md#backup): an encrypted daily backup of config and state to S3, SFTP, WebDAV, ... with a sidecar
 - [ONVIF events](integrations.md#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
   [door intercoms and cameras](recipes.md#recipes-door-intercoms-and-cameras) (Reolink, Akuvox, ...)
 - [OCPP wallboxes](integrations.md#ocpp-wallboxes): wallboxes connect to knx-actions (OCPP 1.6J): plug, status, sessions, meter values; start, stop, current limit
@@ -75,6 +89,8 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [Shelly, Zigbee2MQTT, Tasmota](recipes.md#recipes-shelly-zigbee2mqtt-tasmota)
 - [Push and chat messages](recipes.md#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp (ntfy, Pushover, Telegram, Gotify also via [notify](integrations.md#push-messages-and-acknowledgment))
 - [Sonos](recipes.md#recipes-sonos): volume, play and pause over the local network (announcements: the [`say` action](integrations.md#speech-text-to-speech))
+- [Media players](recipes.md#recipes-media-players-plex-jellyfin-spotify): Plex, Jellyfin, Spotify Connect as triggers, [WLED audio reactive](recipes.md#lights-that-dance-to-the-music-wled-audio-reactive)
+- [Starlink](recipes.md#recipes-starlink): the dish through MQTT: LTE failover, obstruction, latency, dish or power cut
 - [Air conditioning](recipes.md#recipes-air-conditioning): KNX/Modbus gateways, Tasmota IR dongle, compressor safety
 - [Floor heating](recipes.md#recipes-floor-heating): thermostats and heating actuator: away, window, summer lockout, frost, PV and cheap hours
 - [Voice assistants](recipes.md#recipes-voice-assistants-alexa-google-home-apple): Alexa, Google Home and Apple: lights as devices through Home Assistant (`entities`), Siri Shortcuts, fauxmo

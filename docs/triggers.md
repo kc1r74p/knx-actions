@@ -3,6 +3,7 @@
 - [Times](#times)
 - [Sun position (shading)](#sun-position-shading)
 - [Circadian light](#circadian-light)
+- [Changes from a value (from)](#changes-from-a-value-from)
 - [Energy counters and durations](#energy-counters-and-durations)
 - [Watchdogs and sequences](#watchdogs-and-sequences)
 
@@ -159,6 +160,33 @@ rules:
   given sun height. In polar night it stays at `minKelvin`; in polar day (the sun never sets) the lowest
   midnight sun counts as night, but brightness stays at the maximum: use `sleep` for dim nights.
 - `/status` shows the current values (`circadian`). Check a rule with [dry run or simulate](operations.md#dry-run-and-trace).
+
+## Changes from a value (from)
+
+A `telegram` trigger with `value: false` fires on every `false` the bus sends, also on the repeats of a device that sends its state cyclically. `from` makes it
+a **change**: fire only when the value goes from A to B.
+
+```yaml
+- name: Roof window closed (it was open)
+  when: { type: telegram, ga: 2/3/1, from: true, value: false }      # open -> closed
+
+- name: Away -> home
+  when: { type: variable, name: mode, from: away, value: home }      # not sleep -> home
+
+- name: Z2M door contact opened
+  when: { type: mqtt, topic: zigbee2mqtt/front_door, path: contact, from: true, value: false }
+
+- name: Blinds left the fully closed position
+  when: { type: telegram, ga: 3/1/1, from: 100 }                     # no value: any change away from 100
+```
+
+- `from` is an exact match of the **previous value this rule saw** for that address (or MQTT topic and path); `value` / `above` / `below` is the new one.
+  Without them any change away from `from` fires.
+- **The first value after a start is only the baseline** (nothing is known before it), so a restart never fires a "change". A repeat of the same value is no change.
+  The previous value is what the trigger itself saw: with the default `event: write` that is the writes (not the answers to reads), and it is kept across config reloads of an unchanged rule.
+- Works on `telegram` (one `ga`, not `gas` or `group`), `mqtt` (a topic without wildcards) and `variable` (the previous value comes with the change). It can't be combined with `for`,
+  `increase`, `rise` or `drop`, and `from` and `value` can't be equal. For the other sources `rise` / `drop` ("2 degrees within 5 minutes") and `for` cover what a change means there.
+- `/trace` says `baseline`, `no change: still ...` or `no match: changed from 50, not from 100`, so you can see why it did not fire.
 
 ## Energy counters and durations
 

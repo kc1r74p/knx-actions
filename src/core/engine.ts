@@ -136,6 +136,8 @@ export class RuleEngine {
   private running = new Map<string, Set<AbortController>>();
   /** rule name -> for/increase state */
   private tracks = new Map<string, Track>();
+  /** `from` triggers: the last value this rule saw per source (rule + address / topic), to know what a value changed from */
+  private lastValue = new Map<string, unknown>();
   private priceRuns = new Map<string, PriceRun>();
   private weatherStates = new Map<string, PollState>();
   /** ocpp meter rules with a field: edge state per rule and connector ("rule#1") */
@@ -204,6 +206,7 @@ export class RuleEngine {
         price: () => slotAt(this.ctx.prices?.() ?? [], now.getTime())?.price,
         priceSlots: () => this.ctx.prices?.(),
         derived: (n) => this.ctx.derived?.(n),
+        compute: (d) => this.ctx.compute?.(d),
         tariff: (n) => this.ctx.tariff?.(n, now),
         weather: (f) => this.ctx.weather?.(f),
         reachable: (m) => this.ctx.reachable?.(m),
@@ -253,6 +256,7 @@ export class RuleEngine {
       if (ran) this.scheduledOn.set(r.name, ran);
       const until = old.lockedUntil.get(r.name);
       if (until) this.lockedUntil.set(r.name, until);
+      for (const [k, v] of old.lastValue) if (k.startsWith(`${r.name}\0`)) this.lastValue.set(k, v);
       const ft = old.fireTimes.get(r.name);
       if (ft) this.fireTimes.set(r.name, [...ft]);
       const tr = old.trippedAt.get(r.name);
@@ -341,6 +345,25 @@ export class RuleEngine {
    */
   private step(r: Rule, v: unknown, ev: TriggerEvent, now = Date.now()): TriggerEvent | null {
     const w = r.when as ValueTrigger;
+    if ("from" in w && w.from !== undefined) {
+      // from: fire only on a change away from that value: the first value of a source is the baseline, a repeat is no change
+      const key = `${r.name}\0${"ga" in ev ? `${ev.interface}/${ev.ga}` : (ev as { topic?: string }).topic}`;
+      const had = this.lastValue.has(key);
+      const prev = this.lastValue.get(key);
+      this.lastValue.set(key, v);
+      if (!had) {
+        this.note(r, `baseline ${j(v)} (from ${j(w.from)}: waiting for a change)`, ev);
+        return null;
+      }
+      if (Bun.deepEquals(prev, v)) {
+        this.note(r, `no change: still ${j(v)}`, ev);
+        return null;
+      }
+      if (!Bun.deepEquals(prev, w.from)) {
+        this.note(r, `no match: changed from ${j(prev)}, not from ${j(w.from)}`, ev);
+        return null;
+      }
+    }
     if (w.increase !== undefined) return this.count(r, w.increase, v, ev);
     if (isRate(w)) return this.rate(r, w, v, ev, now);
     if (w.for === undefined) {
@@ -1198,6 +1221,10 @@ export class RuleEngine {
     const ev: VariableEvent = { kind: "variable", name, value, ...(previous !== undefined && { previous }) };
     for (const r of this.active()) {
       if (r.when.type !== "variable" || r.when.name !== name) continue;
+      if (r.when.from !== undefined && r.when.from !== previous) {
+        this.note(r, `no match: changed from ${j(previous)}, not from ${j(r.when.from)}`, ev);
+        continue;
+      }
       if (r.when.value !== undefined && r.when.value !== value) continue;
       if (this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }

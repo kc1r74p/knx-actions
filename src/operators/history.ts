@@ -1,7 +1,7 @@
 // Pure history logic: series keys, statistics over stored rows, and the value an if.history condition compares.
 // The store (SQLite) lives in core/history.ts; this file does no IO.
 
-export const HISTORY_STATS = ["avg", "mean", "min", "max", "sum", "count", "first", "last", "delta"] as const;
+export const HISTORY_STATS = ["avg", "mean", "min", "max", "sum", "count", "first", "last", "delta", "slope"] as const;
 export type HistoryStat = (typeof HISTORY_STATS)[number];
 
 /** Where a recorded value comes from (history.record entries, if.history): exactly one of ga ... poll. */
@@ -147,11 +147,37 @@ export function summarize(rows: HistoryRow[], from: number, to: number, before?:
   };
 }
 
+/**
+ * The trend of a value: the slope of a straight line fitted through the samples (least squares), in units per hour. The
+ * value that held at the start of the window is the first point. Undefined with fewer than two points or no time between them.
+ */
+export function slopePerHour(rows: HistoryRow[], start?: { t: number; v: number }): number | undefined {
+  const pts = [...(start ? [{ t: start.t, v: start.v }] : []), ...rows.map((r) => ({ t: r.t, v: r.v }))];
+  if (pts.length < 2) return undefined;
+  const t0 = pts[0]!.t;
+  const x = pts.map((p) => (p.t - t0) / 3_600_000);
+  const n = pts.length;
+  const mx = x.reduce((a, b) => a + b, 0) / n;
+  const my = pts.reduce((a, p) => a + p.v, 0) / n;
+  let sxx = 0;
+  let sxy = 0;
+  for (let i = 0; i < n; i++) {
+    sxx += (x[i]! - mx) ** 2;
+    sxy += (x[i]! - mx) * (pts[i]!.v - my);
+  }
+  return sxx > 0 ? round(sxy / sxx) : undefined;
+}
+
 /** A condition's value at `end`: the statistic of the window ending then, or the value at that time. */
 function valueEnding(h: HistoryReader, key: string, c: HistoryCondition, end: number, parse: (d: string) => number | null): number | undefined {
   if (!c.window) return h.valueAt(key, end);
-  const s = h.stats(key, end - parse(c.window)!, end);
-  return s?.[c.stat ?? "avg"];
+  const from = end - parse(c.window)!;
+  if (c.stat === "slope") {
+    const v = h.valueAt(key, from);
+    return slopePerHour(h.points(key, from, end), v === undefined ? undefined : { t: from, v });
+  }
+  const s = h.stats(key, from, end);
+  return s?.[(c.stat ?? "avg") as Exclude<typeof c.stat, "slope" | undefined>];
 }
 
 /**

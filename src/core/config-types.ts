@@ -92,6 +92,7 @@ export interface TelegramTrigger extends Tracking {
   gas?: string[]; // any of these group addresses (not with ga, increase, for, since, rise, drop)
   group?: string; // a name in top-level groups: becomes gas
   event?: TelegramEvent | TelegramEvent[]; // default: write
+  from?: unknown; // the value before this one: fires only on a change from it (exact match; not with for/increase/rise/drop)
   value?: unknown; // exact match (deep for objects)
   above?: number;
   below?: number;
@@ -110,6 +111,7 @@ export interface MqttTrigger extends Tracking {
   topic: string; // filter, + and # wildcards allowed
   /** Match one field of a JSON payload instead of the whole payload, e.g. "action" or "state.temperature". */
   path?: string;
+  from?: unknown; // the value before this one (of this topic and path): fires only on a change from it
   value?: unknown;
   above?: number;
   below?: number;
@@ -169,6 +171,13 @@ export interface DerivedTrigger extends Tracking {
   type: "derived";
   derived: string; // a name in `derived`
   every: string; // how often it is computed, at least 1s
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
+/** if.compare entry: a formula over live values, compared right here (no name in `derived` needed): two sensors against each other, a margin. */
+export interface CompareCondition extends DerivedConfig {
   value?: unknown;
   above?: number;
   below?: number;
@@ -445,6 +454,7 @@ export interface WaterCondition {
 export interface VariableTrigger {
   type: "variable";
   name: string;
+  from?: string | number | boolean; // the value before: fires only on a change from it
   value?: string | number | boolean;
 }
 
@@ -671,6 +681,7 @@ export interface Conditions {
   seen?: SeenCondition[]; // each: a telegram / MQTT message (with that value) came within `within`
   climate?: ClimateCondition[]; // dew point, absolute humidity, mold risk, airing, from temperature and humidity addresses
   derived?: DerivedCondition[]; // a value of the top-level `derived` section
+  compare?: CompareCondition[]; // a formula over live values compared on the spot: { expr: "inside - outside", inputs: {...}, above: 1 }
   history?: HistoryCondition[]; // recorded values (top-level history): { ga: 1/2/3, window: 24h, stat: avg, above: 21 }
   anomaly?: AnomalySpec[]; // each: that recorded value is unusual now, like the anomaly trigger (without for)
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
@@ -783,6 +794,12 @@ export interface EscalateStep {
   then: Action[];
 }
 
+/** A script with parameters: `params` is a list of required names, or a mapping of names to defaults (null: no default, required). */
+export interface ScriptDef {
+  params?: string[] | Record<string, unknown>;
+  then: Action[];
+}
+
 export type Action =
   | { action: "write"; interface?: string; ga: string; group?: string; value: unknown; dpt?: string; verify?: Verify } // group (a name in groups) instead of ga: one write per member
   | { action: "read"; interface?: string; ga: string; group?: string }
@@ -798,6 +815,7 @@ export type Action =
     }
   | { action: "mqtt"; topic: string; payload?: unknown; retain?: boolean; qos?: 0 | 1 | 2 }
   | { action: "delay"; for: string }
+  | { action: "call"; script: string; with?: Record<string, unknown> } // a named list of `scripts`, inlined at load (with: its parameters)
   | { action: "repeat"; times: number; every?: string; then: Action[] } // run `then` times times, `every` apart (blink)
   | { action: "escalate"; steps: EscalateStep[]; while?: Conditions } // a ladder: each step's actions run `after` that long, until `while` stops holding
   | { action: "wol"; mac: string; address?: string; port?: number } // address: broadcast IP, default 255.255.255.255
@@ -1514,6 +1532,8 @@ export interface Config {
   presence?: PresenceConfig;
   grid?: GridConfig;
   prices?: PricesConfig;
+  /** Named lists of actions for `call`: a list, or { params, then } with parameters ({{name}} inside). Inlined at load. */
+  scripts?: Record<string, Action[] | ScriptDef>;
   snapshots?: Record<string, SnapshotConfig>; // camera pictures for `attach` on notify and email
   derived?: Record<string, DerivedConfig>; // values computed from others: net power, a heat pump COP, delta-T
   tariffs?: Record<string, TariffWindow | TariffWindow[]>; // named fixed time windows: peak / off-peak, grid fee slots (if.tariff)

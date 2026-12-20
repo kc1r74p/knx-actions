@@ -135,3 +135,56 @@ describe("derived validation", () => {
     expect(err({ ...base(undefined), derived: undefined, rules: [{ name: "r", when: { type: "schedule", at: "10:00" }, if: { derived: [{ name: "net", above: 1 }] }, then: [{ action: "log", message: "x" }] }] } as Config)).toMatch(/needs the top-level "derived"/);
   });
 });
+
+describe("if.compare: a formula compared on the spot", () => {
+  const sources = (state: Record<string, unknown>, weather: Record<string, number> = {}) => ({ defaultInterface: "h", state: (_i: string, ga: string) => state[ga], weather: (f: string) => weather[f], variable: () => undefined });
+  const x = { expr: "inside - outside", inputs: { inside: "2/1/1", outside: { weather: "temperature" } as never } };
+
+  test("Derived.evaluate: the same inputs as a derived value, no name needed", () => {
+    const d = new Derived({}, sources({ "2/1/1": 24.5 }, { temperature: 21 }));
+    expect(d.evaluate(x)).toBe(3.5);
+    expect(d.evaluate({ ...x, expr: "round(inside / outside, 2)" })).toBe(1.17);
+    expect(d.evaluate({ ...x, expr: "inside +" })).toBeUndefined(); // a broken formula is refused at validation; never throws here
+    expect(new Derived({}, sources({})).evaluate(x)).toBeUndefined();
+  });
+
+  test("the condition: above / below / unknown", () => {
+    const d = new Derived({}, sources({ "2/1/1": 24.5 }, { temperature: 21 }));
+    const f = { compute: (c: DerivedConfig) => d.evaluate(c) };
+    const cond = (extra: object) => conditionFailure({ compare: [{ ...x, ...extra }] }, new Date(), undefined, undefined, undefined, undefined, f);
+    expect(cond({ above: 1 })).toBeNull();
+    expect(cond({ above: 5 })).toBe('compare "inside - outside" is 3.5 (want > 5)');
+    expect(conditionFailure({ compare: [{ ...x, above: 1 }] }, new Date(), undefined, undefined, undefined, undefined, { compute: () => undefined })).toBe('compare "inside - outside" unknown');
+  });
+
+  const base = (compare: unknown, extra: Partial<Config> = {}): Config =>
+    ({
+      knxInterfaces: [{ name: "h", host: "1.2.3.4" }],
+      groupAddresses: { "2/1/1": { dpt: "9.001", name: "Living temp" } },
+      weather: {},
+      location: { latitude: 50, longitude: 8 },
+      rules: [{ name: "r", when: { type: "schedule", at: "10:00" }, if: { compare }, then: [{ action: "log", message: "x" }] }],
+      ...extra,
+    }) as Config;
+  const err = (c: Config) => {
+    try {
+      validate(c);
+      return "";
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  test("validation reuses the derived checks; names resolve", () => {
+    const c = base([{ expr: "t - outside", inputs: { t: "Living temp", outside: { weather: "temperature" } }, above: 1 }]);
+    expect(err(c)).toBe("");
+    expect((c.rules[0]!.if!.compare![0]!.inputs.t as string)).toBe("2/1/1");
+    expect(err(base([{ expr: "t", inputs: { t: "2/1/1" }, above: 1, round: 2 }]))).toBe("");
+    expect(err(base([]))).toMatch(/if\.compare must be a list/);
+    expect(err(base([{ expr: "t", inputs: { t: "2/1/1" } }]))).toMatch(/needs value, above or below/);
+    expect(err(base([{ expr: "t + u", inputs: { t: "2/1/1" }, above: 1 }]))).toMatch(/uses "u", which is not in inputs/);
+    expect(err(base([{ expr: "t", inputs: { t: "9/9/9" }, above: 1 }]))).toMatch(/9\/9\/9 must be listed in groupAddresses/);
+    expect(err(base([{ expr: "t", inputs: { t: { derived: "nope" } }, above: 1 }]))).toMatch(/unknown derived value "nope"/);
+    expect(err(base([{ expr: "t", inputs: { t: "2/1/1" }, above: 1, extra: 1 }]))).toMatch(/unknown field "extra" \(expr, inputs, round, value, above, below\)/);
+    expect(err(base([{ expr: "t", inputs: { t: "2/1/1" }, above: "x" }]))).toMatch(/above/);
+  });
+});

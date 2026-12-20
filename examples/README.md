@@ -50,6 +50,7 @@ if one stops being valid.
 | [26-safety-and-operations.yaml](26-safety-and-operations.yaml) | an escalation ladder that ends by itself, the grid operator power limit, Sonos and UPnP speakers, MCP, listen mode, the update check |
 | [27-starlink.yaml](27-starlink.yaml) | the Starlink dish through starlink-grpc-tools and MQTT: LTE failover on lost satellites, obstruction, latency, packet loss, dish or power cut? |
 | [28-sensors-and-cameras.yaml](28-sensors-and-cameras.yaml) | derived values (net power, PV self-sufficiency, heat pump COP), camera pictures in pushes and mail (Frigate), the `maxFires` circuit breaker and `persist` |
+| [29-rule-building-blocks.yaml](29-rule-building-blocks.yaml) | scripts and `call`, `from` (open to closed, away to home), `if.compare` (inside against outside), `stat: slope` (pressure falling) |
 
 One config in several files (the main file, the addresses and a rules file per room): [split-config/](split-config/config.yaml), see [Splitting the config](../docs/config.md#splitting-the-config-into-files).
 

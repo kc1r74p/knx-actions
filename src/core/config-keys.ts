@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"include":{"items":null},"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"snapshots":{"values":{"ref":"SnapshotConfig"}},"derived":{"values":{"ref":"DerivedConfig"}},"tariffs":{"values":{"items":{"ref":"TariffWindow"},"ref":"TariffWindow"}},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"listen":{"ref":"ListenConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"maintenance":{"values":{"ref":"MaintenanceItemConfig"}},"ocpp":{"ref":"OcppConfig"},"persist":{"ref":"PersistConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"speech":{"ref":"SpeechConfig"},"entities":{"values":{"ref":"EntityConfig"}},"groups":{"values":{"items":null}},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"include":{"items":null},"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"scripts":{"values":{"items":{"ref":"Action"},"ref":"ScriptDef"}},"snapshots":{"values":{"ref":"SnapshotConfig"}},"derived":{"values":{"ref":"DerivedConfig"}},"tariffs":{"values":{"items":{"ref":"TariffWindow"},"ref":"TariffWindow"}},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"listen":{"ref":"ListenConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"maintenance":{"values":{"ref":"MaintenanceItemConfig"}},"ocpp":{"ref":"OcppConfig"},"persist":{"ref":"PersistConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"speech":{"ref":"SpeechConfig"},"entities":{"values":{"ref":"EntityConfig"}},"groups":{"values":{"items":null}},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -228,6 +228,718 @@ export const DEFS: Record<string, KeyNode> = {
    "every": null
   }
  },
+ "Action": {
+  "tag": "action",
+  "variants": {
+   "write": {
+    "keys": {
+     "action": null,
+     "interface": null,
+     "ga": null,
+     "group": null,
+     "value": null,
+     "dpt": null,
+     "verify": {
+      "ref": "Verify"
+     }
+    }
+   },
+   "read": {
+    "keys": {
+     "action": null,
+     "interface": null,
+     "ga": null,
+     "group": null
+    }
+   },
+   "fade": {
+    "keys": {
+     "action": null,
+     "interface": null,
+     "ga": null,
+     "from": null,
+     "state": null,
+     "to": null,
+     "over": null,
+     "every": null,
+     "dpt": null
+    }
+   },
+   "log": {
+    "keys": {
+     "action": null,
+     "message": null
+    }
+   },
+   "webhook": {
+    "keys": {
+     "action": null,
+     "url": null,
+     "method": null,
+     "headers": {
+      "values": null
+     },
+     "body": null,
+     "timeout": null
+    }
+   },
+   "mqtt": {
+    "keys": {
+     "action": null,
+     "topic": null,
+     "payload": null,
+     "retain": null,
+     "qos": null
+    }
+   },
+   "delay": {
+    "keys": {
+     "action": null,
+     "for": null
+    }
+   },
+   "call": {
+    "keys": {
+     "action": null,
+     "script": null,
+     "with": {
+      "values": null
+     }
+    }
+   },
+   "repeat": {
+    "keys": {
+     "action": null,
+     "times": null,
+     "every": null,
+     "then": {
+      "items": {
+       "ref": "Action"
+      }
+     }
+    }
+   },
+   "escalate": {
+    "keys": {
+     "action": null,
+     "steps": {
+      "items": {
+       "ref": "EscalateStep"
+      }
+     },
+     "while": {
+      "ref": "Conditions"
+     }
+    }
+   },
+   "wol": {
+    "keys": {
+     "action": null,
+     "mac": null,
+     "address": null,
+     "port": null
+    }
+   },
+   "modbus": {
+    "keys": {
+     "action": null,
+     "value": null,
+     "verify": {
+      "ref": "ModbusVerify"
+     },
+     "host": null,
+     "unit": null,
+     "kind": null,
+     "format": null,
+     "wordOrder": null,
+     "scale": null,
+     "timeout": null,
+     "register": null,
+     "sunspec": null
+    }
+   },
+   "rule": {
+    "keys": {
+     "action": null,
+     "rule": null,
+     "enabled": null
+    }
+   },
+   "set": {
+    "keys": {
+     "action": null,
+     "variable": null,
+     "value": null
+    }
+   },
+   "serviced": {
+    "keys": {
+     "action": null,
+     "item": null
+    }
+   },
+   "ack": {
+    "keys": {
+     "action": null,
+     "rule": null
+    }
+   },
+   "say": {
+    "ref": "SayAction"
+   },
+   "sound": {
+    "ref": "SoundAction"
+   },
+   "notify": {
+    "ref": "NotifyAction"
+   },
+   "email": {
+    "ref": "EmailAction"
+   },
+   "wled": {
+    "ref": "WledAction"
+   },
+   "hue": {
+    "ref": "HueAction"
+   },
+   "ocpp": {
+    "keys": {
+     "action": null,
+     "charger": null,
+     "command": null,
+     "connector": null,
+     "idTag": null,
+     "limit": null,
+     "gridPower": null,
+     "reserve": null,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "phases": null,
+     "profile": null,
+     "stackLevel": null,
+     "hard": null,
+     "timeout": null
+    }
+   }
+  }
+ },
+ "Verify": {
+  "keys": {
+   "ga": null,
+   "value": null,
+   "interface": null,
+   "timeout": null,
+   "retries": null,
+   "read": null,
+   "onFail": {
+    "items": {
+     "ref": "Action"
+    }
+   }
+  }
+ },
+ "EscalateStep": {
+  "keys": {
+   "after": null,
+   "then": {
+    "items": {
+     "ref": "Action"
+    }
+   }
+  }
+ },
+ "Conditions": {
+  "keys": {
+   "between": {
+    "items": null
+   },
+   "days": {
+    "items": null
+   },
+   "months": {
+    "items": null
+   },
+   "date": {
+    "items": null
+   },
+   "seasons": {
+    "items": null
+   },
+   "state": {
+    "items": {
+     "ref": "StateCondition"
+    }
+   },
+   "home": {
+    "items": null
+   },
+   "away": {
+    "items": null
+   },
+   "zone": {
+    "values": {
+     "items": null
+    }
+   },
+   "distance": {
+    "values": {
+     "keys": {
+      "above": null,
+      "below": null
+     }
+    }
+   },
+   "grid": null,
+   "price": {
+    "keys": {
+     "below": null,
+     "above": null,
+     "cheapest": null,
+     "expensive": null,
+     "of": null
+    }
+   },
+   "tariff": {
+    "items": null
+   },
+   "weather": {
+    "items": {
+     "ref": "WeatherCondition"
+    }
+   },
+   "sun": {
+    "keys": {
+     "azimuth": {
+      "items": null
+     },
+     "elevation": {
+      "keys": {
+       "above": null,
+       "below": null
+      }
+     }
+    }
+   },
+   "renewable": {
+    "keys": {
+     "below": null,
+     "above": null
+    }
+   },
+   "space": {
+    "items": {
+     "ref": "WeatherCondition"
+    }
+   },
+   "warning": {
+    "keys": {
+     "severity": null,
+     "match": null,
+     "source": null
+    }
+   },
+   "reachable": {
+    "items": null
+   },
+   "unreachable": {
+    "items": null
+   },
+   "moon": {
+    "keys": {
+     "illumination": {
+      "keys": {
+       "above": null,
+       "below": null
+      }
+     },
+     "waxing": null
+    }
+   },
+   "calendar": {
+    "keys": {
+     "calendar": null,
+     "match": null
+    }
+   },
+   "ups": {
+    "items": {
+     "ref": "UpsCondition"
+    }
+   },
+   "water": {
+    "items": {
+     "ref": "WaterCondition"
+    }
+   },
+   "stock": {
+    "items": {
+     "ref": "StockCondition"
+    }
+   },
+   "holiday": null,
+   "schoolHoliday": null,
+   "limited": null,
+   "ocpp": {
+    "values": {
+     "items": null
+    }
+   },
+   "appliance": {
+    "values": {
+     "items": null
+    }
+   },
+   "variable": {
+    "values": {
+     "keys": {
+      "above": null,
+      "below": null
+     }
+    }
+   },
+   "aggregate": {
+    "items": {
+     "ref": "AggregateSpec"
+    }
+   },
+   "fired": {
+    "keys": {
+     "rule": null,
+     "within": null
+    }
+   },
+   "seen": {
+    "items": {
+     "ref": "SeenCondition"
+    }
+   },
+   "climate": {
+    "items": {
+     "ref": "ClimateCondition"
+    }
+   },
+   "derived": {
+    "items": {
+     "ref": "DerivedCondition"
+    }
+   },
+   "compare": {
+    "items": {
+     "ref": "CompareCondition"
+    }
+   },
+   "history": {
+    "items": {
+     "ref": "HistoryCondition"
+    }
+   },
+   "anomaly": {
+    "items": {
+     "ref": "AnomalySpec"
+    }
+   },
+   "any": {
+    "items": {
+     "ref": "Conditions"
+    }
+   },
+   "not": {
+    "ref": "Conditions"
+   }
+  }
+ },
+ "StateCondition": {
+  "keys": {
+   "ga": null,
+   "group": null,
+   "match": null,
+   "interface": null,
+   "value": null,
+   "above": null,
+   "below": null
+  }
+ },
+ "WeatherCondition": {
+  "keys": {
+   "field": null,
+   "value": null,
+   "above": null,
+   "below": null
+  }
+ },
+ "UpsCondition": {
+  "keys": {
+   "ups": null,
+   "field": null,
+   "value": null,
+   "above": null,
+   "below": null
+  }
+ },
+ "WaterCondition": {
+  "keys": {
+   "gauge": null,
+   "field": null,
+   "value": null,
+   "above": null,
+   "below": null
+  }
+ },
+ "StockCondition": {
+  "keys": {
+   "symbol": null,
+   "field": null,
+   "value": null,
+   "above": null,
+   "below": null
+  }
+ },
+ "AggregateSpec": {
+  "keys": {
+   "gas": {
+    "items": null
+   },
+   "group": null,
+   "interface": null,
+   "fn": null,
+   "match": null,
+   "value": null,
+   "above": null,
+   "below": null
+  }
+ },
+ "SeenCondition": {
+  "keys": {
+   "ga": null,
+   "interface": null,
+   "topic": null,
+   "path": null,
+   "value": null,
+   "within": null
+  }
+ },
+ "ClimateCondition": {
+  "keys": {
+   "temperature": null,
+   "humidity": null,
+   "interface": null,
+   "field": null,
+   "surface": null,
+   "value": null,
+   "above": null,
+   "below": null
+  }
+ },
+ "DerivedCondition": {
+  "keys": {
+   "name": null,
+   "value": null,
+   "above": null,
+   "below": null
+  }
+ },
+ "CompareCondition": {
+  "keys": {
+   "value": null,
+   "above": null,
+   "below": null,
+   "expr": null,
+   "inputs": {
+    "values": {
+     "ref": "DerivedInput"
+    }
+   },
+   "round": null
+  }
+ },
+ "DerivedInput": {
+  "keys": {
+   "ga": null,
+   "interface": null,
+   "weather": null,
+   "variable": null,
+   "derived": null
+  }
+ },
+ "HistoryCondition": {
+  "keys": {
+   "window": null,
+   "stat": null,
+   "ago": null,
+   "change": null,
+   "above": null,
+   "below": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
+  }
+ },
+ "AnomalySpec": {
+  "keys": {
+   "direction": null,
+   "sigma": null,
+   "factor": null,
+   "min": null,
+   "window": null,
+   "learn": null,
+   "samples": null,
+   "weekend": null,
+   "ga": null,
+   "weather": null,
+   "space": null,
+   "ups": null,
+   "water": null,
+   "stock": null,
+   "field": null,
+   "poll": null
+  }
+ },
+ "ModbusVerify": {
+  "keys": {
+   "after": null,
+   "tolerance": null,
+   "onFail": {
+    "items": {
+     "ref": "Action"
+    }
+   }
+  }
+ },
+ "SayAction": {
+  "keys": {
+   "action": null,
+   "text": null,
+   "speaker": {
+    "items": null
+   },
+   "volume": null,
+   "voice": null
+  }
+ },
+ "SoundAction": {
+  "keys": {
+   "action": null,
+   "speaker": {
+    "items": null
+   },
+   "sound": null,
+   "file": null,
+   "url": null,
+   "volume": null
+  }
+ },
+ "NotifyAction": {
+  "keys": {
+   "action": null,
+   "to": {
+    "items": null
+   },
+   "title": null,
+   "message": null,
+   "priority": null,
+   "click": null,
+   "tags": {
+    "items": null
+   },
+   "attach": null,
+   "ack": {
+    "ref": "NotifyAck"
+   }
+  }
+ },
+ "NotifyAck": {
+  "keys": {
+   "within": null,
+   "escalate": {
+    "items": {
+     "ref": "NotifyEscalation"
+    }
+   }
+  }
+ },
+ "NotifyEscalation": {
+  "keys": {
+   "to": {
+    "items": null
+   },
+   "then": {
+    "items": {
+     "ref": "Action"
+    }
+   },
+   "after": null
+  }
+ },
+ "EmailAction": {
+  "keys": {
+   "action": null,
+   "account": null,
+   "to": {
+    "items": null
+   },
+   "subject": null,
+   "body": null,
+   "attach": null
+  }
+ },
+ "WledAction": {
+  "keys": {
+   "action": null,
+   "host": null,
+   "timeout": null,
+   "on": null,
+   "brightness": null,
+   "preset": null,
+   "color": {
+    "items": null
+   },
+   "cct": null,
+   "effect": null,
+   "segment": null,
+   "transition": null,
+   "state": {
+    "values": null
+   }
+  }
+ },
+ "HueAction": {
+  "keys": {
+   "action": null,
+   "bridge": null,
+   "key": null,
+   "light": null,
+   "room": null,
+   "zone": null,
+   "scene": null,
+   "on": null,
+   "brightness": null,
+   "color": {
+    "items": null
+   },
+   "kelvin": null,
+   "transition": null,
+   "timeout": null,
+   "state": {
+    "values": null
+   }
+  }
+ },
+ "ScriptDef": {
+  "keys": {
+   "params": null,
+   "then": {
+    "items": {
+     "ref": "Action"
+    }
+   }
+  }
+ },
  "SnapshotConfig": {
   "keys": {
    "url": null,
@@ -246,15 +958,6 @@ export const DEFS: Record<string, KeyNode> = {
     }
    },
    "round": null
-  }
- },
- "DerivedInput": {
-  "keys": {
-   "ga": null,
-   "interface": null,
-   "weather": null,
-   "variable": null,
-   "derived": null
   }
  },
  "TariffWindow": {
@@ -1216,6 +1919,7 @@ export const DEFS: Record<string, KeyNode> = {
   "keys": {
    "type": null,
    "name": null,
+   "from": null,
    "value": null
   }
  },
@@ -1379,6 +2083,7 @@ export const DEFS: Record<string, KeyNode> = {
    "event": {
     "items": null
    },
+   "from": null,
    "value": null,
    "above": null,
    "below": null,
@@ -1410,6 +2115,7 @@ export const DEFS: Record<string, KeyNode> = {
    "type": null,
    "topic": null,
    "path": null,
+   "from": null,
    "value": null,
    "above": null,
    "below": null,
@@ -1541,671 +2247,6 @@ export const DEFS: Record<string, KeyNode> = {
    "type": null,
    "monitor": null,
    "event": null
-  }
- },
- "Conditions": {
-  "keys": {
-   "between": {
-    "items": null
-   },
-   "days": {
-    "items": null
-   },
-   "months": {
-    "items": null
-   },
-   "date": {
-    "items": null
-   },
-   "seasons": {
-    "items": null
-   },
-   "state": {
-    "items": {
-     "ref": "StateCondition"
-    }
-   },
-   "home": {
-    "items": null
-   },
-   "away": {
-    "items": null
-   },
-   "zone": {
-    "values": {
-     "items": null
-    }
-   },
-   "distance": {
-    "values": {
-     "keys": {
-      "above": null,
-      "below": null
-     }
-    }
-   },
-   "grid": null,
-   "price": {
-    "keys": {
-     "below": null,
-     "above": null,
-     "cheapest": null,
-     "expensive": null,
-     "of": null
-    }
-   },
-   "tariff": {
-    "items": null
-   },
-   "weather": {
-    "items": {
-     "ref": "WeatherCondition"
-    }
-   },
-   "sun": {
-    "keys": {
-     "azimuth": {
-      "items": null
-     },
-     "elevation": {
-      "keys": {
-       "above": null,
-       "below": null
-      }
-     }
-    }
-   },
-   "renewable": {
-    "keys": {
-     "below": null,
-     "above": null
-    }
-   },
-   "space": {
-    "items": {
-     "ref": "WeatherCondition"
-    }
-   },
-   "warning": {
-    "keys": {
-     "severity": null,
-     "match": null,
-     "source": null
-    }
-   },
-   "reachable": {
-    "items": null
-   },
-   "unreachable": {
-    "items": null
-   },
-   "moon": {
-    "keys": {
-     "illumination": {
-      "keys": {
-       "above": null,
-       "below": null
-      }
-     },
-     "waxing": null
-    }
-   },
-   "calendar": {
-    "keys": {
-     "calendar": null,
-     "match": null
-    }
-   },
-   "ups": {
-    "items": {
-     "ref": "UpsCondition"
-    }
-   },
-   "water": {
-    "items": {
-     "ref": "WaterCondition"
-    }
-   },
-   "stock": {
-    "items": {
-     "ref": "StockCondition"
-    }
-   },
-   "holiday": null,
-   "schoolHoliday": null,
-   "limited": null,
-   "ocpp": {
-    "values": {
-     "items": null
-    }
-   },
-   "appliance": {
-    "values": {
-     "items": null
-    }
-   },
-   "variable": {
-    "values": {
-     "keys": {
-      "above": null,
-      "below": null
-     }
-    }
-   },
-   "aggregate": {
-    "items": {
-     "ref": "AggregateSpec"
-    }
-   },
-   "fired": {
-    "keys": {
-     "rule": null,
-     "within": null
-    }
-   },
-   "seen": {
-    "items": {
-     "ref": "SeenCondition"
-    }
-   },
-   "climate": {
-    "items": {
-     "ref": "ClimateCondition"
-    }
-   },
-   "derived": {
-    "items": {
-     "ref": "DerivedCondition"
-    }
-   },
-   "history": {
-    "items": {
-     "ref": "HistoryCondition"
-    }
-   },
-   "anomaly": {
-    "items": {
-     "ref": "AnomalySpec"
-    }
-   },
-   "any": {
-    "items": {
-     "ref": "Conditions"
-    }
-   },
-   "not": {
-    "ref": "Conditions"
-   }
-  }
- },
- "StateCondition": {
-  "keys": {
-   "ga": null,
-   "group": null,
-   "match": null,
-   "interface": null,
-   "value": null,
-   "above": null,
-   "below": null
-  }
- },
- "WeatherCondition": {
-  "keys": {
-   "field": null,
-   "value": null,
-   "above": null,
-   "below": null
-  }
- },
- "UpsCondition": {
-  "keys": {
-   "ups": null,
-   "field": null,
-   "value": null,
-   "above": null,
-   "below": null
-  }
- },
- "WaterCondition": {
-  "keys": {
-   "gauge": null,
-   "field": null,
-   "value": null,
-   "above": null,
-   "below": null
-  }
- },
- "StockCondition": {
-  "keys": {
-   "symbol": null,
-   "field": null,
-   "value": null,
-   "above": null,
-   "below": null
-  }
- },
- "AggregateSpec": {
-  "keys": {
-   "gas": {
-    "items": null
-   },
-   "group": null,
-   "interface": null,
-   "fn": null,
-   "match": null,
-   "value": null,
-   "above": null,
-   "below": null
-  }
- },
- "SeenCondition": {
-  "keys": {
-   "ga": null,
-   "interface": null,
-   "topic": null,
-   "path": null,
-   "value": null,
-   "within": null
-  }
- },
- "ClimateCondition": {
-  "keys": {
-   "temperature": null,
-   "humidity": null,
-   "interface": null,
-   "field": null,
-   "surface": null,
-   "value": null,
-   "above": null,
-   "below": null
-  }
- },
- "DerivedCondition": {
-  "keys": {
-   "name": null,
-   "value": null,
-   "above": null,
-   "below": null
-  }
- },
- "HistoryCondition": {
-  "keys": {
-   "window": null,
-   "stat": null,
-   "ago": null,
-   "change": null,
-   "above": null,
-   "below": null,
-   "ga": null,
-   "weather": null,
-   "space": null,
-   "ups": null,
-   "water": null,
-   "stock": null,
-   "field": null,
-   "poll": null
-  }
- },
- "AnomalySpec": {
-  "keys": {
-   "direction": null,
-   "sigma": null,
-   "factor": null,
-   "min": null,
-   "window": null,
-   "learn": null,
-   "samples": null,
-   "weekend": null,
-   "ga": null,
-   "weather": null,
-   "space": null,
-   "ups": null,
-   "water": null,
-   "stock": null,
-   "field": null,
-   "poll": null
-  }
- },
- "Action": {
-  "tag": "action",
-  "variants": {
-   "write": {
-    "keys": {
-     "action": null,
-     "interface": null,
-     "ga": null,
-     "group": null,
-     "value": null,
-     "dpt": null,
-     "verify": {
-      "ref": "Verify"
-     }
-    }
-   },
-   "read": {
-    "keys": {
-     "action": null,
-     "interface": null,
-     "ga": null,
-     "group": null
-    }
-   },
-   "fade": {
-    "keys": {
-     "action": null,
-     "interface": null,
-     "ga": null,
-     "from": null,
-     "state": null,
-     "to": null,
-     "over": null,
-     "every": null,
-     "dpt": null
-    }
-   },
-   "log": {
-    "keys": {
-     "action": null,
-     "message": null
-    }
-   },
-   "webhook": {
-    "keys": {
-     "action": null,
-     "url": null,
-     "method": null,
-     "headers": {
-      "values": null
-     },
-     "body": null,
-     "timeout": null
-    }
-   },
-   "mqtt": {
-    "keys": {
-     "action": null,
-     "topic": null,
-     "payload": null,
-     "retain": null,
-     "qos": null
-    }
-   },
-   "delay": {
-    "keys": {
-     "action": null,
-     "for": null
-    }
-   },
-   "repeat": {
-    "keys": {
-     "action": null,
-     "times": null,
-     "every": null,
-     "then": {
-      "items": {
-       "ref": "Action"
-      }
-     }
-    }
-   },
-   "escalate": {
-    "keys": {
-     "action": null,
-     "steps": {
-      "items": {
-       "ref": "EscalateStep"
-      }
-     },
-     "while": {
-      "ref": "Conditions"
-     }
-    }
-   },
-   "wol": {
-    "keys": {
-     "action": null,
-     "mac": null,
-     "address": null,
-     "port": null
-    }
-   },
-   "modbus": {
-    "keys": {
-     "action": null,
-     "value": null,
-     "verify": {
-      "ref": "ModbusVerify"
-     },
-     "host": null,
-     "unit": null,
-     "kind": null,
-     "format": null,
-     "wordOrder": null,
-     "scale": null,
-     "timeout": null,
-     "register": null,
-     "sunspec": null
-    }
-   },
-   "rule": {
-    "keys": {
-     "action": null,
-     "rule": null,
-     "enabled": null
-    }
-   },
-   "set": {
-    "keys": {
-     "action": null,
-     "variable": null,
-     "value": null
-    }
-   },
-   "serviced": {
-    "keys": {
-     "action": null,
-     "item": null
-    }
-   },
-   "ack": {
-    "keys": {
-     "action": null,
-     "rule": null
-    }
-   },
-   "say": {
-    "ref": "SayAction"
-   },
-   "sound": {
-    "ref": "SoundAction"
-   },
-   "notify": {
-    "ref": "NotifyAction"
-   },
-   "email": {
-    "ref": "EmailAction"
-   },
-   "wled": {
-    "ref": "WledAction"
-   },
-   "hue": {
-    "ref": "HueAction"
-   },
-   "ocpp": {
-    "keys": {
-     "action": null,
-     "charger": null,
-     "command": null,
-     "connector": null,
-     "idTag": null,
-     "limit": null,
-     "gridPower": null,
-     "reserve": null,
-     "min": null,
-     "max": null,
-     "unit": null,
-     "phases": null,
-     "profile": null,
-     "stackLevel": null,
-     "hard": null,
-     "timeout": null
-    }
-   }
-  }
- },
- "Verify": {
-  "keys": {
-   "ga": null,
-   "value": null,
-   "interface": null,
-   "timeout": null,
-   "retries": null,
-   "read": null,
-   "onFail": {
-    "items": {
-     "ref": "Action"
-    }
-   }
-  }
- },
- "EscalateStep": {
-  "keys": {
-   "after": null,
-   "then": {
-    "items": {
-     "ref": "Action"
-    }
-   }
-  }
- },
- "ModbusVerify": {
-  "keys": {
-   "after": null,
-   "tolerance": null,
-   "onFail": {
-    "items": {
-     "ref": "Action"
-    }
-   }
-  }
- },
- "SayAction": {
-  "keys": {
-   "action": null,
-   "text": null,
-   "speaker": {
-    "items": null
-   },
-   "volume": null,
-   "voice": null
-  }
- },
- "SoundAction": {
-  "keys": {
-   "action": null,
-   "speaker": {
-    "items": null
-   },
-   "sound": null,
-   "file": null,
-   "url": null,
-   "volume": null
-  }
- },
- "NotifyAction": {
-  "keys": {
-   "action": null,
-   "to": {
-    "items": null
-   },
-   "title": null,
-   "message": null,
-   "priority": null,
-   "click": null,
-   "tags": {
-    "items": null
-   },
-   "attach": null,
-   "ack": {
-    "ref": "NotifyAck"
-   }
-  }
- },
- "NotifyAck": {
-  "keys": {
-   "within": null,
-   "escalate": {
-    "items": {
-     "ref": "NotifyEscalation"
-    }
-   }
-  }
- },
- "NotifyEscalation": {
-  "keys": {
-   "to": {
-    "items": null
-   },
-   "then": {
-    "items": {
-     "ref": "Action"
-    }
-   },
-   "after": null
-  }
- },
- "EmailAction": {
-  "keys": {
-   "action": null,
-   "account": null,
-   "to": {
-    "items": null
-   },
-   "subject": null,
-   "body": null,
-   "attach": null
-  }
- },
- "WledAction": {
-  "keys": {
-   "action": null,
-   "host": null,
-   "timeout": null,
-   "on": null,
-   "brightness": null,
-   "preset": null,
-   "color": {
-    "items": null
-   },
-   "cct": null,
-   "effect": null,
-   "segment": null,
-   "transition": null,
-   "state": {
-    "values": null
-   }
-  }
- },
- "HueAction": {
-  "keys": {
-   "action": null,
-   "bridge": null,
-   "key": null,
-   "light": null,
-   "room": null,
-   "zone": null,
-   "scene": null,
-   "on": null,
-   "brightness": null,
-   "color": {
-    "items": null
-   },
-   "kelvin": null,
-   "transition": null,
-   "timeout": null,
-   "state": {
-    "values": null
-   }
   }
  }
 };

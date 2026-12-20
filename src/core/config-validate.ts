@@ -1,5 +1,6 @@
 import { resolveNames } from "./config-names";
 import { expandGroups } from "./config-groups";
+import { expandScripts } from "./config-scripts";
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkTimeSpec, MOON_PHASES, type Location } from "../operators/sun";
@@ -260,61 +261,66 @@ function checkEntities(cfg: Config, err: (m: string) => void) {
   }
 }
 
+/** One derived definition (a `derived` entry or an if.compare entry): the formula, its inputs and where they come from. Returns the derived values it uses. */
+function checkDerivedDef(cfg: Config, knx: boolean, at: string, raw: unknown, names: string[], self: string | undefined, err: (m: string) => void, extra: string[] = []): string[] {
+  const vars = cfg.variables ?? {};
+  const used: string[] = [];
+  if (!isMapping(raw)) {
+    err(`${at} must be a mapping with expr and inputs`);
+    return used;
+  }
+  const d = raw as unknown as DerivedConfig;
+  for (const k of Object.keys(d)) if (!["expr", "inputs", "round", ...extra].includes(k)) err(`${at}: unknown field "${k}" (${["expr", "inputs", "round", ...extra].join(", ")})`);
+  if (d.round !== undefined && !(Number.isInteger(d.round) && d.round >= 0 && d.round <= 10)) err(`${at}: round must be a whole number of digits 0-10`);
+  const inputs = isMapping(d.inputs) ? d.inputs : {};
+  if (!isMapping(d.inputs) || !Object.keys(inputs).length) err(`${at}: needs "inputs", a mapping like { import: 7/5/1, outdoor: { weather: temperature } }`);
+  for (const [k, i] of Object.entries(inputs)) {
+    const ia = `${at}.inputs.${k}`;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) err(`${ia}: the input name must be letters, digits or _, not starting with a digit`);
+    else if (k in FUNCTIONS) err(`${ia}: "${k}" is a function name; pick another input name`);
+    if (typeof i === "string") {
+      if (!knx) err(`${ia}: a group address input needs a KNX interface (top-level "knxInterfaces")`);
+      else if (!GROUP_ADDR.test(i)) err(`${ia}: "${i}" is not a group address (or a name from groupAddresses)`);
+      else if (!cfg.groupAddresses?.[i]) err(`${ia}: ${i} must be listed in groupAddresses (its DPT decodes the value)`);
+    } else if (isMapping(i)) {
+      const m = i as unknown as Record<string, any>;
+      const kind = (["ga", "weather", "variable", "derived"] as const).filter((x) => m[x] !== undefined);
+      if (kind.length !== 1) err(`${ia}: give exactly one of ga, weather, variable, derived`);
+      else if (kind[0] === "ga") {
+        if (!knx) err(`${ia}: a group address input needs a KNX interface (top-level "knxInterfaces")`);
+        else if (typeof m.ga !== "string" || !GROUP_ADDR.test(m.ga) || !cfg.groupAddresses?.[m.ga]) err(`${ia}: ga must be a group address listed in groupAddresses`);
+        if (m.interface !== undefined && !(cfg.knxInterfaces ?? []).some((x) => x.name === m.interface)) err(`${ia}: unknown interface "${String(m.interface)}"`);
+      } else if (kind[0] === "weather") {
+        if (!cfg.weather) err(`${ia}: weather needs the top-level "weather" config`);
+        else if (typeof m.weather !== "string" || !WEATHER_FIELDS.includes(m.weather)) err(`${ia}: unknown weather field "${String(m.weather)}"`);
+      } else if (kind[0] === "variable") {
+        if (typeof m.variable !== "string" || !(m.variable in vars)) err(`${ia}: unknown variable "${String(m.variable)}" (not in variables)`);
+      } else {
+        if (typeof m.derived !== "string" || !names.includes(m.derived)) err(`${ia}: unknown derived value "${String(m.derived)}"`);
+        else if (m.derived === self) err(`${ia}: a derived value can't use itself`);
+        else used.push(m.derived);
+      }
+    } else err(`${ia}: must be a group address or { weather: field } | { variable: name } | { derived: name } | { ga, interface }`);
+  }
+  try {
+    const tree = parseExpr(d.expr);
+    for (const v of exprNames(tree)) if (!(v in inputs)) err(`${at}: the formula uses "${v}", which is not in inputs (${Object.keys(inputs).join(", ") || "none"})`);
+  } catch (e) {
+    err(`${at}: expr: ${(e as Error).message}`);
+  }
+  return used;
+}
+
 /** derived.*: formulas over group addresses, weather fields, variables and other derived values. */
 function checkDerived(cfg: Config, knx: boolean, err: (m: string) => void) {
   const all = cfg.derived as unknown;
   if (!isMapping(all) || !Object.keys(all).length) return err("derived must be a mapping of names to { expr, inputs }, like { net_power: { expr: \"import - export\", inputs: { import: 7/5/1, export: 7/5/2 } } }");
   const names = Object.keys(all);
-  const vars = cfg.variables ?? {};
   const deps = new Map<string, string[]>();
   for (const [name, raw] of Object.entries(all)) {
     const at = `derived.${name}`;
     if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) err(`${at}: the name must be letters, digits, _ or -`);
-    if (!isMapping(raw)) {
-      err(`${at} must be a mapping with expr and inputs`);
-      continue;
-    }
-    const d = raw as unknown as DerivedConfig;
-    for (const k of Object.keys(d)) if (!["expr", "inputs", "round"].includes(k)) err(`${at}: unknown field "${k}" (expr, inputs, round)`);
-    if (d.round !== undefined && !(Number.isInteger(d.round) && d.round >= 0 && d.round <= 10)) err(`${at}: round must be a whole number of digits 0-10`);
-    const inputs = isMapping(d.inputs) ? d.inputs : {};
-    if (!isMapping(d.inputs) || !Object.keys(inputs).length) err(`${at}: needs "inputs", a mapping like { import: 7/5/1, outdoor: { weather: temperature } }`);
-    const used: string[] = [];
-    for (const [k, i] of Object.entries(inputs)) {
-      const ia = `${at}.inputs.${k}`;
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) err(`${ia}: the input name must be letters, digits or _, not starting with a digit`);
-      else if (k in FUNCTIONS) err(`${ia}: "${k}" is a function name; pick another input name`);
-      if (typeof i === "string") {
-        if (!knx) err(`${ia}: a group address input needs a KNX interface (top-level "knxInterfaces")`);
-        else if (!GROUP_ADDR.test(i)) err(`${ia}: "${i}" is not a group address (or a name from groupAddresses)`);
-        else if (!cfg.groupAddresses?.[i]) err(`${ia}: ${i} must be listed in groupAddresses (its DPT decodes the value)`);
-      } else if (isMapping(i)) {
-        const m = i as unknown as Record<string, any>;
-        const kind = (["ga", "weather", "variable", "derived"] as const).filter((x) => m[x] !== undefined);
-        if (kind.length !== 1) err(`${ia}: give exactly one of ga, weather, variable, derived`);
-        else if (kind[0] === "ga") {
-          if (!knx) err(`${ia}: a group address input needs a KNX interface (top-level "knxInterfaces")`);
-          else if (typeof m.ga !== "string" || !GROUP_ADDR.test(m.ga) || !cfg.groupAddresses?.[m.ga]) err(`${ia}: ga must be a group address listed in groupAddresses`);
-          if (m.interface !== undefined && !(cfg.knxInterfaces ?? []).some((x) => x.name === m.interface)) err(`${ia}: unknown interface "${String(m.interface)}"`);
-        } else if (kind[0] === "weather") {
-          if (!cfg.weather) err(`${ia}: weather needs the top-level "weather" config`);
-          else if (typeof m.weather !== "string" || !WEATHER_FIELDS.includes(m.weather)) err(`${ia}: unknown weather field "${String(m.weather)}"`);
-        } else if (kind[0] === "variable") {
-          if (typeof m.variable !== "string" || !(m.variable in vars)) err(`${ia}: unknown variable "${String(m.variable)}" (not in variables)`);
-        } else {
-          if (typeof m.derived !== "string" || !names.includes(m.derived)) err(`${ia}: unknown derived value "${String(m.derived)}"`);
-          else if (m.derived === name) err(`${ia}: a derived value can't use itself`);
-          else used.push(m.derived);
-        }
-      } else err(`${ia}: must be a group address or { weather: field } | { variable: name } | { derived: name } | { ga, interface }`);
-    }
-    deps.set(name, used);
-    try {
-      const tree = parseExpr(d.expr);
-      for (const v of exprNames(tree)) if (!(v in inputs)) err(`${at}: the formula uses "${v}", which is not in inputs (${Object.keys(inputs).join(", ") || "none"})`);
-    } catch (e) {
-      err(`${at}: expr: ${(e as Error).message}`);
-    }
+    deps.set(name, checkDerivedDef(cfg, knx, at, raw, names, name, err));
   }
   // no cycles: a -> b -> a
   const visit = (n: string, path: string[]): string[] | undefined => {
@@ -552,6 +558,12 @@ function checkRate(t: Pick<Tracking, "rise" | "drop" | "within">, err: (m: strin
 function checkTracking(t: ValueTrigger, names: Set<string>, err: (m: string) => void) {
   const hasCond = t.value !== undefined || t.above !== undefined || t.below !== undefined;
   const tracked = t.increase !== undefined || t.for !== undefined || isRate(t);
+  if ("from" in t && t.from !== undefined) {
+    if (tracked) err("from can't be combined with increase, for, rise or drop (it looks at one change)");
+    if (t.type === "telegram" && !t.ga) err("from follows one address: set ga (not gas or group)");
+    if (t.type === "mqtt" && /[+#]/.test(t.topic ?? "")) err("from follows one source: a topic without + or #");
+    if (t.value !== undefined && Bun.deepEquals(t.from, t.value)) err("from and value are the same: that is never a change");
+  }
   if (tracked && t.type === "telegram" && !t.ga) err("increase/for/rise/drop need a single source: set ga");
   if (tracked && t.type === "mqtt" && /[+#]/.test(t.topic ?? "")) err("increase/for/rise/drop need a single source: a topic without + or #");
   if (isRate(t)) {
@@ -707,6 +719,7 @@ function checkNumbers(v: unknown): boolean {
 
 export function validate(cfg: Config): Config {
   const errs: string[] = unknownFields(cfg);
+  errs.push(...expandScripts(cfg)); // `call` -> the script's actions, so everything below sees plain actions
   errs.push(...resolveNames(cfg)); // group address names -> addresses, everything below sees addresses
   errs.push(...expandGroups(cfg)); // groups -> single addresses (writes, state conditions) or gas lists
   if ((cfg as unknown as Record<string, unknown>).interfaces !== undefined) errs.push('"interfaces" was renamed to "knxInterfaces": rename the top-level key');
@@ -1714,6 +1727,18 @@ export function validate(cfg: Config): Config {
           checkMatch(d, at, (m) => errs.push(m));
         });
     }
+    if (cond.compare !== undefined) {
+      if (!Array.isArray(cond.compare) || !cond.compare.length) errs.push(`${where}: if.compare must be a list like [{ expr: "inside - outside", inputs: { inside: 2/1/1, outside: { weather: temperature } }, above: 1 }]`);
+      else
+        cond.compare.forEach((c, i) => {
+          const at = `${where}: if.compare[${i}]`;
+          checkDerivedDef(cfg, knx, at, c, [...derivedNames], undefined, (m) => errs.push(m), ["value", "above", "below"]);
+          if (isMapping(c)) {
+            if (c.value === undefined && c.above === undefined && c.below === undefined) errs.push(`${at}: needs value, above or below`);
+            checkMatch(c, at, (m) => errs.push(m));
+          }
+        });
+    }
     if (cond.climate !== undefined) {
       if (!Array.isArray(cond.climate) || !cond.climate.length) errs.push(`${where}: if.climate must be a list like [{ temperature: 2/1/1, humidity: 2/1/2, field: dewPoint, above: 14 }]`);
       else
@@ -2180,7 +2205,13 @@ export function validate(cfg: Config): Config {
     if (r.when?.type === "variable") {
       if (!cfg.variables) errs.push(`${where}: variable trigger needs the top-level "variables" config`);
       else if (!(r.when.name in vars)) errs.push(`${where}: unknown variable "${r.when.name}" (not in variables)`);
-      else if (r.when.value !== undefined) checkVarValue(r.when.name, r.when.value, where);
+      else {
+        if (r.when.value !== undefined) checkVarValue(r.when.name, r.when.value, where);
+        if (r.when.from !== undefined) {
+          checkVarValue(r.when.name, r.when.from, where);
+          if (r.when.from === r.when.value) errs.push(`${where}: from and value are the same: that is never a change`);
+        }
+      }
     }
     if (r.when?.type === "stock") {
       const w = r.when;

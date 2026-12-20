@@ -1,0 +1,136 @@
+# Rule building blocks: things that make rules shorter and smarter.
+#   scripts + call      a named list of actions used from many rules (the alarm sequence, a flash with parameters)
+#   from                fire on a change from a value, not on every telegram (open -> closed, away -> home)
+#   if.compare          two live values against each other, on the spot ("inside is 3 K warmer than outside")
+#   stat: slope         a trend from the history (pressure falling 1 hPa an hour, a room heating up fast)
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/29-rule-building-blocks.yaml --allow-missing-env
+# Reference: docs/actions.md "Scripts", docs/triggers.md "Changes (from)", docs/conditions.md "Compare two values" and "History".
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/my-knx-alerts
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt:
+  url: "mqtt://localhost:1883"
+
+weather: {}
+
+variables:
+  mode: { values: [home, away, vacation], default: home }
+  setpoint: { values: [20, 21, 22, 23], default: 21 }     # a number: formulas can use it
+
+history:
+  record:
+    - { ga: Air pressure }                # `stat: slope` needs recorded values
+    - { ga: Living room temperature }
+
+groupAddresses:
+  1/0/0: { name: All lights (central),    dpt: "1.001" }
+  1/2/2: { name: Staircase light,         dpt: "1.001" }
+  1/4/2: { name: Hall light,              dpt: "1.001" }
+  2/1/1: { name: Living room temperature, dpt: "9.001" }
+  2/1/10: { name: Air pressure,           dpt: "9.006" }   # hPa
+  2/3/1: { name: Roof window contact,     dpt: "1.019" }   # true = open
+  3/1/1: { name: Blinds living room,      dpt: "5.001" }   # % closed
+  8/0/3: { name: Water leak basement,     dpt: "1.005" }
+  8/0/4: { name: Smoke alarm,             dpt: "1.005" }
+
+# Scripts: inlined into the rule at load, so the trace shows the plain actions. A plain list takes no parameters. With `params`
+# (a list of required names, or a mapping of defaults where null means "required") the {{name}} inside is filled from `with`.
+# Other placeholders ({{ga}}, {{value}}, ...) stay for the run, as in any rule. Scripts may call scripts.
+scripts:
+  alarm:
+    - { action: write, ga: All lights (central), value: true }
+    - { action: webhook, url: *ntfy, body: "Alarm from {{ga}}" }
+  flash:
+    params: { light: null, times: 3 }
+    then:
+      - action: repeat
+        times: "{{times}}"
+        every: 400ms
+        then:
+          - { action: write, ga: "{{light}}", value: true }
+          - { action: delay, for: 300ms }
+          - { action: write, ga: "{{light}}", value: false }
+  full-alarm:                                  # a script that uses others
+    - { action: call, script: alarm }
+    - { action: call, script: flash, with: { light: Staircase light, times: 10 } }
+
+rules:
+
+  # --- scripts + call: one place to change the alarm sequence ---
+
+  - name: Water leak
+    when: { type: telegram, ga: Water leak basement, value: true }
+    then:
+      - { action: call, script: alarm }
+      - { action: call, script: flash, with: { light: Staircase light } }          # times: the default, 3
+
+  - name: Smoke alarm
+    when: { type: telegram, ga: Smoke alarm, value: true }
+    then:
+      - { action: call, script: full-alarm }
+
+  # --- from: a change away from a value ---
+
+  - name: Roof window closed again (it was open)
+    when: { type: telegram, ga: Roof window contact, from: true, value: false }      # open -> closed; a repeated "false" is no change
+    then:
+      - { action: log, message: "roof window closed" }
+
+  - name: Blinds went from fully closed to anything else
+    when: { type: telegram, ga: Blinds living room, from: 100 }                      # no value: any change away from 100
+    then:
+      - { action: write, ga: Hall light, value: true }
+
+  - name: Away -> home (not sleep -> home)
+    when: { type: variable, name: mode, from: away, value: home }
+    then:
+      - { action: write, ga: Hall light, value: true }
+
+  - name: Z2M door sensor opened (per topic, and a field of the JSON)
+    when: { type: mqtt, topic: zigbee2mqtt/front_door, path: contact, from: true, value: false }   # contact: false = open
+    then:
+      - { action: log, message: "front door opened" }
+
+  # --- if.compare: two live values against each other ---
+
+  - name: Airing helps - the outside is cooler than the living room by 3 K
+    when: { type: schedule, every: 30m }
+    if:
+      compare:
+        - { expr: "inside - outside", inputs: { inside: Living room temperature, outside: { weather: temperature } }, above: 3 }
+      weather: [{ field: temperature, above: 12 }]            # but not when it is freezing
+    cooldown: 3h
+    then:
+      - { action: webhook, url: *ntfy, body: "Open the windows: it is cooler outside" }
+
+  - name: Room warmer than 2 K above the setpoint
+    when: { type: schedule, every: 10m }
+    if:
+      compare:
+        - { expr: "t - setpoint", inputs: { t: Living room temperature, setpoint: { variable: setpoint } }, above: 2, round: 1 }   # inputs: a GA, { weather }, { variable } or { derived }
+    then:
+      - { action: write, ga: Blinds living room, value: 80 }
+
+  # --- stat: slope: the trend over a window, in units per hour ---
+
+  - name: Air pressure falling fast - a storm may be coming
+    when: { type: schedule, every: 30m }
+    if: { history: [{ ga: Air pressure, window: 3h, stat: slope, below: -1 }] }       # more than 1 hPa an hour down over the last 3 hours
+    cooldown: 6h
+    then:
+      - { action: webhook, url: *ntfy, body: "Air pressure is falling: bring in the awning?" }
+
+  - name: Living room heating up fast
+    when: { type: schedule, every: 15m }
+    if: { history: [{ ga: Living room temperature, window: 1h, stat: slope, above: 3 }] }   # more than 3 K an hour
+    then:
+      - { action: log, message: "the living room heats up fast: sun on the windows?" }

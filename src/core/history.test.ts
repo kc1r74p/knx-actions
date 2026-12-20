@@ -7,7 +7,7 @@ import { parseDuration, validate, type Config } from "./config";
 import { RuleEngine } from "./engine";
 import type { ActionContext } from "./actions";
 import { conditionFailure } from "../operators/conditions";
-import { historyKey, historyValue, summarize, type HistoryCondition } from "../operators/history";
+import { historyKey, historyValue, slopePerHour, summarize, type HistoryCondition } from "../operators/history";
 import { metrics } from "./metrics";
 
 const dir = mkdtempSync(join(tmpdir(), "knx-history-"));
@@ -168,6 +168,32 @@ describe("if.history", () => {
     expect(historyValue(h, "k", { ago: "24h", change: true }, now, d)).toBe(4); // 4 warmer than this time yesterday
     expect(historyValue(h, "k", { ago: "72h" }, now, d)).toBeUndefined();
     expect(historyValue(h, "k", { ago: "72h", change: true }, now, d)).toBeUndefined();
+  });
+
+  test("slope: the trend per hour, from the samples in the window", () => {
+    const { h } = store();
+    const now = T0 + 6 * H;
+    // pressure: 1013 an hour before the window, then falling 1 hPa an hour
+    h.record("p", 1013, T0 + 2 * H);
+    for (let i = 4; i <= 6; i++) h.record("p", 1013 - (i - 3), T0 + i * H); // 1012 at 4h, 1011 at 5h, 1010 at 6h
+    expect(historyValue(h, "p", { window: "3h", stat: "slope" }, now, d)).toBeCloseTo(-1 / 1.0, 1); // about -1 per hour
+    expect(historyValue(h, "p", { window: "3h", stat: "slope" }, now, d)!).toBeLessThan(-0.5);
+    // a steady value has no trend; one point or none is unknown
+    h.record("flat", 5, T0);
+    expect(historyValue(h, "flat", { window: "3h", stat: "slope" }, now, d)).toBeUndefined(); // one point: nothing to fit
+    h.record("flat", 5, T0 + 5 * H);
+    expect(historyValue(h, "flat", { window: "3h", stat: "slope" }, now, d)).toBe(0);
+    expect(historyValue(h, "nothing", { window: "3h", stat: "slope" }, now, d)).toBeUndefined();
+  });
+
+  test("slopePerHour: a line, noise, nothing to fit", () => {
+    const row = (hours: number, v: number) => ({ t: hours * H, v, n: 1, lo: v, hi: v });
+    expect(slopePerHour([row(1, 10), row(2, 12), row(3, 14)])).toBe(2);
+    expect(slopePerHour([row(1, 10), row(2, 9), row(3, 8)], { t: 0, v: 11 })).toBe(-1);
+    expect(slopePerHour([row(0, 1), row(1, 3), row(2, 2), row(3, 4)])).toBeCloseTo(0.8, 5);
+    expect(slopePerHour([row(1, 10)])).toBeUndefined();
+    expect(slopePerHour([row(1, 10), row(1, 12)])).toBeUndefined(); // no time between them
+    expect(slopePerHour([])).toBeUndefined();
   });
 
   test("condition through the engine (ctx.history), trace reason", async () => {

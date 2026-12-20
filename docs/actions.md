@@ -4,6 +4,7 @@
 - [Pause and resume rules](#pause-and-resume-rules)
 - [Repeat (blink)](#repeat-blink)
 - [Escalation ladder](#escalation-ladder)
+- [Scripts (named lists of actions)](#scripts-named-lists-of-actions)
 - [Fade (dimming ramps)](#fade-dimming-ramps)
 - [Verified writes](#verified-writes)
 
@@ -115,6 +116,44 @@ warm, a tap running.
 - A [notify with `ack`](integrations.md#push-messages-and-acknowledgment) has its own escalation to people until someone
   acknowledges; `escalate` is the general form for anything: sounds, lights, speech, mail.
 - **Dry run:** nothing waits; it logs `escalate: after 30s: ..., after 2m: ...` with what each step would change.
+
+## Scripts (named lists of actions)
+
+The alarm sequence (all lights on, a push, a spoken warning) is the same in the smoke, water and intrusion rules. A script is that list with a name, and `call` uses it:
+
+```yaml
+scripts:
+  alarm:                                         # a plain list: no parameters
+    - { action: write, ga: All lights (central), value: true }
+    - { action: say, speaker: kitchen, text: "Alarm: {{ga}}" }
+    - { action: notify, to: phone, message: "Alarm from {{ga}}", priority: urgent }
+  flash:                                         # with parameters
+    params: { light: null, times: 3 }            # a mapping: names and defaults; null = no default, required. (A list of names means all required.)
+    then:
+      - action: repeat
+        times: "{{times}}"
+        every: 400ms
+        then:
+          - { action: write, ga: "{{light}}", value: true }
+          - { action: delay, for: 300ms }
+          - { action: write, ga: "{{light}}", value: false }
+
+rules:
+  - name: Smoke alarm
+    when: { type: telegram, ga: Smoke alarm, value: true }
+    then:
+      - { action: call, script: alarm }
+      - { action: call, script: flash, with: { light: Staircase light, times: 10 } }
+```
+
+- **Inlined at load.** Every `call` is replaced by the script's actions before anything else looks at the config, so the dry run, the trace, `maxFires` and the engine see plain actions: there is no "script run" at run time, and no way for a call to fail late.
+  `call` works anywhere a list of actions does: in `then`, inside `repeat`, `escalate` steps, `verify.onFail` and `ack.escalate`.
+- **Parameters** are filled in as `{{name}}` in the script, from `with`. A string that is exactly one placeholder (`times: "{{times}}"`) keeps the value's type (a number stays a number); inside longer text it is written out.
+  Group address names work as values (`light: Staircase light`). A missing required parameter, or one the script doesn't have, is an error that names the call.
+- **Other `{{placeholders}}` stay for the run**, so `{{ga}}`, `{{value}}` and the rest of the trigger's event work inside a script as in the rule that calls it. Name a parameter like a placeholder the script also needs (`value`) and the parameter wins: pick another name.
+- **Scripts may call scripts**; a circle (`a` calls `b` calls `a`) or more than 8 levels is an error, also in a script no rule uses. Unknown script names say what exists (`scripts has: alarm, flash`).
+- A script is a list of actions only: no trigger, no conditions. For a reusable rule over many rooms, use `groups` or YAML anchors; for the same actions in many rules, `call`.
+- Included files may hold `scripts` too: they merge by key like `groups`.
 
 ## Fade (dimming ramps)
 

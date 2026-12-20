@@ -40,6 +40,10 @@ rules:
 That is the whole model. The rest of this project is more things that can be a *when*, an *if* or a *then*, and the tools to try them
 safely (`dryRun`, a decision trace, `simulate`). The core and what is an extra: [Overview](docs/overview.md).
 
+The language itself has a few tools that keep rules short: [`from`](docs/triggers.md#changes-from-a-value-from) fires on a change, not on every repeat; [`scripts`](docs/actions.md#scripts-named-lists-of-actions)
+and `call` share an alarm sequence between rules; [`derived`](docs/conditions.md#derived-values-virtual-sensors) and [`if.compare`](docs/conditions.md#compare-two-values) compute values the house doesn't measure;
+[`escalate`](docs/actions.md#escalation-ladder) is a ladder of actions that stops when the problem is gone; and [`maxFires`](docs/operations.md#rule-safety-circuit-breaker-and-persisted-state) pauses a rule that runs away.
+
 <sub>Please do NOT connect your house to anything that can end the
 world (or your job). The authors accept no responsibility for lights turned on at 3 a.m. by over-eager rules.</sub>
 
@@ -171,12 +175,12 @@ warnings), devices and messages (push, Sonos, Hue, WLED, mail), and other system
 | [Overview](docs/overview.md) | the idea, what a rule is, the core and the extras, what it is not |
 | [Features](docs/features.md) | everything it can do, with links |
 | [Config](docs/config.md) | the file, what can be used where, YAML tips, placeholders, secrets, without KNX |
-| [Triggers](docs/triggers.md) | times, sun, circadian light, counters and durations, watchdogs and sequences |
-| [Conditions](docs/conditions.md) | bus state, aggregates, any/not, recent events, house mode, history, anomalies |
-| [Actions](docs/actions.md) | delay, rule, repeat, verified writes |
-| [Integrations](docs/integrations.md) | KNX Secure, MQTT, Home Assistant, webhooks, push, ONVIF, OCPP, email, Modbus, WLED, Hue, ... |
+| [Triggers](docs/triggers.md) | times, sun, circadian light, changes (`from`), counters and durations, watchdogs and sequences |
+| [Conditions](docs/conditions.md) | bus state, aggregates, any/not, recent events, house mode, history and trends, anomalies, room climate, derived values, compare |
+| [Actions](docs/actions.md) | delay, rule, repeat, escalation ladder, scripts (`call`), fade, verified writes |
+| [Integrations](docs/integrations.md) | KNX Secure, MQTT, Home Assistant, webhooks, push, camera snapshots, speech, ONVIF, OCPP, email, Modbus, SNMP, WLED, Hue, ... |
 | [Feeds](docs/feeds.md) | calendars, prices, weather, warnings, lightning, earthquakes, water, stocks, departures, RSS, space, aircraft |
 | [Monitors](docs/monitors.md) | presence, OwnTracks, grid, UPS, power limit, appliances, reachability |
 | [Examples](examples/README.md) | copy-paste configs per feature: lights, blinds, PV, prices, presence, outages, wallbox, notifications, ... |
-| [Recipes](docs/recipes.md) | heat pumps and PV, wallboxes, Shelly/Zigbee2MQTT/Tasmota, intercoms, push messages, Sonos, air conditioning, voice assistants, floor heating |
-| [Operations](docs/operations.md) | dry run and trace, MCP, reload, HTTP, env, deploy, security, networking, caveats, maintenance, dev |
+| [Recipes](docs/recipes.md) | heat pumps and PV, wallboxes, Shelly/Zigbee2MQTT/Tasmota, intercoms, push messages, Sonos, air conditioning, voice assistants, floor heating, media players, Starlink |
+| [Operations](docs/operations.md) | dry run and trace, MCP, reload, HTTP, env, deploy, security, networking, rule safety (`maxFires`, `persist`), backup, caveats, maintenance, dev |
