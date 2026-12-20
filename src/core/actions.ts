@@ -7,6 +7,7 @@ import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
 import { modbusRead, modbusWrite, sunspecRead, sunspecWrite } from "../integrations/modbus";
 import { sendWol } from "../integrations/wol";
+import { payloadBytes, showPayload } from "../operators/netsend";
 import { fadeSteps } from "../operators/fade";
 import { recipients } from "../integrations/mail";
 import { isTelegram, type KnxTelegram, type TriggerEvent } from "./events";
@@ -93,6 +94,8 @@ export interface ActionContext {
   acknowledge?(rule: string, by: string): number;
   /** Current circadian light values ({{circadian.*}}); undefined without location. */
   circadian?(): CircadianValues | undefined;
+  /** Send bytes to host:port over TCP or UDP (tcp / udp actions); `expect` makes a TCP send wait for that text in the reply. */
+  socket?(proto: "tcp" | "udp", target: string, data: Buffer, o: { expect?: string; timeoutMs: number }): Promise<void>;
   /** Send an email through a mail account's smtp server (email action); throws when mail isn't configured. */
   sendMail?(account: string | undefined, m: { to: { name?: string; address: string }[]; subject: string; text: string; attachments?: { name: string; mime: string; bytes: Uint8Array }[] }): Promise<void>;
   /** A camera picture of the top-level `snapshots` (attach on notify / email); throws a short reason when it can't be fetched. */
@@ -448,6 +451,20 @@ const ACTIONS: Handlers = {
         }
       }
       if (failed.length) throw new Error(`escalate: ${failed.length} action(s) failed: ${failed.join("; ")}`);
+    },
+  },
+  tcp: {
+    dry: (a, _ctx, t) => `tcp ${a.host} ${showPayload(a, (s) => renderString(s, t))}${a.expect !== undefined ? ` (expect ${j(a.expect)})` : ""}`,
+    run: (a, ctx, t) => {
+      if (!ctx.socket) throw new Error("tcp is not available here");
+      return ctx.socket("tcp", a.host, payloadBytes(a, (s) => renderString(s, t)), { expect: a.expect === undefined ? undefined : renderString(a.expect, t), timeoutMs: parseDuration(a.timeout ?? "3s")! });
+    },
+  },
+  udp: {
+    dry: (a, _ctx, t) => `udp ${a.host} ${showPayload(a, (s) => renderString(s, t))}`,
+    run: (a, ctx, t) => {
+      if (!ctx.socket) throw new Error("udp is not available here");
+      return ctx.socket("udp", a.host, payloadBytes(a, (s) => renderString(s, t)), { timeoutMs: parseDuration(a.timeout ?? "3s")! });
     },
   },
   wol: { dry: (a, _ctx, t) => `wol ${renderString(a.mac, t)}`, run: (a, _ctx, t) => sendWol(renderString(a.mac, t), a.address, a.port) },

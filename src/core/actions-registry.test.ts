@@ -16,7 +16,7 @@ describe("the action registry", () => {
   });
 
   test("the types are what the config knows", () => {
-    expect([...ACTION_TYPES].sort()).toEqual(["ack", "call", "delay", "email", "escalate", "fade", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "serviced", "set", "sound", "webhook", "wled", "wol", "write"]);
+    expect([...ACTION_TYPES].sort()).toEqual(["ack", "call", "delay", "email", "escalate", "fade", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "serviced", "set", "sound", "tcp", "udp", "webhook", "wled", "wol", "write"]);
   });
 
   // an action that changes something has a one-line description; log, read, delay and repeat have none and run even in a dry run
@@ -25,6 +25,8 @@ describe("the action registry", () => {
     [{ action: "webhook", url: "https://x.example/{{who}}" }, "webhook POST https://x.example/"],
     [{ action: "mqtt", topic: "a/b", payload: { n: 1 }, retain: true }, 'mqtt a/b {"n":1} (retain)'],
     [{ action: "wol", mac: "aa:bb:cc:dd:ee:ff" }, "wol aa:bb:cc:dd:ee:ff"],
+    [{ action: "tcp", host: "10.0.0.5:23", send: "PWON\r", expect: "PWON" }, 'tcp 10.0.0.5:23 "PWON\\r" (expect "PWON")'],
+    [{ action: "udp", host: "10.0.0.5:6454", hex: "41 72 74" }, "udp 10.0.0.5:6454 hex 41 72 74"],
     [{ action: "fade", ga: "1/4/6", to: 60, over: "15m" }, "fade house 1/4/6 from its current value to 60 over 15m"],
     [{ action: "fade", ga: "1/4/6", from: 0, to: 60, over: "15m" }, "fade house 1/4/6 from 0 to 60 over 15m"],
     [{ action: "modbus", host: "10.0.0.5", register: 5, value: 1 } as Action, "modbus 10.0.0.5 unit 1 holding 5 = 1"],

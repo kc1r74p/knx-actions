@@ -11,6 +11,8 @@ import { exprNames, FUNCTIONS, parseExpr } from "../operators/expr";
 import { HISTORY_STATS, historyKey, resolveGa, type HistorySource } from "../operators/history";
 import { ANOMALY_DEFAULTS, ANOMALY_DIRECTIONS, anomalySamples, type AnomalySpec } from "../operators/anomaly";
 import { isMac } from "../integrations/wol";
+import { obisOf, P1_FIELDS } from "../integrations/p1";
+import { parseHex, splitHostPort, MAX_SEND } from "../operators/netsend";
 import { parseAddress, recipients } from "../integrations/mail";
 import { FAMILIES, isWritable, parsePoint, pointNames, writableNames } from "../integrations/sunspec";
 import { regionNames } from "../monitors/gridlimits";
@@ -403,6 +405,28 @@ function checkSay(a: SayAction, cfg: Config, err: (m: string) => void) {
     err("say on a sonos or upnp speaker needs speech.engine (Piper's HTTP server or an OpenAI-compatible one)");
 }
 
+function checkSocket(a: Extract<Action, { action: "tcp" | "udp" }>, err: (m: string) => void) {
+  const kind = a.action;
+  if (isPlaceholder(a.host)) err(`${kind} host can't be a {{placeholder}}: an incoming message must not pick where to send`);
+  else if (!splitHostPort(a.host)) err(`${kind} needs "host" as host:port, like "192.168.1.40:23"`);
+  if ((a.send === undefined) === (a.hex === undefined)) err(`${kind} needs exactly one of "send" (text) or "hex" (bytes)`);
+  if (a.send !== undefined) {
+    if (typeof a.send !== "string" || !a.send) err(`${kind} send must be non-empty text`);
+    else if (!isPlaceholder(a.send) && Buffer.byteLength(a.send) > MAX_SEND) err(`${kind} send is more than ${MAX_SEND} bytes`);
+  }
+  if (a.hex !== undefined) {
+    if (typeof a.hex !== "string") err(`${kind} hex must be text like "50 57 4F 4E 0D"`);
+    else if (!isPlaceholder(a.hex))
+      try {
+        if (parseHex(a.hex).length > MAX_SEND) err(`${kind} hex is more than ${MAX_SEND} bytes`);
+      } catch (e) {
+        err(`${kind} ${(e as Error).message}`);
+      }
+  }
+  if (kind === "tcp" && a.expect !== undefined && !(typeof a.expect === "string" && a.expect)) err("tcp expect must be non-empty text");
+  if (a.timeout !== undefined && !parseDuration(a.timeout)) err(`${kind} timeout must be a duration like "3s"`);
+}
+
 function checkSound(a: SoundAction, cfg: Config, err: (m: string) => void) {
   if (!cfg.speech) err('sound action needs the top-level "speech" section (a sonos speaker and speech.baseUrl)');
   const names = Array.isArray(a.speaker) ? a.speaker : [a.speaker];
@@ -632,7 +656,7 @@ function checkWarningFilter(w: { severity?: unknown; match?: unknown; source?: u
   if (w.source !== undefined && !cfg.warnings?.sources?.some((s) => s.source === w.source)) err(`warning source "${w.source}" is not in warnings.sources`);
 }
 
-const PRICE_SOURCES = ["energy-charts", "awattar", "tibber"];
+const PRICE_SOURCES = ["energy-charts", "awattar", "tibber", "nordpool", "octopus"];
 
 const ROUTER_NEEDS: Record<RouterType, string> = {
   fritzbox: "password, and user (a FRITZ!Box user; every FRITZ!OS since 7.25 has one)",
@@ -905,6 +929,14 @@ export function validate(cfg: Config): Config {
         errs.push('prices.zone is required for energy-charts: a bidding zone like "DE-LU", "AT", "FR", "NL", "BE", "CH", "DK1"');
       if (p.source === "awattar" && p.zone !== undefined && !["de", "at"].includes(String(p.zone).toLowerCase())) errs.push("prices.zone for awattar must be de or at");
       if (p.source === "tibber" && !(typeof p.token === "string" && p.token.trim())) errs.push('prices.token is required for tibber: token: "${TIBBER_TOKEN}"');
+      if (p.source === "nordpool" && !(typeof p.zone === "string" && /^[A-Z0-9-]+$/i.test(p.zone)))
+        errs.push('prices.zone is required for nordpool: a delivery area like "SE3", "NO1", "DK1", "FI", "EE", "DE-LU"');
+      if (p.currency !== undefined && !(p.source === "nordpool" && typeof p.currency === "string" && /^[A-Z]{3}$/.test(p.currency)))
+        errs.push('prices.currency only works with nordpool and is a code like "EUR", "SEK", "NOK", "DKK"');
+      if (p.source === "octopus" && !(typeof p.zone === "string" && /^[A-HJ-NP-P]$/i.test(p.zone)))
+        errs.push('prices.zone is required for octopus: your region letter, A-P without I and O (C = London; see the Octopus Agile page)');
+      if (p.product !== undefined && !(p.source === "octopus" && typeof p.product === "string" && /^[A-Z0-9-]+$/i.test(p.product)))
+        errs.push('prices.product only works with octopus and is a product code like "AGILE-24-10-01"');
     }
     if (!((parseDuration(p?.every ?? "1h") ?? 0) >= 5 * 60_000)) errs.push('prices.every must be a duration of at least 5m, like "1h"');
   }
@@ -1292,7 +1324,7 @@ export function validate(cfg: Config): Config {
       if (s.field !== undefined && s.field !== "price" && s.field !== "change") err("stock field must be price or change");
     } else {
       const r = (cfg.rules ?? []).find((x) => x?.name === name);
-      if (!r || !isPollTrigger(r.when)) err(`poll: "${name}" must be the name of a rule with an http, modbus or snmp trigger`);
+      if (!r || !isPollTrigger(r.when)) err(`poll: "${name}" must be the name of a rule with an http, modbus, snmp or p1 trigger`);
     }
   };
   const historyKeys = new Set<string>();
@@ -1580,6 +1612,7 @@ export function validate(cfg: Config): Config {
     }
     if (a.action === "say") checkSay(a, cfg, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "sound") checkSound(a, cfg, (m) => errs.push(`${where}: ${m}`));
+    if (a.action === "tcp" || a.action === "udp") checkSocket(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "wled") checkWled(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "hue") checkHue(a, (m) => errs.push(`${where}: ${m}`));
     if (a.action === "wol") {
@@ -2074,6 +2107,15 @@ export function validate(cfg: Config): Config {
       if (w.timeout !== undefined && !parseDuration(w.timeout)) errs.push(`${where}: snmp timeout must be a duration like "5s"`);
       if (w.scale !== undefined && !(typeof w.scale === "number" && Number.isFinite(w.scale) && w.scale !== 0)) errs.push(`${where}: snmp scale must be a number other than 0, like 0.1`);
       checkMatch(w, "snmp", (m) => errs.push(`${where}: ${m}`));
+    }
+    if (r.when?.type === "p1") {
+      const w = r.when;
+      if (typeof w.host !== "string" || !w.host.trim() || /\s|\/\//.test(w.host) || !splitHostPort(/:\d+$/.test(w.host) ? w.host : `${w.host}:23`))
+        errs.push(`${where}: p1 needs "host", the P1 reader's IP or name with an optional :port (default 23)`);
+      if (typeof w.field !== "string" || !obisOf(w.field)) errs.push(`${where}: p1 needs "field": ${Object.keys(P1_FIELDS).join(", ")} or an OBIS code like "1-0:1.7.0"`);
+      if (w.timeout !== undefined && !parseDuration(w.timeout)) errs.push(`${where}: p1 timeout must be a duration like "15s"`);
+      if (w.scale !== undefined && !(typeof w.scale === "number" && Number.isFinite(w.scale) && w.scale !== 0)) errs.push(`${where}: p1 scale must be a number other than 0, like 1000`);
+      checkMatch(w, "p1", (m) => errs.push(`${where}: ${m}`));
     }
     if (r.when && isPollTrigger(r.when) && !((parseDuration(r.when.every) ?? 0) >= 1000))
       errs.push(`${where}: ${r.when.type} trigger needs "every", a duration of at least 1s like "30s" or "10m"`);

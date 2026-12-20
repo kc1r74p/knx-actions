@@ -89,7 +89,7 @@ describe("weather extras", () => {
     expect(v).toMatchObject({ thunderstorm: 1, "nextHour.thunderstorm": 0, "today.thunderstorm": 1, "tomorrow.thunderstorm": 0 });
   });
   test("air quality and pollen", () => {
-    expect(parseAirQuality({ current: { pm2_5: 21.3, european_aqi: 49, birch_pollen: 120.5, grass_pollen: null } })).toEqual({ "air.pm25": 21.3, "air.aqi": 49, "pollen.birch": 120.5 });
+    expect(parseAirQuality({ current: { pm2_5: 21.3, european_aqi: 49, birch_pollen: 120.5, grass_pollen: null, uv_index: 3.4 } })).toEqual({ "air.pm25": 21.3, "air.aqi": 49, "air.uv": 3.4, "pollen.birch": 120.5 });
   });
 });
 

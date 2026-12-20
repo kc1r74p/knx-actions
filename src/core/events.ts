@@ -48,13 +48,21 @@ export interface SnmpPollEvent {
   value: number | string;
 }
 
+/** Result of a p1 trigger poll. */
+export interface P1PollEvent {
+  host: string;
+  obis: string; // the OBIS code of the value, like "1-0:1.7.0"
+  field: string; // what the rule asked for (a name or the code)
+  value: number | string;
+}
+
 /** Result of a derived trigger evaluation. */
 export interface DerivedPollEvent {
   derived: string;
   value: number | undefined;
 }
 
-export type PollEvent = HttpPollEvent | ModbusPollEvent | SnmpPollEvent | DerivedPollEvent;
+export type PollEvent = HttpPollEvent | ModbusPollEvent | SnmpPollEvent | P1PollEvent | DerivedPollEvent;
 
 /** A price trigger fired: the slot's price (below/above) or the block's average (cheapest/expensive). */
 export interface PriceEvent {

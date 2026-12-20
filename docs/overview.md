@@ -53,7 +53,7 @@ example and tests against a fake. They fall into six families:
 | **Home context** | presence and routers, OwnTracks `zone`, calendars and holidays, sun position, circadian light, `moon` | [Monitors](monitors.md), [Feeds](feeds.md), [Triggers](triggers.md) |
 | **Energy** | `price`, `renewable`, `grid`, `ups`, `limit` (§14a), `ocpp` wallboxes, Modbus and SunSpec | [Feeds](feeds.md), [Monitors](monitors.md), [Integrations](integrations.md) |
 | **The world outside** | `weather`, `warning`, `earthquake`, `water`, `space`, `stock`, `departure`, `aircraft`, `rss` | [Feeds](feeds.md) |
-| **Devices and messages** | `notify` (ntfy, Pushover, Telegram, Gotify) with acknowledgment, `email` and `mail`, `call` (FRITZ!Box), `onvif`, `say` and `sound` (Sonos), `wled`, `hue`, `wol` | [Integrations](integrations.md) |
+| **Devices and messages** | `notify` (ntfy, Pushover, Telegram, Gotify) with acknowledgment, `email` and `mail`, `call` (FRITZ!Box), `onvif`, `say` and `sound` (Sonos), `wled`, `hue`, `wol`, `tcp`, `udp` | [Integrations](integrations.md) |
 | **Other systems** | MQTT discovery (`entities`) for Home Assistant, Alexa, Google and Apple, Home Assistant, Shelly, Zigbee2MQTT, Tasmota | [Integrations](integrations.md), [Recipes](recipes.md) |
 
 The complete list, with links to every feature: [Features](features.md).

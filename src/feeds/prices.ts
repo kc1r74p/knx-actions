@@ -1,5 +1,5 @@
-// Day-ahead electricity prices: energy-charts (Fraunhofer ISE, free, many EU bidding zones), aWATTar (DE/AT, free)
-// or Tibber (your tariff incl. fees, needs a token). Pure helpers pick the cheapest / most expensive block of time;
+// Day-ahead electricity prices: energy-charts (Fraunhofer ISE, free, many EU bidding zones), aWATTar (DE/AT, free),
+// Nord Pool (Nordics and Baltics, free), Octopus Agile (UK, free) or Tibber (your tariff incl. fees, needs a token). Pure helpers pick the cheapest / most expensive block of time;
 // `PriceFeed` keeps the slots fresh. Prices are per kWh (EUR/MWh sources divided by 1000).
 
 import { parseDuration, type PricesConfig, type RenewablesConfig } from "../core/config";
@@ -47,6 +47,32 @@ export function parseAwattar(j: any): PriceSlot[] {
   return d
     .filter((x) => typeof x?.start_timestamp === "number" && typeof x?.end_timestamp === "number" && typeof x?.marketprice === "number")
     .map((x) => ({ start: x.start_timestamp, end: x.end_timestamp, price: x.marketprice / 1000 }))
+    .sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Nord Pool day-ahead: { multiAreaEntries: [{ deliveryStart, deliveryEnd, entryPerArea: { SE3: 45.2 } }] } in currency/MWh.
+ * Slots without a price for `area` are skipped.
+ */
+export function parseNordpool(j: any, area: string): PriceSlot[] {
+  const e: any[] = Array.isArray(j?.multiAreaEntries) ? j.multiAreaEntries : [];
+  const want = area.toUpperCase();
+  return e
+    .map((x) => {
+      const per = x?.entryPerArea ?? {};
+      const key = Object.keys(per).find((k) => k.toUpperCase() === want);
+      return { start: Date.parse(x?.deliveryStart), end: Date.parse(x?.deliveryEnd), price: key === undefined ? NaN : per[key] / 1000 };
+    })
+    .filter((x) => Number.isFinite(x.start) && Number.isFinite(x.end) && typeof x.price === "number" && Number.isFinite(x.price))
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Octopus Agile standard-unit-rates: { results: [{ value_inc_vat (pence per kWh), valid_from, valid_to }] } -> pounds per kWh incl. VAT. */
+export function parseOctopus(j: any): PriceSlot[] {
+  const r: any[] = Array.isArray(j?.results) ? j.results : [];
+  return r
+    .map((x) => ({ start: Date.parse(x?.valid_from), end: Date.parse(x?.valid_to), price: typeof x?.value_inc_vat === "number" ? Math.round(x.value_inc_vat * 1e3) / 1e5 : NaN }))
+    .filter((x) => Number.isFinite(x.start) && Number.isFinite(x.end) && Number.isFinite(x.price))
     .sort((a, b) => a.start - b.start);
 }
 
@@ -135,6 +161,20 @@ export async function fetchPrices(cfg: PricesConfig, io: PriceIO = defaultIO, no
     case "awattar": {
       const tld = (cfg.zone ?? "de").toLowerCase() === "at" ? "at" : "de";
       return parseAwattar(await io.fetch(`https://api.awattar.${tld}/v1/marketdata?start=${today.getTime()}&end=${after.getTime()}`));
+    }
+    case "nordpool": {
+      const get = (d: Date) =>
+        io.fetch(`https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices?${new URLSearchParams({ date: ymd(d), market: "DayAhead", deliveryArea: cfg.zone!.toUpperCase(), currency: cfg.currency ?? "EUR" })}`);
+      const next = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+      const first = parseNordpool(await get(today), cfg.zone!);
+      // tomorrow is published around 13:00 CET; before that Nord Pool answers 204 (no body), which isn't an error
+      const second = await get(next).then((j) => parseNordpool(j, cfg.zone!), () => [] as PriceSlot[]);
+      return [...first, ...second];
+    }
+    case "octopus": {
+      const product = cfg.product ?? "AGILE-24-10-01";
+      const q = new URLSearchParams({ period_from: today.toISOString(), period_to: after.toISOString(), page_size: "200" });
+      return parseOctopus(await io.fetch(`https://api.octopus.energy/v1/products/${product}/electricity-tariffs/E-1R-${product}-${cfg.zone!.toUpperCase()}/standard-unit-rates/?${q}`));
     }
     case "tibber":
       return parseTibber(

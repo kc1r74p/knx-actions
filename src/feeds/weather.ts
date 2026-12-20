@@ -35,6 +35,7 @@ export const AIR_FIELDS = [
   "air.usAqi", // US AQI
   "air.ozone", // µg/m³
   "air.no2", // µg/m³
+  "air.uv", // UV index
   "pollen.alder", // grains/m³
   "pollen.birch",
   "pollen.grass",
@@ -51,6 +52,7 @@ const AIR_PARAMS: Record<string, string> = {
   us_aqi: "air.usAqi",
   ozone: "air.ozone",
   nitrogen_dioxide: "air.no2",
+  uv_index: "air.uv",
   alder_pollen: "pollen.alder",
   birch_pollen: "pollen.birch",
   grass_pollen: "pollen.grass",
