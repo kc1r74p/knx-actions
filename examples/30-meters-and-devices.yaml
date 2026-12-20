@@ -1,0 +1,92 @@
+# Smart meter, devices with a plain network protocol, and more price sources.
+#   p1        a smart meter's P1 telegram (DSMR) from a P1 reader on your network
+#   tcp/udp   bytes to a receiver, a projector, an Art-Net node, a KEBA wallbox, a relay board
+#   prices    Nord Pool (Nordics, Baltics) and Octopus Agile (UK) next to energy-charts, aWATTar and Tibber
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/30-meters-and-devices.yaml --allow-missing-env
+# Reference: docs/integrations.md "Smart meter P1 (DSMR)" and "TCP and UDP", docs/feeds.md "Electricity prices".
+
+timezone: Europe/Stockholm
+location: { latitude: 59.33, longitude: 18.07 }
+
+vars:
+  ntfy: &ntfy https://ntfy.sh/my-knx-alerts
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+prices:
+  source: nordpool                                      # no key. Others: octopus (zone: your region letter), energy-charts, awattar, tibber
+  zone: SE3                                             # delivery area: SE1-4, NO1-5, DK1-2, FI, EE, LV, LT, ...
+  currency: SEK                                         # default EUR
+
+groupAddresses:
+  5/0/1: { name: Cinema scene,             dpt: "17.001" }
+  5/0/2: { name: Projector,                dpt: "1.001" }
+  5/0/3: { name: Stage lights,             dpt: "1.001" }
+  6/1/1: { name: Dishwasher start,         dpt: "1.001" }
+  7/7/20: { name: Grid power (meter),      dpt: "14.056" }
+  7/7/21: { name: Gas meter,               dpt: "14.076" }
+
+history:
+  record:
+    - { poll: Grid power from the smart meter }          # the value of every poll, for charts and if.history
+
+rules:
+  # --- Smart meter (P1) -----------------------------------------------------------------------
+  # Reader: an ESP "P1 reader" with a telnet/TCP output (port 23), or ser2net on a Pi with the USB cable. One connection at a time.
+  - name: Grid power from the smart meter
+    when: { type: p1, host: 192.168.1.61, field: power, scale: 1000, every: 10s }        # kW -> W
+    then:
+      - { action: write, ga: 7/7/20, value: "{{value}}" }
+
+  - name: Drawing more than 5 kW for 2 minutes
+    when: { type: p1, host: 192.168.1.61, field: power, scale: 1000, every: 10s, above: 5000, for: 2m }
+    then:
+      - { action: webhook, url: *ntfy, body: "Drawing {{value}} W from the grid" }
+
+  - name: Gas meter to KNX
+    when: { type: p1, host: 192.168.1.61, field: gas, every: 5m }                       # m3, the meter updates it every 5 minutes (some hourly)
+    then:
+      - { action: write, ga: 7/7/21, value: "{{value}}" }
+
+  - name: Voltage too high on phase 1
+    when: { type: p1, host: 192.168.1.61, field: voltageL1, every: 1m, above: 253, for: 5m }
+    then:
+      - { action: webhook, url: *ntfy, body: "Voltage on L1 is {{value}} V" }
+
+  - name: Meter reading by its OBIS code (tariff 2 import)
+    when: { type: p1, host: 192.168.1.61, field: "1-0:1.8.2", every: 1h }
+    then:
+      - { action: log, message: "Import, tariff 2: {{value}} kWh" }
+
+  # --- Bytes to devices (tcp, udp) --------------------------------------------------------------
+  - name: Cinema scene -> receiver on, input DVD
+    when: { type: telegram, ga: 5/0/1, value: 2 }
+    then:
+      - { action: tcp, host: "192.168.1.40:23", send: "PWON\r" }                        # Denon / Marantz telnet
+      - { action: delay, for: 3s }
+      - { action: tcp, host: "192.168.1.40:23", send: "SIDVD\r" }
+
+  - name: Projector off (PJLink) and check it answered OK
+    when: { type: telegram, ga: 5/0/2, value: false }
+    then:
+      - { action: tcp, host: "192.168.1.41:4352", send: "%1POWR 0\r", expect: "%1POWR=OK" }   # fails (and logs) without the OK
+
+  - name: Stage lights on -> Art-Net, universe 0, channels 1-4
+    when: { type: telegram, ga: 5/0/3, value: true }
+    then:
+      - { action: udp, host: "192.168.1.70:6454", hex: "41 72 74 2d 4e 65 74 00 00 50 00 0e 00 00 00 00 00 04 ff 80 00 ff" }
+
+  - name: Very high price -> KEBA wallbox down to 6 A
+    when: { type: price, above: 2 }                      # any trigger works: here a price above 2 SEK per kWh
+    then:
+      - { action: udp, host: "192.168.1.82:7090", send: "curr 6000" }                  # milliamps
+
+  # --- Prices -----------------------------------------------------------------------------------
+  - name: Dishwasher in the cheapest 3 hours tonight
+    when: { type: price, cheapest: 3h, within: ["20:00", "07:00"] }
+    if: { state: [{ ga: 6/1/1, value: false }] }
+    then:
+      - { action: write, ga: 6/1/1, value: true }

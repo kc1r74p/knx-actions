@@ -2,7 +2,9 @@
 
 - [Recipes: heat pumps and PV](#recipes-heat-pumps-and-pv)
 - [Recipes: wallboxes](#recipes-wallboxes)
+- [Recipes: PV inverters and batteries over Modbus (Victron, Huawei)](#recipes-pv-inverters-and-batteries-over-modbus-victron-huawei)
 - [Recipes: Shelly, Zigbee2MQTT, Tasmota](#recipes-shelly-zigbee2mqtt-tasmota)
+- [Recipes: weather stations (Ecowitt)](#recipes-weather-stations-ecowitt)
 - [Recipes: door intercoms and cameras](#recipes-door-intercoms-and-cameras)
 - [Recipes: push and chat messages](#recipes-push-and-chat-messages)
 - [Recipes: Sonos](#recipes-sonos)
@@ -300,6 +302,22 @@ release it after 15 stable minutes.
     - { action: webhook, url: "http://192.168.1.80/api/set?frc=0", method: GET }
 ```
 
+**KEBA KeContact P20 / P30 (UDP, port 7090):** the box takes short text commands over UDP once its UDP interface is switched on (DIP
+switch, see the manual). The [`udp` action](integrations.md#tcp-and-udp) sends them; it doesn't read the answer, so use it for commands and
+get the state from the box's Modbus or from evcc.
+
+```yaml
+- name: Grid unstable -> KEBA down to 6 A
+  when: { type: grid, event: unstable }
+  then:
+    - { action: udp, host: "192.168.1.82:7090", send: "curr 6000" }      # milliamps, 6000-32000
+
+- name: Night -> KEBA enabled
+  when: { type: schedule, at: "22:00" }
+  then:
+    - { action: udp, host: "192.168.1.82:7090", send: "ena 1" }          # "ena 0" disables charging
+```
+
 **openWB, Tinkerforge WARP and others with MQTT:** they publish their state on MQTT too, with their own topic
 names. Find the topic for the charging state with `mosquitto_sub -t '#' -v` while plugging in, then use an `mqtt`
 trigger with `value` (and `path` for JSON payloads), like the evcc recipes.
@@ -331,6 +349,70 @@ box enters that state:
 **Not covered:** EEBus, and cloud-only APIs (Easee, Zaptec, Wallbox). OCPP: see [OCPP wallboxes](integrations.md#ocpp-wallboxes)
 (the box talks to *one* backend, so knx-actions then replaces the vendor cloud or company billing).
 
+## Recipes: PV inverters and batteries over Modbus (Victron, Huawei)
+
+SMA, Fronius, SolarEdge and others speak [SunSpec](integrations.md#sunspec-pv-inverters-and-meters), where you name the value and
+the register table is built in. **Victron** and **Huawei** have their own register lists, so you give the register, its format and
+its scale in a plain [`modbus` trigger](integrations.md#modbus-tcp). The tables below are a starting point; **check the register
+numbers, units and signs against the manual of your firmware** (they change between models and versions) and against the vendor's app once.
+
+**Victron (Cerbo GX, Venus OS):** switch on *Settings -> Services -> Modbus/TCP*. The `system` service (the whole installation) is unit `100`
+on port 502, registers are holding registers; Victron's "CCGX-Modbus-TCP-register-list" has every register.
+
+| Value | Register | Format, scale | Note |
+| --- | --- | --- | --- |
+| Battery voltage | 840 | `uint16`, `scale: 0.1` | V |
+| Battery current | 841 | `int16`, `scale: 0.1` | A, positive = charging |
+| Battery power | 842 | `int16` | W, positive = charging |
+| Battery state of charge | 843 | `uint16` | % |
+| Grid power L1, L2, L3 | 820, 821, 822 | `int16` | W, positive = from the grid |
+| Consumption L1, L2, L3 | 817, 818, 819 | `uint16` | W |
+| PV power on the DC side | 850 | `uint16` | W |
+
+```yaml
+- name: Victron battery state of charge -> KNX (DPT 5.001)
+  when: { type: modbus, host: 192.168.1.90, unit: 100, register: 843, every: 30s }
+  then:
+    - { action: write, ga: 7/8/1, value: "{{value}}" }
+
+- name: Battery below 15 % -> heating rod off
+  when: { type: modbus, host: 192.168.1.90, unit: 100, register: 843, every: 30s, below: 15, for: 5m }
+  then:
+    - { action: write, ga: 7/3/1, value: false, verify: { ga: 7/3/11 } }
+
+- name: Grid import above 3 kW for 5 minutes -> push
+  when: { type: modbus, host: 192.168.1.90, unit: 100, register: 820, format: int16, every: 15s, above: 3000, for: 5m }
+  then:
+    - { action: notify, to: phone, message: "Importing {{value}} W on L1" }
+```
+
+Writing (the ESS grid setpoint) is possible with the [`modbus` action](integrations.md#modbus-tcp), but a wrong value drains or overcharges the
+battery: read the register list's notes on it first, keep a `cooldown`, and see [Safety with heavy loads](#safety-with-heavy-loads).
+
+**Huawei SUN2000 (with or without LUNA2000 battery):** Modbus TCP is off by default and has to be switched on by the installer (on the inverter
+or the SDongle; port 502, unit `0` or `1`, try both). 32-bit values need `format: int32` or `uint32`.
+
+| Value | Register | Format, scale | Note |
+| --- | --- | --- | --- |
+| Active power (AC out) | 32080 | `int32` | W |
+| Input power (PV) | 32064 | `int32` | W |
+| Daily energy yield | 32114 | `uint32`, `scale: 0.01` | kWh |
+| Meter active power | 37113 | `int32` | W, Huawei counts feed-in as positive: check against the app |
+| Battery charge / discharge power | 37001 | `int32` | W, positive = charging |
+| Battery state of charge | 37004 | `uint16`, `scale: 0.1` | %; newer firmware also has it at 37760 |
+
+```yaml
+- name: Huawei PV input power -> KNX (DPT 14.056, W)
+  when: { type: modbus, host: 192.168.1.91, unit: 1, register: 32064, format: int32, every: 30s }
+  then:
+    - { action: write, ga: 7/8/2, value: "{{value}}" }
+```
+
+- **One client at a time:** inverters and GX devices handle only a few Modbus connections. Don't poll faster than you need (15-30 s), and keep
+  Home Assistant, evcc and knx-actions from all polling the same registers.
+- **Growatt, Sungrow, Kostal and others:** the same way. Take the register, format and scale from the vendor's "Modbus protocol" PDF.
+  Many sit behind an RS485 gateway: the register numbers are the same, the host is the gateway.
+
 ## Recipes: Shelly, Zigbee2MQTT, Tasmota
 
 No extra integration needed: these speak HTTP or MQTT, so `webhook`, `mqtt` and MQTT triggers cover them.
@@ -348,6 +430,41 @@ Many devices publish JSON objects; match one field with `path`.
   when: { type: mqtt, topic: shelly-pump/status/switch:0, path: output }
   then:
     - { action: write, ga: 7/0/2, value: "{{value.output}}" }
+```
+
+**Shelly Gen1** (Shelly 1, 1PM, 2.5, Plug S, ...; HTTP is the plain relay URL, MQTT uses `shellies/<id>/...`):
+
+```yaml
+- name: KNX switch on -> Shelly Gen1 relay
+  when: { type: telegram, ga: 7/0/3, value: true }
+  then:
+    - { action: webhook, method: GET, url: "http://192.168.1.61/relay/0?turn=on" }
+
+- name: KNX switch off -> Shelly Gen1 relay
+  when: { type: telegram, ga: 7/0/3, value: false }
+  then:
+    - { action: webhook, method: GET, url: "http://192.168.1.61/relay/0?turn=off" }
+
+- name: Shelly Gen1 power -> KNX (DPT 14.056, W)
+  when: { type: mqtt, topic: shellies/shelly1pm-ABC123/relay/0/power }
+  then:
+    - { action: write, ga: 7/0/4, value: "{{value}}" }
+
+# the same over MQTT: { action: mqtt, topic: shellies/shelly1pm-ABC123/relay/0/command, payload: "on" }   (or "off", "toggle")
+```
+
+**A Shelly input or button into a rule** works with its action URLs (Gen1) or webhooks (Gen2) in the Shelly's web UI. Each one is a plain GET to
+an [incoming webhook](integrations.md#incoming-webhooks) with `get: true`; put your own `event` parameter in the URL and filter on it:
+
+```yaml
+webhooks:
+  shelly: { token: "${SHELLY_HOOK_TOKEN}", get: true }
+
+rules:
+  - name: Shelly button long press -> all lights off
+    when: { type: webhook, hook: shelly, query: event, value: long }       # http://knx-actions:8080/hooks/shelly?token=...&event=long
+    then:
+      - { action: write, ga: 1/0/0, value: false }
 ```
 
 **Zigbee2MQTT** (Zigbee buttons, sensors and lamps next to KNX):
@@ -382,6 +499,88 @@ Many devices publish JSON objects; match one field with `path`.
   then:
     - { action: write, ga: 7/1/2, value: true }
 ```
+
+**Tasmota, more:** sensor values come in `tele/<topic>/SENSOR` as JSON, availability in `tele/<topic>/LWT` (`Online` / `Offline`); the
+HTTP command interface is a GET.
+
+```yaml
+- name: Tasmota plug power -> KNX (DPT 14.056, W)
+  when: { type: mqtt, topic: tele/coffee_plug/SENSOR, path: ENERGY.Power }
+  then:
+    - { action: write, ga: 7/1/3, value: "{{value}}" }
+
+- name: Tasmota plug offline -> push
+  when: { type: mqtt, topic: tele/coffee_plug/LWT, value: Offline }
+  then:
+    - { action: notify, to: phone, message: "Coffee plug is offline" }
+
+- name: KNX scene -> Tasmota over HTTP (no MQTT)
+  when: { type: telegram, ga: 7/1/4, value: true }
+  then:
+    - { action: webhook, method: GET, url: "http://192.168.1.62/cm?cmnd=Power%20On" }      # add &user=admin&password=${TASMOTA_PW} if set
+```
+
+**ESPHome** (MQTT: `<topic_prefix>/<domain>/<name>/state`, switches and lights take `.../command`; the prefix defaults to the node name, the name is lower case with underscores):
+
+```yaml
+- name: ESPHome door contact open -> KNX
+  when: { type: mqtt, topic: garage-node/binary_sensor/garage_door/state, value: "ON" }
+  then:
+    - { action: write, ga: 2/1/5, value: true }
+
+- name: ESPHome door contact closed -> KNX
+  when: { type: mqtt, topic: garage-node/binary_sensor/garage_door/state, value: "OFF" }
+  then:
+    - { action: write, ga: 2/1/5, value: false }
+
+- name: KNX -> ESPHome relay
+  when: { type: telegram, ga: 7/2/1, value: true }
+  then:
+    - { action: mqtt, topic: garage-node/switch/pump/command, payload: "ON" }
+
+# without MQTT: ESPHome's web_server has a REST API (GET /sensor/<id> -> {"value": 21.3, ...}, POST /switch/<id>/turn_on)
+- name: ESPHome temperature (REST) -> KNX
+  when: { type: http, url: "http://192.168.1.63/sensor/garage_temperature", path: value, every: 1m }
+  then:
+    - { action: write, ga: 4/3/1, value: "{{value}}" }
+```
+
+## Recipes: weather stations (Ecowitt)
+
+Ecowitt gateways (GW1100, GW2000, WS3910, ...) and consoles that offer the same upload upload to a "custom server": in the WS View Plus app under
+*Weather Services -> Customized*, choose the **Ecowitt** protocol, enter your knx-actions host, the port (`8080` by default), the upload
+interval and a path. That is an HTTP POST with form fields (`tempf`, `humidity`, `windspeedmph`, `windgustmph`, `uv`, `rainratein`,
+`dailyrainin`, `baromrelin`, `soilmoisture1`, ... in US units, plus the station's `PASSKEY`), which is exactly an
+[incoming webhook](integrations.md#incoming-webhooks). Form values are text; `above` and `below` read them as numbers.
+
+```yaml
+webhooks:
+  weather: { token: "${WEATHER_HOOK_TOKEN}" }      # at least 16 characters
+
+rules:
+  - name: Gust above 35 mph -> awning in
+    when: { type: webhook, hook: weather, path: windgustmph, above: 35 }
+    then:
+      - { action: write, ga: 3/1/1, value: true }                          # awning up
+  - name: Station humidity -> KNX (DPT 9.007)
+    when: { type: webhook, hook: weather, path: humidity }
+    then:
+      - { action: write, ga: 4/2/6, value: "{{value}}" }
+  - name: Rain rate above 0 -> windows closed warning
+    when: { type: webhook, hook: weather, path: rainratein, above: 0 }
+    then:
+      - { action: notify, to: phone, message: "It started to rain" }
+```
+
+- **The token:** the gateway can't send a header, so the token goes in the path field: `/hooks/weather?token=<token>`. Whether the app accepts a
+  `?` in that field depends on the app version: test it once (the call shows up in the log and `/status`). If it refuses, let a reverse proxy
+  (Caddy, nginx) rewrite a fixed path to `/hooks/weather` and add the `Authorization` header, and keep the port on your LAN.
+- **Every update fires every rule without a filter** (every 16 to 60 seconds, as set in the app): give rules a `path` with `above` / `below` / `value`,
+  and a `cooldown` on the ones that act. The webhook trigger has no `for`; to wait out a gust, write the value to a KNX object and use that.
+- **Temperatures are in °F** in the Ecowitt protocol (`tempf`: 68 °F = 20 °C), wind in mph, rain in inches. Put the converted numbers in your
+  thresholds, or take °C from the [`weather` feed](feeds.md#weather-and-forecast) for the same place.
+- For a local-only path without a custom server, the gateway's own HTTP API (`http://<gateway>/get_livedata_info`) is a JSON document you can poll
+  with an [`http` trigger](integrations.md#polling-http-apis); its list layout is awkward (values with units in text), so the push is easier.
 
 ## Recipes: door intercoms and cameras
 
@@ -541,6 +740,23 @@ works with a `GET` (register your number there for an API key; keep the text URL
   method: GET
   url: "https://api.callmebot.com/whatsapp.php?phone=${WA_PHONE}&apikey=${WA_APIKEY}&text=Water+alarm+in+the+basement"
 ```
+
+**Apprise** ([apprise-api](https://github.com/caronc/apprise-api)) is one self-hosted container that sends to more than 90 services (Matrix,
+Mattermost, Rocket.Chat, Home Assistant notifications, SMS gateways, email, ...) from one HTTP call. The service URLs, with their secrets,
+stay in the Apprise container's config, not in knx-actions:
+
+```yaml
+# docker compose: apprise next to knx-actions
+#   apprise: { image: caronc/apprise:latest, ports: ["8000:8000"], volumes: ["./apprise:/config"] }
+# then create a config key "knx" in its web UI (http://host:8000/config) with your service URLs, optionally tagged
+
+- action: webhook
+  url: http://apprise:8000/notify/knx
+  body: { title: "KNX", body: "Water alarm in the basement!", type: failure }      # type: info | success | warning | failure
+```
+
+Add `tag: urgent` to the body to reach only the URLs with that tag. It's for sending: acknowledgment and escalation stay with the
+[`notify` action](integrations.md#push-messages-and-acknowledgment).
 
 ## Recipes: Sonos
 

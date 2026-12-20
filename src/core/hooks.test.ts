@@ -80,6 +80,15 @@ describe("webhook trigger", () => {
     expect(out.sort()).toEqual(["hot 31.5", "on"]);
   });
 
+  test("a form body is text: above / below read numeric text as numbers (weather stations post forms)", async () => {
+    const { out, e } = setup([{ name: "gust", when: { type: "webhook", hook: "w", path: "windgustmph", above: 35 }, then: say("gust {{value}}") }]);
+    const body = (s: string) => parseBody(s, "application/x-www-form-urlencoded");
+    await e.onWebhook("w", body("PASSKEY=ABC&windgustmph=12.5"), {});
+    await e.onWebhook("w", body("PASSKEY=ABC&windgustmph=40.2"), {});
+    await e.onWebhook("w", body("PASSKEY=ABC&windgustmph=n/a"), {});
+    expect(out).toEqual(["gust 40.2"]);
+  });
+
   test("query: filters on a URL parameter, numbers and booleans compared as such", async () => {
     const { out, e } = setup([
       { name: "call", when: { type: "webhook", hook: "door", query: "event", value: "call" }, then: say("call from {{query.from}}") },

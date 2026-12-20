@@ -225,6 +225,8 @@ export const DEFS: Record<string, KeyNode> = {
    "source": null,
    "zone": null,
    "token": null,
+   "currency": null,
+   "product": null,
    "every": null
   }
  },
@@ -331,6 +333,12 @@ export const DEFS: Record<string, KeyNode> = {
       "ref": "Conditions"
      }
     }
+   },
+   "tcp": {
+    "ref": "TcpAction"
+   },
+   "udp": {
+    "ref": "UdpAction"
    },
    "wol": {
     "keys": {
@@ -798,6 +806,25 @@ export const DEFS: Record<string, KeyNode> = {
    "stock": null,
    "field": null,
    "poll": null
+  }
+ },
+ "TcpAction": {
+  "keys": {
+   "action": null,
+   "expect": null,
+   "host": null,
+   "send": null,
+   "hex": null,
+   "timeout": null
+  }
+ },
+ "UdpAction": {
+  "keys": {
+   "action": null,
+   "host": null,
+   "send": null,
+   "hex": null,
+   "timeout": null
   }
  },
  "ModbusVerify": {
@@ -1572,6 +1599,9 @@ export const DEFS: Record<string, KeyNode> = {
    "snmp": {
     "ref": "SnmpTrigger"
    },
+   "p1": {
+    "ref": "P1Trigger"
+   },
    "derived": {
     "ref": "DerivedTrigger"
    },
@@ -1769,6 +1799,33 @@ export const DEFS: Record<string, KeyNode> = {
   "keys": {
    "min": null,
    "max": null
+  }
+ },
+ "P1Trigger": {
+  "keys": {
+   "type": null,
+   "host": null,
+   "field": null,
+   "every": null,
+   "timeout": null,
+   "scale": null,
+   "value": null,
+   "above": null,
+   "below": null,
+   "increase": {
+    "ref": "IncreaseRange"
+   },
+   "since": {
+    "keys": {
+     "ga": null,
+     "interface": null,
+     "value": null
+    }
+   },
+   "for": null,
+   "rise": null,
+   "drop": null,
+   "within": null
   }
  },
  "DerivedTrigger": {

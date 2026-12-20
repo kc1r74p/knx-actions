@@ -146,6 +146,8 @@ prices:
   # source: awattar       # zone: de | at
   # source: tibber        # your tariff incl. fees and VAT
   # token: "${TIBBER_TOKEN}"
+  # source: nordpool      # zone: SE3 | NO1 | DK1 | FI | EE | ... (delivery area); currency: EUR (default) | SEK | NOK | DKK
+  # source: octopus       # UK Agile, incl. VAT, GBP; zone: your region letter A-P (C = London); product: AGILE-24-10-01
   # every: 1h
   # Rules can ask "is it cheap today?" without a fixed number: if: { price: { cheapest: 30 } } (cheapest 30 % of the next 24 h)
 
@@ -1051,6 +1053,13 @@ rules:
     then:
       - { action: wol, mac: "aa:bb:cc:dd:ee:ff" }
 
+  # --- tcp / udp: bytes to any device with a simple network protocol (docs/integrations.md "TCP and UDP") ---
+  - name: "Cinema scene 4 - receiver on (tcp), Art-Net lights (udp)"
+    when: { type: telegram, ga: 5/1/3, value: 3 }
+    then:
+      - { action: tcp, host: "192.168.1.40:23", send: "PWON\r" }     # Denon / Marantz telnet; "double quotes" for \r. expect: "PWON" waits for the reply
+      - { action: udp, host: "192.168.1.70:6454", hex: "41 72 74 2d 4e 65 74 00 00 50 00 0e 00 00 00 00 00 04 ff 80 00 ff" }   # Art-Net, universe 0, channels 1-4
+
   # --- Philips Hue (local bridge API; names as in the Hue app, list them: bun run hue list <bridge>) ---
 
   - name: Kitchen Hue on/off with the KNX switch
@@ -1081,6 +1090,12 @@ rules:
     when: { type: snmp, host: 192.168.1.20, oid: "1.3.6.1.4.1.6574.1.2.0", every: 5m, above: 55, for: 10m }   # Synology system temperature, scale: 0.1 for tenths
     then:
       - { action: webhook, url: *ntfy, body: "The NAS is at {{value}} degrees" }
+
+  # p1 reads a smart meter's P1 telegram (DSMR) from a P1 reader's TCP port: power now, meter readings, voltage, gas (docs/integrations.md "Smart meter P1").
+  - name: Drawing more than 5 kW from the grid for 2 minutes
+    when: { type: p1, host: 192.168.1.61, field: power, scale: 1000, every: 10s, above: 5000, for: 2m }   # kW -> W
+    then:
+      - { action: webhook, url: *ntfy, body: "Drawing {{value}} W from the grid" }
 
   - name: Unknown device on the network
     when: { type: network, ignore: ["b8:27:eb"] }          # router: <name> limits it to one; ignore: MACs or their first bytes you accept

@@ -153,6 +153,22 @@ export interface SnmpTrigger extends Tracking {
   below?: number;
 }
 
+/**
+ * Reads one value of a smart meter's P1 port (DSMR) from a P1 reader's TCP port (ESP reader, ser2net, ...): power now, a meter
+ * reading, voltage, gas. Same firing rules as the http trigger (value / above / below, else on change; the first poll is the baseline).
+ */
+export interface P1Trigger extends Tracking {
+  type: "p1";
+  host: string; // IP or hostname of the reader, optional ":port" (default 23)
+  field: string; // a name (power, powerExport, import1, import2, export1, export2, tariff, powerL1.., voltageL1.., currentL1.., gas) or an OBIS code like "1-0:1.7.0"
+  every: string; // at least 1s
+  timeout?: string; // default "15s": a DSMR 4 meter sends every 10 s
+  scale?: number; // value * scale (kW to W: 1000)
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
 /** Where an input of a derived value comes from: a group address (address or name), or an object saying which kind. */
 export type DerivedInput = string | { ga: string; interface?: string } | { weather: string } | { variable: string } | { derived: string };
 
@@ -590,6 +606,7 @@ export type Trigger =
   | ZoneTrigger
   | CallTrigger
   | SnmpTrigger
+  | P1Trigger
   | DerivedTrigger
   | NetworkTrigger
   | AnomalyTrigger
@@ -626,11 +643,11 @@ export type Trigger =
   | WeatherTrigger
   | ReachableTrigger;
 /** Triggers that look at a value (all but schedule, grid, price and reachable): value/above/below, increase, for. */
-export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | SnmpTrigger | DerivedTrigger | WeatherTrigger;
+export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | SnmpTrigger | P1Trigger | DerivedTrigger | WeatherTrigger;
 export const isValueTrigger = (t: Trigger): t is ValueTrigger =>
-  ["telegram", "mqtt", "http", "modbus", "snmp", "derived", "weather", "space"].includes(t.type);
-export type PollTrigger = HttpTrigger | ModbusTrigger | SnmpTrigger | DerivedTrigger;
-export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus" || t.type === "snmp" || t.type === "derived";
+  ["telegram", "mqtt", "http", "modbus", "snmp", "p1", "derived", "weather", "space"].includes(t.type);
+export type PollTrigger = HttpTrigger | ModbusTrigger | SnmpTrigger | P1Trigger | DerivedTrigger;
+export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus" || t.type === "snmp" || t.type === "p1" || t.type === "derived";
 
 /** Last known value of a group address (from the bus, our own writes, or a read at connect). */
 export interface StateCondition {
@@ -818,6 +835,8 @@ export type Action =
   | { action: "call"; script: string; with?: Record<string, unknown> } // a named list of `scripts`, inlined at load (with: its parameters)
   | { action: "repeat"; times: number; every?: string; then: Action[] } // run `then` times times, `every` apart (blink)
   | { action: "escalate"; steps: EscalateStep[]; while?: Conditions } // a ladder: each step's actions run `after` that long, until `while` stops holding
+  | TcpAction
+  | UdpAction
   | { action: "wol"; mac: string; address?: string; port?: number } // address: broadcast IP, default 255.255.255.255
   | ({ action: "modbus"; value: unknown; verify?: boolean | ModbusVerify } & ModbusSource) // register, or a writable sunspec point
   | { action: "rule"; rule: string; enabled: boolean | string } // pause (false) / resume (true) a rule until restart; may be a {{placeholder}}
@@ -1003,6 +1022,25 @@ export interface WledAction {
   segment?: number | string; // segment id, default: WLED's main segment
   transition?: string | number; // "2s" or seconds (0.5) -> tt
   state?: Record<string, unknown>; // raw /json/state fields
+}
+
+/** What the tcp and udp actions send: `send` (text, UTF-8) or `hex` (bytes), both may hold {{placeholders}}. */
+interface SocketSend {
+  host: string; // "ip:port" or "name:port"; no placeholders (an incoming message must not pick the target)
+  send?: string; // text; use "double quotes" in YAML for \r\n
+  hex?: string; // "50 57 4F 4E 0D": bytes instead of text
+  timeout?: string; // default "3s"
+}
+
+/** Open a TCP connection to host:port, send, and close, or wait for a reply that contains `expect` (the action fails without it). */
+export interface TcpAction extends SocketSend {
+  action: "tcp";
+  expect?: string;
+}
+
+/** Send one UDP datagram to host:port (a broadcast address works): Art-Net, sACN, magic packets, simple device commands. */
+export interface UdpAction extends SocketSend {
+  action: "udp";
 }
 
 /** Speak a text on one or more speakers of the top-level `speech` section. Fields may hold {{placeholders}}. */
@@ -1224,9 +1262,11 @@ export interface TariffWindow {
 
 /** Day-ahead electricity prices, fetched every `every`. */
 export interface PricesConfig {
-  source: "energy-charts" | "awattar" | "tibber";
-  zone?: string; // energy-charts: bidding zone like "DE-LU", "AT", "FR", "NL"; awattar: de (default) or at
+  source: "energy-charts" | "awattar" | "tibber" | "nordpool" | "octopus";
+  zone?: string; // energy-charts: bidding zone like "DE-LU", "AT", "FR", "NL"; awattar: de (default) or at; nordpool: delivery area like "SE3", "NO1", "DK1", "FI"; octopus: region letter A-P (Agile)
   token?: string; // tibber: API token, use ${TIBBER_TOKEN}
+  currency?: string; // nordpool: "EUR" (default) or the area's own currency like "SEK", "NOK", "DKK"
+  product?: string; // octopus: tariff product code, default "AGILE-24-10-01" (Octopus renames Agile about once a year)
   every?: string; // default "1h"
 }
 

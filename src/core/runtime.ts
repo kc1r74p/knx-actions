@@ -30,6 +30,7 @@ import { DepartureFeed } from "../feeds/departures";
 import { OnvifFeed } from "../integrations/onvif";
 import { MailFeed } from "../integrations/imap";
 import { sendMail } from "../integrations/smtp";
+import { sendSocket } from "../integrations/netsend";
 import { fetchSnapshot } from "../integrations/snapshot";
 import { renderString } from "./template";
 import { CallMonitor } from "../integrations/callmonitor";
@@ -352,6 +353,7 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     },
     acknowledge: (rule, by) => shared.alerts?.ackRule(rule, by) ?? 0,
     sendMail: (account, m) => sendMail(cfg.mail, account, m),
+    socket: sendSocket,
     serviced: (item) => {
       if (!shared.maintenance) throw new Error("maintenance not configured");
       shared.maintenance.serviced(item);

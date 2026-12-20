@@ -963,7 +963,9 @@ export class RuleEngine {
       const w = r.when;
       if (w.type !== "webhook" || w.hook !== hook) continue;
       const field = w.query ?? w.path;
-      const v = w.query ? queryValue(query[w.query], w.value) : w.path ? lookup(body, w.path) : body;
+      let v = w.query ? queryValue(query[w.query], w.value) : w.path ? lookup(body, w.path) : body;
+      // a form body is all text ("windgustmph=35.2"): above / below read numeric text as a number
+      if (typeof v === "string" && (w.above !== undefined || w.below !== undefined) && /^\s*-?\d+(\.\d+)?\s*$/.test(v)) v = Number(v);
       const ev: WebhookEvent = { kind: "webhook", hook, body, query, ...(field && { value: v }) };
       if ((w.value !== undefined || w.above !== undefined || w.below !== undefined) && !matchesValue(w, v)) {
         this.note(r, `${w.query ? `query ${w.query}` : (w.path ?? "body")} is ${j(v)}`, ev);

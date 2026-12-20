@@ -27,6 +27,7 @@ export function describeEvent(ev?: object): string {
   if ("topic" in e) return `mqtt ${e.topic} ${short(e.payload)}`;
   if ("url" in e) return `http ${e.url} ${short(e.value)}`;
   if ("derived" in e) return `derived ${e.derived} = ${short(e.value)}`;
+  if ("obis" in e) return `p1 ${e.host} ${e.field} = ${short(e.value)}`;
   if ("oid" in e) return `snmp ${e.host} ${e.oid} = ${short(e.value)}`;
   if ("host" in e) return `modbus ${e.host} ${e.sunspec ?? e.register} = ${short(e.value)}`;
   if ("share" in e) return `renewable ${e.share} % (${e.start} - ${e.end})`;

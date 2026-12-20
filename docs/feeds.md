@@ -80,6 +80,8 @@ prices:
 | --- | --- | --- |
 | `energy-charts` | Wholesale day-ahead prices from Fraunhofer ISE's [Energy-Charts](https://energy-charts.info), EUR/kWh, no key, usually 15-minute slots | `zone`: bidding zone, e.g. `DE-LU`, `AT`, `CH`, `FR`, `NL`, `BE`, `DK1`, `DK2`, `PL` (codes as in their [API](https://api.energy-charts.info)) |
 | `awattar` | Wholesale day-ahead prices from [aWATTar](https://www.awattar.de), EUR/kWh, no key | `zone`: `de` (default) or `at` |
+| `nordpool` | Day-ahead prices from [Nord Pool](https://www.nordpoolgroup.com) (Nordics, Baltics, and more), no key, per kWh in `currency` (default `EUR`) | `zone`: delivery area, e.g. `SE3`, `NO1`, `DK1`, `FI`, `EE`, `LV`, `LT`; `currency`: `EUR`, or the area's own (`SEK`, `NOK`, `DKK`) |
+| `octopus` | [Octopus Energy Agile](https://octopus.energy/smart/agile/) (UK), half-hourly prices **including VAT**, GBP per kWh, no key | `zone`: your region letter A-P without I and O (`C` = London; the letter is the last character of your tariff code), `product`: default `AGILE-24-10-01`, Octopus renames Agile about once a year |
 | `tibber` | Your [Tibber](https://tibber.com) tariff **including fees and VAT**, per kWh in its currency | `token: "${TIBBER_TOKEN}"` ([developer.tibber.com](https://developer.tibber.com)); the account's first home |
 
 Wholesale prices aren't what you pay: taxes, fees and grid charges come on top. These are mostly a fixed amount
@@ -224,6 +226,7 @@ weather:
 | `nextHour.rain`, `nextHour.rainChance`, `nextHour.thunderstorm` | mm, %, 1 / 0 | expected in the next hour |
 | `today.*`, `tomorrow.*` | | `tempMax`, `tempMin` (°C), `rain` (mm), `rainChance` (%), `sunHours` (h), `gustsMax` (km/h), `radiation` (kWh/m²), `pv` (kWh, needs `weather.pv`), `thunderstorm` (1 / 0) |
 | `air.pm25`, `air.pm10`, `air.ozone`, `air.no2` | µg/m³ | air quality now (needs `weather.air: true`) |
+| `air.uv` | | UV index now (needs `weather.air: true`) |
 | `air.aqi`, `air.usAqi` | | European AQI (0-20 good, 20-40 fair, ..., > 100 extremely poor), US AQI |
 | `pollen.alder`, `.birch`, `.grass`, `.mugwort`, `.olive`, `.ragweed` | grains/m³ | Europe only, in season (needs `weather.air: true`) |
 

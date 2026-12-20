@@ -278,7 +278,7 @@ history:
     - { ga: 3/1/1 }                         # a switch: on/off is stored as 1/0
     - { weather: temperature }              # a weather / space field
     - { ups: main, field: battery.charge }  # a UPS, water gauge or stock value
-    - { poll: PV power }                    # every value of an http / modbus / snmp trigger rule
+    - { poll: PV power }                    # every value of an http / modbus / snmp / p1 trigger rule
 
 rules:
   - name: Cold week -> start the heating season early

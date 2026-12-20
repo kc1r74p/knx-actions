@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bestBlock, fetchPrices, parseAwattar, parseEnergyCharts, parseTibber, PriceFeed, slotAt, windowAt, withEnds, type PriceSlot } from "./prices";
+import { bestBlock, fetchPrices, parseAwattar, parseEnergyCharts, parseNordpool, parseOctopus, parseTibber, PriceFeed, slotAt, windowAt, withEnds, type PriceSlot } from "./prices";
 import { RuleEngine } from "../core/engine";
 import { validate, type Config, type Rule } from "../core/config";
 import type { ActionContext } from "../core/actions";
@@ -35,6 +35,25 @@ describe("parsers", () => {
     expect(s.map((x) => x.price)).toEqual([0.3, 0.25]);
     expect(s[0]!.end - s[0]!.start).toBe(H);
     expect(() => parseTibber({ errors: [{ message: "invalid token" }] })).toThrow(/invalid token/);
+  });
+  test("Nord Pool: EUR/MWh -> per kWh, one area, other areas and bad rows skipped", () => {
+    const j = {
+      multiAreaEntries: [
+        { deliveryStart: "2026-12-07T01:00:00Z", deliveryEnd: "2026-12-07T01:15:00Z", entryPerArea: { SE3: 80, SE4: 99 } },
+        { deliveryStart: "2026-12-07T00:45:00Z", deliveryEnd: "2026-12-07T01:00:00Z", entryPerArea: { SE3: -12.5 } },
+        { deliveryStart: "2026-12-07T01:15:00Z", deliveryEnd: "2026-12-07T01:30:00Z", entryPerArea: { SE4: 5 } },
+      ],
+    };
+    expect(parseNordpool(j, "se3")).toEqual([
+      { start: Date.parse("2026-12-07T00:45:00Z"), end: Date.parse("2026-12-07T01:00:00Z"), price: -0.0125 },
+      { start: Date.parse("2026-12-07T01:00:00Z"), end: Date.parse("2026-12-07T01:15:00Z"), price: 0.08 },
+    ]);
+    expect(parseNordpool({}, "SE3")).toEqual([]);
+  });
+  test("Octopus Agile: pence incl. VAT -> pounds per kWh", () => {
+    const s = parseOctopus({ results: [{ value_inc_vat: 24.15, valid_from: "2026-12-07T00:30:00Z", valid_to: "2026-12-07T01:00:00Z" }, { value_inc_vat: -3.2, valid_from: "2026-12-07T00:00:00Z", valid_to: "2026-12-07T00:30:00Z" }] });
+    expect(s.map((x) => x.price)).toEqual([-0.032, 0.2415]);
+    expect(s[0]!.end).toBe(s[1]!.start);
   });
   test("withEnds caps a slot at one hour (missing data stays a gap)", () => {
     expect(withEnds([{ start: 0, price: 1 }, { start: 5 * H, price: 2 }])[0]).toEqual({ start: 0, end: H, price: 1 });
@@ -162,6 +181,29 @@ describe("PriceFeed", () => {
     expect(sent!.method).toBe("POST");
     expect((sent!.headers as Record<string, string>).authorization).toBe("Bearer t0k");
   });
+  test("nordpool: asks today and tomorrow for the area; no answer for tomorrow yet is fine", async () => {
+    const urls: string[] = [];
+    const today = { multiAreaEntries: [{ deliveryStart: "2026-12-07T00:00:00Z", deliveryEnd: "2026-12-07T00:15:00Z", entryPerArea: { SE3: 100 } }] };
+    const s = await fetchPrices({ source: "nordpool", zone: "se3", currency: "SEK" }, {
+      fetch: async (u) => {
+        urls.push(u);
+        if (urls.length === 2) throw new Error("HTTP 204");
+        return today;
+      },
+    }, at(12));
+    expect(s.map((x) => x.price)).toEqual([0.1]);
+    expect(urls[0]).toContain("date=2026-12-07");
+    expect(urls[0]).toContain("deliveryArea=SE3");
+    expect(urls[0]).toContain("currency=SEK");
+    expect(urls[1]).toContain("date=2026-12-08");
+  });
+  test("octopus: product and region in the URL", async () => {
+    let url = "";
+    await fetchPrices({ source: "octopus", zone: "c" }, { fetch: async (u) => ((url = u), { results: [] }) }, at(12));
+    expect(url).toContain("/products/AGILE-24-10-01/electricity-tariffs/E-1R-AGILE-24-10-01-C/standard-unit-rates/");
+    await fetchPrices({ source: "octopus", zone: "A", product: "AGILE-25-01-01" }, { fetch: async (u) => ((url = u), { results: [] }) }, at(12));
+    expect(url).toContain("E-1R-AGILE-25-01-01-A");
+  });
 });
 
 describe("validation", () => {
@@ -172,8 +214,16 @@ describe("validation", () => {
     expect(() => validate(base({ prices: { source: "energy-charts", zone: "DE-LU" } }))).not.toThrow();
     expect(() => validate(base({ prices: { source: "energy-charts" } as never }))).toThrow(/zone is required/);
     expect(() => validate(base({ prices: { source: "tibber" } }))).toThrow(/token is required/);
-    expect(() => validate(base({ prices: { source: "nordpool" } as never }))).toThrow(/prices.source/);
+    expect(() => validate(base({ prices: { source: "entsoe" } as never }))).toThrow(/prices.source/);
     expect(() => validate(base({ prices: { source: "awattar", every: "1m" } }))).toThrow(/at least 5m/);
+    expect(() => validate(base({ prices: { source: "nordpool", zone: "SE3", currency: "SEK" } }))).not.toThrow();
+    expect(() => validate(base({ prices: { source: "nordpool" } }))).toThrow(/zone is required for nordpool/);
+    expect(() => validate(base({ prices: { source: "nordpool", zone: "SE3", currency: "kr" } }))).toThrow(/currency/);
+    expect(() => validate(base({ prices: { source: "energy-charts", zone: "DE-LU", currency: "EUR" } }))).toThrow(/only works with nordpool/);
+    expect(() => validate(base({ prices: { source: "octopus", zone: "C" } }))).not.toThrow();
+    expect(() => validate(base({ prices: { source: "octopus", zone: "I" } }))).toThrow(/region letter/);
+    expect(() => validate(base({ prices: { source: "octopus" } }))).toThrow(/region letter/);
+    expect(() => validate(base({ prices: { source: "awattar", product: "X" } }))).toThrow(/only works with octopus/);
   });
   test("price trigger and if.price", () => {
     const p = { prices: { source: "awattar" as const } };

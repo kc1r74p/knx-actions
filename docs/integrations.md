@@ -16,9 +16,11 @@
 - [Polling HTTP APIs](#polling-http-apis)
 - [Modbus TCP](#modbus-tcp)
 - [SNMP](#snmp)
+- [Smart meter P1 (DSMR)](#smart-meter-p1-dsmr)
 - [WLED](#wled)
 - [Philips Hue](#philips-hue)
 - [Wake-on-LAN](#wake-on-lan)
+- [TCP and UDP](#tcp-and-udp)
 - [DALI](#dali)
 
 ## KNX Secure
@@ -335,7 +337,7 @@ curl -X POST -H "Authorization: Bearer $PHONE_TOKEN" -H "content-type: applicati
   prefetching would fire a GET by accident. `get: true` on a hook also accepts GET, for devices that can only call
   a URL (door intercoms, cameras; see [door intercoms and cameras](recipes.md#recipes-door-intercoms-and-cameras)); other
   methods get `405`.
-- Body: JSON, form fields (`application/x-www-form-urlencoded`) or plain text, up to 64 KB. `path` picks a field
+- Body: JSON, form fields (`application/x-www-form-urlencoded`, all text: `above` / `below` read numeric text as numbers) or plain text, up to 64 KB. `path` picks a field
   (`state`, `data.temp`), `value` / `above` / `below` filter on it; without `path` they apply to the whole body.
 - `query` instead of `path` filters on a URL parameter (`query: event` for `/hooks/door?event=call`). Parameters are
   text; with `value: 1`, `value: true` or `above`/`below` they are compared as numbers or booleans.
@@ -1209,6 +1211,61 @@ Common ones (standard MIBs, the same on every brand that implements them; `<n>` 
 Vendor values start with `1.3.6.1.4.1.<enterprise number>` (`6574` Synology, `9` Cisco, `2636` Juniper, `14988` MikroTik, ...): their MIB file or
 a walk is the way to find them.
 
+## Smart meter P1 (DSMR)
+
+Smart meters in the Netherlands, Belgium and Luxembourg (DSMR 2 to 5) and a few elsewhere have a **P1 port**: a serial
+line that sends a text telegram every 1 to 10 seconds with the power right now, the meter readings, the voltage per
+phase and the gas meter. With a **P1 reader** that serves that line on a TCP port, the `p1` trigger reads one value
+per poll, like `snmp` does for an OID. It fires when the value enters `value` / `above` / `below`, else on every change; the
+first poll is the baseline.
+
+```yaml
+- name: Power draw above 5 kW for 2 minutes -> warn
+  when: { type: p1, host: 192.168.1.61, field: power, scale: 1000, every: 10s, above: 5000, for: 2m }   # kW -> W
+  then:
+    - { action: notify, to: phone, message: "Drawing {{value}} W from the grid" }
+
+- name: Smart meter power -> KNX (DPT 14.056, W)
+  when: { type: p1, host: 192.168.1.61, field: power, scale: 1000, every: 10s }
+  then:
+    - { action: write, ga: 7/7/20, value: "{{value}}" }
+```
+
+| Field | |
+| --- | --- |
+| `host` | the reader's IP or name, `host:port`; the port defaults to `23` (the ESP readers' telnet port) |
+| `field` | a name from the list below or an OBIS code like `1-0:1.7.0` (the code in the telegram, any value the meter sends) |
+| `every` | at least `1s`; a DSMR 4 meter sends every 10 s, DSMR 5 every second, so `every: 10s` is plenty for most rules |
+| `timeout` | how long to wait for a complete telegram, default `15s` |
+| `scale` | the value times this: the meter says kW and kWh, `scale: 1000` gives W and Wh |
+| `value` / `above` / `below`, `increase` / `since` / `for` | as for every [value trigger](triggers.md) |
+
+| Name | OBIS | Unit |
+| --- | --- | --- |
+| `power`, `powerExport` | `1-0:1.7.0`, `1-0:2.7.0` | kW taken from / fed into the grid now |
+| `import1`, `import2`, `export1`, `export2` | `1-0:1.8.1`, `1-0:1.8.2`, `1-0:2.8.1`, `1-0:2.8.2` | kWh meter readings, tariff 1 (low) and 2 (normal) |
+| `tariff` | `0-0:96.14.0` | 1 or 2 |
+| `powerL1`, `powerL2`, `powerL3` | `1-0:21.7.0`, `1-0:41.7.0`, `1-0:61.7.0` | kW per phase |
+| `voltageL1` .. `voltageL3` | `1-0:32.7.0`, `1-0:52.7.0`, `1-0:72.7.0` | V |
+| `currentL1` .. `currentL3` | `1-0:31.7.0`, `1-0:51.7.0`, `1-0:71.7.0` | A |
+| `gas` | `0-1:24.2.1` | m³ (the meter updates it every 5 minutes, some only hourly) |
+
+The placeholders are `{{value}}`, `{{field}}`, `{{obis}}` and `{{host}}`. `history.record` takes `{ poll: <rule name> }`, and
+`if.poll` works, like for the other poll triggers.
+
+**A reader:** an ESP32/ESP8266 "P1 reader" with a telnet or TCP output (many firmwares, around 15 EUR), a Raspberry Pi with the
+USB P1 cable and `ser2net` (115200 baud 8N1 for DSMR 4 and 5, 9600 baud 7E1 for DSMR 2 and 3), or any serial-to-Ethernet
+converter. The reader gets the data from the meter's RJ12 port; the meter's P1 port is read-only and powers the reader.
+
+- A telegram with a **CRC** (DSMR 4 and 5) is checked; a bad one is skipped and the next one counts. Telegrams without a CRC (DSMR 2 and 3) are taken as they are.
+- One short connection per poll. Many readers (`ser2net` by default) take **one connection at a time**: if Home Assistant or
+  another tool keeps the connection open, this fails with a timeout. Let only one program read the reader, or use a reader that takes several.
+- **HomeWizard P1 dongle:** it has no raw TCP port, but a local HTTP API (switch it on in the app): use the
+  [`http` trigger](#polling-http-apis), e.g. `url: http://192.168.1.62/api/v1/data` with `path: active_power_w` (check the field names once in a browser).
+- **Not supported:** SML (the binary protocol of German meters). Read it with an IR head and Tasmota's SML driver and use
+  the `mqtt` trigger on its `tele/<name>/SENSOR` message. A meter's own Modbus port (Eastron SDM, Carlo Gavazzi) is the [`modbus` trigger](#modbus-tcp).
+- Read-only: nothing is ever sent to the meter.
+
 ## WLED
 
 Drive [WLED](https://kno.wled.ge) LED controllers through their JSON API (`POST http://<host>/json/state`).
@@ -1395,6 +1452,46 @@ Wake a PC, NAS or media player with a "magic packet", e.g. when the KNX scene "c
 - The target needs WoL switched on (BIOS/UEFI and network driver; on Windows also "Fast startup" off), and a
   wired connection is far more reliable than Wi-Fi.
 - WoL can't confirm the device woke up. To check, follow up with a `delay` and an `http` trigger or webhook to it.
+
+## TCP and UDP
+
+For any device with a simple network protocol: AV receivers (Denon, Marantz, Yamaha), projectors (PJLink), relay boards, Art-Net and
+DMX nodes, KEBA wallboxes, serial devices behind a converter (`ser2net`, Waveshare, USR: the TCP port is the serial line). The `tcp` action
+opens a connection, sends the bytes and closes; the `udp` action sends one datagram.
+
+```yaml
+- name: Cinema scene -> receiver on, input DVD
+  when: { type: telegram, ga: 5/0/1, value: 2 }
+  then:
+    - { action: tcp, host: "192.168.1.40:23", send: "PWON\r" }                        # Denon / Marantz telnet
+    - { action: delay, for: 3s }
+    - { action: tcp, host: "192.168.1.40:23", send: "SIDVD\r" }
+
+- name: Projector off (PJLink), and make sure it understood
+  when: { type: telegram, ga: 5/0/2, value: false }
+  then:
+    - { action: tcp, host: "192.168.1.41:4352", send: "%1POWR 0\r", expect: "%1POWR=OK" }   # the action fails when it doesn't answer OK
+
+- name: Art-Net: set channels 1-4 of universe 0
+  when: { type: telegram, ga: 5/0/3, value: true }
+  then:
+    - { action: udp, host: "192.168.1.70:6454", hex: "41 72 74 2d 4e 65 74 00 00 50 00 0e 00 00 00 00 00 04 ff 80 00 ff" }
+```
+
+| Field | |
+| --- | --- |
+| `host` | `ip:port` or `name:port`. **The port is required and there are no placeholders in it:** an incoming message must not pick where to send. |
+| `send` | the text, UTF-8. Use "double quotes" in YAML for `\r` and `\n`. May hold `{{placeholders}}`. |
+| `hex` | bytes instead of text: `"50 57 4F 4E 0D"`, `"0x50,0x57"` or `"50574f4e0d"`. May hold placeholders that render to hex digits. Give exactly one of `send` and `hex`; at most 4096 bytes. |
+| `expect` | `tcp` only: wait for a reply that contains this text. The action fails (and the failure is logged and counted) when it doesn't come before `timeout`. Without it the connection closes right after sending. |
+| `timeout` | default `3s` |
+
+- **UDP** is fire and forget: no reply is read. A broadcast address (`192.168.1.255:6454`, Art-Net's `2.255.255.255`) works with
+  host networking, like [Wake-on-LAN](#wake-on-lan).
+- **TCP** sends once per connection. A device that wants a login or several commands on one connection isn't covered; for most
+  receivers and projectors, one command per connection works. PJLink with a password (class 1 authentication) is not supported.
+- A [dry run](operations.md#dry-run-and-trace) shows the text that would be sent, including anything secret you put in it; nothing is sent.
+- To read values from such a device, use its HTTP or MQTT interface, or the [`modbus`](#modbus-tcp) / [`snmp`](#snmp) triggers.
 
 ## DALI
 

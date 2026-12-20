@@ -1,4 +1,4 @@
-// Poll triggers: http (GET a URL), modbus (read a register) and snmp (GET an OID) every `every`, fire on edges (pollStep).
+// Poll triggers: http (GET a URL), modbus (read a register), snmp (GET an OID) and p1 (a smart meter's telegram) every `every`, fire on edges (pollStep).
 
 import { isPollTrigger, parseDuration, type HttpTrigger, type ModbusTarget, type PollTrigger, type Rule } from "../core/config";
 import { pollStep, type PollState } from "../operators/match";
@@ -6,6 +6,7 @@ import type { PollEvent } from "../core/events";
 import { parsePayload } from "./mqtt";
 import { modbusRead, sunspecRead } from "./modbus";
 import { snmpRead } from "./snmp";
+import { obisOf, p1Read } from "./p1";
 import { metrics } from "../core/metrics";
 import { log } from "../core/log";
 
@@ -29,6 +30,7 @@ export async function poll(t: PollTrigger): Promise<PollEvent> {
   if (t.type === "http") return httpPoll(t);
   if (t.type === "derived") throw new Error("derived values are computed by the runtime, not polled");
   if (t.type === "snmp") return { host: t.host, oid: t.oid, value: await snmpRead(t, parseDuration(t.timeout ?? "5s")!) };
+  if (t.type === "p1") return { host: t.host, obis: obisOf(t.field) ?? t.field, field: t.field, value: await p1Read(t, parseDuration(t.timeout ?? "15s")!) };
   if (t.sunspec !== undefined) return { host: t.host, unit: t.unit ?? 1, sunspec: t.sunspec, value: await sunspecRead({ ...t, sunspec: t.sunspec }) };
   return { host: t.host, unit: t.unit ?? 1, register: t.register, value: await modbusRead(t as ModbusTarget) };
 }

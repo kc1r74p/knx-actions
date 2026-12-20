@@ -46,7 +46,7 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - *Energy:* [Grid monitor](monitors.md#grid-monitor-power-outages) (outages, out-of-spec voltage/frequency, a stable return),
   [UPS](monitors.md#ups-nut) (on battery, battery low, from a NUT server),
   [Power limit (§14a)](monitors.md#power-limit-14a) (grid operator's control box, EEBus via a bridge),
-  [Electricity prices](feeds.md#electricity-prices) (cheapest hours: energy-charts, aWATTar, Tibber),
+  [Electricity prices](feeds.md#electricity-prices) (cheapest hours: energy-charts, aWATTar, Nord Pool, Octopus Agile, Tibber),
   [Renewable share](feeds.md#renewable-share-green-hours) (greenest hours of the grid),
   [grid frequency](monitors.md#grid-frequency-from-the-internet) from public sites
 - *Weather and nature:* [Weather and forecast](feeds.md#weather-and-forecast) (storm, rain, PV forecast, air quality, pollen),
@@ -69,6 +69,7 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [Camera snapshots](integrations.md#camera-snapshots): `attach` a camera picture (Frigate, an IP camera) to a push or an email
 - [Speech](integrations.md#speech-text-to-speech): `say` and `sound` on Sonos and any [UPnP/DLNA renderer](integrations.md#the-speakers), local Piper voices
 - [SNMP](integrations.md#snmp): printers, switches, NAS and UPS cards as triggers, with [how to find the OID](integrations.md#finding-the-oid)
+- [Smart meter P1](integrations.md#smart-meter-p1-dsmr): power now, meter readings, voltage and gas from a DSMR meter's P1 reader
 - [New devices on the network](monitors.md#new-devices-on-the-network): a stranger on the Wi-Fi, from the routers presence already polls
 - [Backup](operations.md#backup): an encrypted daily backup of config and state to S3, SFTP, WebDAV, ... with a sidecar
 - [ONVIF events](integrations.md#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
@@ -80,14 +81,17 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [WLED](integrations.md#wled): LED controllers via their JSON API
 - [Philips Hue](integrations.md#philips-hue): lights, rooms, zones and scenes via the local bridge
 - [Wake-on-LAN](integrations.md#wake-on-lan): wake PCs, NAS and media players
+- [TCP and UDP](integrations.md#tcp-and-udp): bytes to receivers, projectors, Art-Net nodes, relay boards and serial gateways
 - [DALI](integrations.md#dali): DALI lighting behind a KNX-DALI gateway
 
 **Recipes** (no extra integration needed)
 
 - [Heat pumps and PV](recipes.md#recipes-heat-pumps-and-pv): safety with heavy loads, SG Ready, heating rod on PV surplus, Fronius Solar API
 - [Wallboxes](recipes.md#recipes-wallboxes): OCPP, evcc, go-e, Modbus status registers, car plugged in / charging done
-- [Shelly, Zigbee2MQTT, Tasmota](recipes.md#recipes-shelly-zigbee2mqtt-tasmota)
-- [Push and chat messages](recipes.md#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp (ntfy, Pushover, Telegram, Gotify also via [notify](integrations.md#push-messages-and-acknowledgment))
+- [PV inverters and batteries over Modbus](recipes.md#recipes-pv-inverters-and-batteries-over-modbus-victron-huawei): Victron GX and Huawei SUN2000 register tables
+- [Shelly, Zigbee2MQTT, Tasmota](recipes.md#recipes-shelly-zigbee2mqtt-tasmota), plus Shelly Gen1 and ESPHome
+- [Weather stations](recipes.md#recipes-weather-stations-ecowitt): an Ecowitt gateway posting to a webhook
+- [Push and chat messages](recipes.md#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp, Apprise (ntfy, Pushover, Telegram, Gotify also via [notify](integrations.md#push-messages-and-acknowledgment))
 - [Sonos](recipes.md#recipes-sonos): volume, play and pause over the local network (announcements: the [`say` action](integrations.md#speech-text-to-speech))
 - [Media players](recipes.md#recipes-media-players-plex-jellyfin-spotify): Plex, Jellyfin, Spotify Connect as triggers, [WLED audio reactive](recipes.md#lights-that-dance-to-the-music-wled-audio-reactive)
 - [Starlink](recipes.md#recipes-starlink): the dish through MQTT: LTE failover, obstruction, latency, dish or power cut

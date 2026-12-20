@@ -178,7 +178,7 @@ warnings), devices and messages (push, Sonos, Hue, WLED, mail), and other system
 | [Triggers](docs/triggers.md) | times, sun, circadian light, changes (`from`), counters and durations, watchdogs and sequences |
 | [Conditions](docs/conditions.md) | bus state, aggregates, any/not, recent events, house mode, history and trends, anomalies, room climate, derived values, compare |
 | [Actions](docs/actions.md) | delay, rule, repeat, escalation ladder, scripts (`call`), fade, verified writes |
-| [Integrations](docs/integrations.md) | KNX Secure, MQTT, Home Assistant, webhooks, push, camera snapshots, speech, ONVIF, OCPP, email, Modbus, SNMP, WLED, Hue, ... |
+| [Integrations](docs/integrations.md) | KNX Secure, MQTT, Home Assistant, webhooks, push, camera snapshots, speech, ONVIF, OCPP, email, Modbus, SNMP, smart meter (P1), TCP/UDP, WLED, Hue, ... |
 | [Feeds](docs/feeds.md) | calendars, prices, weather, warnings, lightning, earthquakes, water, stocks, departures, RSS, space, aircraft |
 | [Monitors](docs/monitors.md) | presence, OwnTracks, grid, UPS, power limit, appliances, reachability |
 | [Examples](examples/README.md) | copy-paste configs per feature: lights, blinds, PV, prices, presence, outages, wallbox, notifications, ... |
