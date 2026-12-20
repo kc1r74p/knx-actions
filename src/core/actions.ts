@@ -1,6 +1,6 @@
 // Action registry. Add a new action type: extend `Action` in config.ts and add a case here.
 
-import { parseDuration, type Action, type Conditions, type ModbusTarget, type NotifyAck, type OcppCommand, type Verify } from "./config";
+import { parseDuration, type Action, type Conditions, type DerivedConfig, type ModbusTarget, type NotifyAck, type OcppCommand, type Verify } from "./config";
 import type { Outgoing } from "./alerts";
 import type { SnapshotImage } from "../integrations/snapshot";
 import { sendWled, wledState } from "../integrations/wled";
@@ -46,6 +46,8 @@ export interface ActionContext {
   tariff?(name: string, now: Date): boolean | undefined;
   /** The value of a `derived` entry now (if.derived); undefined while an input is unknown or the name isn't configured. */
   derived?(name: string): number | undefined;
+  /** The value of a formula that has no name (if.compare); undefined while an input is unknown. */
+  compute?(d: DerivedConfig): number | undefined;
   /** Latest weather value (for if.weather); undefined when unknown. */
   weather?(field: string): number | undefined;
   /** Renewable share slots (renewable triggers, if.renewable); undefined without `renewables`. */
@@ -394,6 +396,7 @@ const ACTIONS: Handlers = {
       return ctx.publish(renderString(a.topic, t), payload, { retain: a.retain, qos: a.qos });
     },
   },
+  call: { run: () => void log.error("a call action reached the engine: scripts are inlined at load") }, // expandScripts() replaces every call
   delay: { run: (a, _ctx, _t, signal) => sleep(parseDuration(a.for)!, signal) },
   repeat: {
     // e.g. blink a lamp: then [on, delay, off], every 500ms; a dry run reports the first round

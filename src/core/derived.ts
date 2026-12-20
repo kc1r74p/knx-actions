@@ -23,6 +23,7 @@ export function asNumber(v: unknown): number | undefined {
 /** The evaluator of a `derived` section: parses each formula once; `value(name)` is the number now, or undefined while an input is unknown. */
 export class Derived {
   private trees = new Map<string, Node>();
+  private adhoc = new Map<string, Node>(); // formulas of if.compare, parsed once
 
   constructor(
     private cfg: Record<string, DerivedConfig>,
@@ -46,7 +47,26 @@ export class Derived {
   value(name: string, depth = 0): number | undefined {
     const tree = this.trees.get(name);
     const d = this.cfg[name];
-    if (!tree || !d || depth > 10) return undefined; // a cycle is refused at validation; this is only a guard
+    if (!tree || !d) return undefined;
+    return this.run(tree, d, depth);
+  }
+
+  /** A formula that has no name (if.compare): the same inputs and rounding as a derived value. */
+  evaluate(d: DerivedConfig): number | undefined {
+    let tree = this.adhoc.get(d.expr);
+    if (!tree) {
+      try {
+        tree = parseExpr(d.expr);
+      } catch {
+        return undefined; // refused at validation
+      }
+      this.adhoc.set(d.expr, tree);
+    }
+    return this.run(tree, d, 0);
+  }
+
+  private run(tree: Node, d: DerivedConfig, depth: number): number | undefined {
+    if (depth > 10) return undefined; // a cycle is refused at validation; this is only a guard
     const vars: Record<string, number | undefined> = {};
     for (const [k, i] of Object.entries(d.inputs ?? {})) vars[k] = this.input(i, depth);
     const v = evalExpr(tree, vars);

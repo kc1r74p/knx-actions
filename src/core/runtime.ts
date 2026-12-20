@@ -145,6 +145,7 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
     const walk = (c: Conditions | undefined): void => {
       if (!c) return;
       for (const s of c.state ?? []) add(s.interface, s.ga);
+      for (const x of c.compare ?? []) for (const i of Object.values(x.inputs ?? {})) typeof i === "string" ? add(undefined, i) : "ga" in i && add(i.interface, i.ga);
       for (const q of c.climate ?? []) for (const ga of [q.temperature, q.humidity, q.surface]) if (ga) add(q.interface, ga);
       for (const a of c.aggregate ?? []) for (const ga of a.gas ?? []) add(a.interface, ga);
       c.any?.forEach(walk);
@@ -287,17 +288,16 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
         : undefined;
 
   // derived values read the same live sources as the rules (their own context is built right below, so look it up lazily)
-  const derivedValues = cfg.derived
-    ? new Derived(cfg.derived, {
-        defaultInterface: hub.defaultInterface,
-        state: (iface, ga) => hub.state(iface, ga),
-        weather: (field) => weather?.values[field],
-        variable: (name) => shared.variables?.get(name),
-      })
-    : undefined;
+  const derivedValues = new Derived(cfg.derived ?? {}, {
+    defaultInterface: hub.defaultInterface,
+    state: (iface, ga) => hub.state(iface, ga),
+    weather: (field) => weather?.values[field],
+    variable: (name) => shared.variables?.get(name),
+  });
   const ctx: ActionContext = {
     defaultInterface: hub.defaultInterface,
-    derived: (name) => derivedValues?.value(name),
+    derived: (name) => derivedValues.value(name),
+    compute: (d) => derivedValues.evaluate(d),
     snapshot: async (name, trigger) => {
       const def = cfg.snapshots?.[name];
       if (!def) throw new Error(`no snapshot "${name}" in snapshots`);
@@ -377,11 +377,11 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     prev.pollers.stop();
   }
   // pollers deliver to their own engine: a poll still in flight after a reload can't fire a rule in the new one
-  const pollFn = (t: PollTrigger) => (t.type === "derived" ? Promise.resolve({ derived: t.derived, value: derivedValues?.value(t.derived) }) : poll(t));
+  const pollFn = (t: PollTrigger) => (t.type === "derived" ? Promise.resolve({ derived: t.derived, value: derivedValues.value(t.derived) }) : poll(t));
   const pollers = new Pollers(cfg.rules, (r, ev) => void engine.onPoll(r, ev), pollFn, (r, v) => shared.history?.onPoll(r.name, v));
   fresh.push(pollers);
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, derived: derivedValues, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, speech, baselines, fresh };
+  return { config: cfg, derived: cfg.derived ? derivedValues : undefined, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, speech, baselines, fresh };
 }

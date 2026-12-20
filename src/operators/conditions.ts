@@ -2,7 +2,7 @@
 
 import type { Warning } from "../feeds/warnings";
 import { moonNow, resolveTime, sunMatches, sunPosition, type Location } from "./sun";
-import { parseDuration, type Conditions, type Day, type StateCondition } from "../core/config";
+import { parseDuration, type Conditions, type DerivedConfig, type Day, type StateCondition } from "../core/config";
 import { matching, type Occurrence } from "../feeds/calendar";
 import { localDay } from "../feeds/holidays";
 import { matchesValue, matchingWarnings, seenKey } from "./match";
@@ -28,6 +28,8 @@ export interface FeedLookups {
   priceSlots?: () => RankSlot[] | undefined;
   /** A derived value (top-level `derived`); undefined = unknown. */
   derived?: (name: string) => number | undefined;
+  /** A formula without a name (if.compare). */
+  compute?: (d: DerivedConfig) => number | undefined;
   /** Is a named tariff window on now (if.tariff); undefined = no such tariff. */
   tariff?: (name: string) => boolean | undefined;
   weather?: (field: string) => number | undefined;
@@ -246,6 +248,11 @@ export function conditionFailure(
     const v = feeds?.derived?.(d.name);
     if (v === undefined) return `derived ${d.name} unknown`;
     if (!matchesValue(d, v)) return `derived ${d.name} is ${v} (want ${want(d)})`;
+  }
+  for (const x of c.compare ?? []) {
+    const v = feeds?.compute?.(x);
+    if (v === undefined) return `compare "${x.expr}" unknown`;
+    if (!matchesValue(x, v)) return `compare "${x.expr}" is ${v} (want ${want(x)})`;
   }
   for (const q of c.climate ?? []) {
     const f = q.field ?? "dewPoint";

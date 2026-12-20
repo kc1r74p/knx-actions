@@ -59,7 +59,7 @@ export function findUnquotedPlaceholders(v: unknown, path = ""): string[] {
 }
 
 /** Sections an included file may hold besides `rules`: name -> config maps, merged by key. Everything else belongs in the main file. */
-export const INCLUDE_MERGE = ["groupAddresses", "groups", "entities", "variables", "appliances"] as const;
+export const INCLUDE_MERGE = ["groupAddresses", "groups", "entities", "variables", "appliances", "scripts"] as const;
 
 const WILDCARD = /[*?[{]/;
 

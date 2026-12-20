@@ -224,6 +224,24 @@ ocpp:
 variables:
   mode: { values: [home, away, vacation, party, sleep], default: home }
 
+# Optional: named lists of actions, used from any rule with `call` (inlined when the config loads, so the trace shows the plain actions).
+# A plain list takes no parameters; with `params` (a list of required names, or a mapping of names to defaults) `{{name}}` is filled from `with`.
+# Other {{placeholders}} stay for the run, like in a rule. Scripts may call scripts (no circles).
+scripts:
+  alarm:                                      # a plain list
+    - { action: write, ga: All lights (central), value: true }
+    - { action: webhook, url: *ntfy, body: "Alarm: {{ga}}" }
+  flash:                                      # with parameters: light is required, times has a default
+    params: { light: null, times: 3 }
+    then:
+      - action: repeat
+        times: "{{times}}"
+        every: 400ms
+        then:
+          - { action: write, ga: "{{light}}", value: true }
+          - { action: delay, for: 300ms }
+          - { action: write, ga: "{{light}}", value: false }
+
 # Optional: keep cooldowns, when rules last ran (if.fired) and the maxFires counts across restarts, in runtime.json next to the
 # state file. Without it a restart runs every rule as configured, with nothing remembered. A restart-field. Not kept: runs waiting in a delay.
 persist: { maxAge: 7d }                       # paused: true also keeps rules paused by a `rule` action or the circuit breaker
@@ -256,6 +274,7 @@ history:
     - { ga: Living room temperature }   # a GA address or the name of a groupAddresses entry
     - { weather: temperature }          # also: space, { ups, field }, { water }, { stock }, { poll: <rule> }
     - { ga: House power }               # for the anomaly rule below
+    - { ga: Air pressure }              # for the falling-pressure rule below (stat: slope)
     - { ga: Water flow }                # for the night leak rule below
   retention: 30d                        # delete older values
   raw: 7d                               # keep every value 7 days, then 5-minute averages (min/max kept)
@@ -391,6 +410,7 @@ groupAddresses:
   2/1/11: { name: Living room setpoint,       dpt: "9.001" }
   2/1/12: { name: Living room setpoint status, dpt: "9.001" }
   2/1/9:  { name: Outdoor temperature,        dpt: "9.001" }
+  2/1/10: { name: Air pressure,               dpt: "9.006" }   # hPa, from the weather station
   2/1/7:  { name: Bedroom humidity,           dpt: "9.007" }   # % relative humidity
   2/1/8:  { name: Bedroom wall temperature,   dpt: "9.001" }   # coldest wall / window, for the mold check
   3/1/1:  { name: Blinds living room,         dpt: "1.008" }
@@ -1188,3 +1208,38 @@ rules:
     when: { type: telegram, ga: Doorbell, value: true }
     then:
       - { action: notify, to: phone, title: "Front door", message: "Someone rang", attach: door }   # a camera that is down never stops the push: it says "(no snapshot: ...)"
+
+  # --- Scripts, `from`, if.compare and trends ------------------------------------------------
+
+  - name: Water leak - the shared alarm script, then flash the staircase light 5 times
+    when: { type: telegram, ga: Water leak basement, value: true }
+    then:
+      - { action: call, script: alarm }                                           # the list of `scripts.alarm`, inlined here
+      - { action: call, script: flash, with: { light: Staircase light, times: 5 } }
+
+  - name: Window closed (open -> closed), not on every repeated telegram
+    when: { type: telegram, ga: Roof window contact, from: true, value: false }   # from: the value before; the first value after a start is only the baseline
+    then:
+      - { action: log, message: "roof window was closed" }
+
+  - name: Away -> home
+    when: { type: variable, name: mode, from: away, value: home }                 # also for mqtt (per topic and path)
+    then:
+      - { action: log, message: "welcome home" }
+
+  - name: Airing helps - the outside is cooler than the living room by 3 K
+    when: { type: schedule, every: 30m }
+    if:
+      compare:                                                                    # a formula over live values, compared on the spot (no `derived` entry needed)
+        - { expr: "inside - outside", inputs: { inside: Living room temperature, outside: { weather: temperature } }, above: 3 }
+      weather: [{ field: temperature, above: 12 }]
+    cooldown: 3h
+    then:
+      - { action: log, message: "open the windows: it is cooler outside" }
+
+  - name: Air pressure falling fast - a storm may be coming
+    when: { type: schedule, every: 30m }
+    if: { history: [{ ga: Air pressure, window: 3h, stat: slope, below: -1 }] }   # slope: the trend in units per hour (here: more than 1 hPa an hour down), from at least two samples
+    cooldown: 6h
+    then:
+      - { action: webhook, url: *ntfy, body: "Air pressure is falling: bring in the awning?" }
