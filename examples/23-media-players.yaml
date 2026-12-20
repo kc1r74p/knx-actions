@@ -21,6 +21,9 @@ webhooks:
   jellyfin: { token: "${JELLYFIN_HOOK_TOKEN}" }        # the Jellyfin "Webhook" plugin, Generic destination
   spotify:  { token: "${SPOTIFY_HOOK_TOKEN}" }         # the librespot / spotifyd onevent script (docs/recipes.md)
 
+vars:
+  stripe: &stripe 192.168.1.50                         # WLED controller (an ESP32 for audio-reactive effects)
+
 groupAddresses:
   1/2/1: { name: Living room ceiling, dpt: "1.001" }
   1/2/2: { name: Living room dimmer,  dpt: "5.001" }
@@ -107,3 +110,30 @@ rules:
     when: { type: webhook, hook: spotify, path: event, value: stopped }
     then:
       - { action: write, ga: 1/2/1, value: false }
+
+  # --- WLED audio reactive: the stripe analyses the sound itself (an ESP32 with a microphone, or WLEDAudioSync / another sender on the
+  #     music machine sending WLED's UDP sound sync packets to the stripe). knx-actions only decides WHEN it reacts: it switches presets
+  #     you saved in WLED (7 = an audio-reactive effect such as Gravimeter, 1 = warm white). docs/recipes.md "Lights that dance to the music". ---
+
+  - name: Music plays - stripe goes audio reactive
+    when: { type: webhook, hook: spotify, path: event, value: playing }
+    if: { between: [sunset, "01:00"] }
+    then:
+      - { action: wled, host: *stripe, preset: 7 }
+
+  - name: Music paused - stripe calms down
+    when: { type: webhook, hook: spotify, path: event, value: paused }
+    then:
+      - { action: wled, host: *stripe, preset: 1 }
+
+  - name: Plex plays - stripe follows the picture mood
+    when:
+      type: http
+      url: "http://192.168.1.50:32400/status/sessions?X-Plex-Token=${PLEX_TOKEN}"
+      headers: { Accept: application/json }
+      path: MediaContainer.Metadata.0.Player.state
+      every: 5s
+      value: playing
+    if: { between: [sunset, "05:00"] }
+    then:
+      - { action: wled, host: *stripe, effect: 0, brightness: 15, color: "#ff8800" }   # solid dim amber behind the TV (effect 0)
