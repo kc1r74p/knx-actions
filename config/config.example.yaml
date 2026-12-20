@@ -95,8 +95,9 @@ presence:
   # Routers that list their connected devices (works without host networking). type: fritzbox, unifi, glinet,
   # openwrt, pfsense (pfREST package), opnsense. host: IP/hostname, or a URL for another scheme/port.
   # every: 30s per router; a router that fails keeps its last list for keepFor (5m), then onFail: away | home.
-  # routers:
-  #   fritz: { type: fritzbox, host: 192.168.178.1, user: knx, password: "${FRITZ_PASSWORD}" }     # TR-064, port 49000
+  routers:
+    fritz: { type: fritzbox, host: 192.168.178.1, user: knx, password: "${FRITZ_PASSWORD}" }       # TR-064, port 49000; also feeds the "network" trigger
+  # more routers (a device seen by any counts):
   #   unifi: { type: unifi, host: 192.168.1.1, apiKey: "${UNIFI_API_KEY}" }                       # site: default
   #   travel: { type: glinet, host: 192.168.8.1, password: "${GLINET_PASSWORD}" }
   #   ap: { type: openwrt, host: 192.168.1.2, password: "${OPENWRT_PASSWORD}" }                   # Wi-Fi clients; leases: true adds wired devices with a DHCP lease
@@ -150,9 +151,9 @@ prices:
 
 # Optional: fixed time windows of a grid fee or tariff (peak / off-peak, night rate) for if.tariff.
 # if: { tariff: peak }, or if: { not: { tariff: peak } } for off-peak. No price feed needed.
-# tariffs:
-#   peak:  { between: ["07:00", "20:00"], days: [mon, tue, wed, thu, fri] }
-#   night: [{ between: ["22:00", "06:00"] }, { days: [sat, sun] }]   # a list: any window counts
+tariffs:
+  peak:  { between: ["07:00", "20:00"], days: [mon, tue, wed, thu, fri] }
+  night: [{ between: ["22:00", "06:00"] }, { days: [sat, sun] }]   # a list: any window counts
 
 # Optional: weather + 2-day forecast from Open-Meteo (free, non-commercial) for "location", for "weather"
 # triggers and if.weather. Fields: temperature, humidity, wind, gusts, rain, cloud, code, isDay,
@@ -184,9 +185,9 @@ ups:
   rack: { host: 192.168.1.5, ups: ups }         # every: 5s; fields: onBattery, lowBattery, battery.charge, ...
 
 # Optional: the grid operator's power limit (§14a EnWG control box) for "limit" triggers / if.limited.
-# powerLimit:
-#   ga: 0/7/5                 # relay contact on a binary input (add it to groupAddresses); or mqtt: { topic, path, limitPath }
-#   limit: 4200               # W while limited; timeout: 10m = failsafe when the signal stops
+powerLimit:
+  ga: 0/7/5                 # relay contact on a binary input (in groupAddresses); or mqtt: { topic, path, limitPath }
+  limit: 4200               # W while limited; timeout: 10m = failsafe when the signal stops
 
 # Optional: counters of running time and starts: a `maintenance` trigger fires when something is due (docs/monitors.md "Maintenance counters").
 # `serviced` in a rule starts a counter over. Saved to maintenance.json next to the state file.
@@ -345,6 +346,7 @@ groups:
 groupAddresses:
   0/7/1:  { name: Grid relay (binary input),  dpt: "1.001" }
   0/7/2:  { name: L1 voltage (actuator),      dpt: "14.027" }
+  0/7/5:  { name: Grid operator limit relay,  dpt: "1.001" }   # control box contact: true = power limited (powerLimit)
   1/9/1:  { name: Emergency lighting,         dpt: "1.001" }
   1/9/5:  { name: Landing pad lights,         dpt: "1.001" }
   1/1/1:  { name: Hallway button,             dpt: "1.001" }
@@ -364,6 +366,8 @@ groupAddresses:
   2/1/11: { name: Living room setpoint,       dpt: "9.001" }
   2/1/12: { name: Living room setpoint status, dpt: "9.001" }
   2/1/9:  { name: Outdoor temperature,        dpt: "9.001" }
+  2/1/7:  { name: Bedroom humidity,           dpt: "9.007" }   # % relative humidity
+  2/1/8:  { name: Bedroom wall temperature,   dpt: "9.001" }   # coldest wall / window, for the mold check
   3/1/1:  { name: Blinds living room,         dpt: "1.008" }
   3/2/1:  { name: Awning terrace,             dpt: "1.008" }
   4/1/1:  { name: Living room dimmer,         dpt: "5.001" }
@@ -412,16 +416,16 @@ rules:
     then:
       - { action: write, ga: 1/1/2, value: true }
 
-  # An escalation ladder: steps at growing delays, as long as `while` holds (the door closing ends it by itself).
-  # Needs the 2/3/1 contact in groupAddresses; add `speech` for say / sound, or use log / notify steps.
-  # - name: Front door open too long
-  #   when: { type: telegram, ga: 2/3/1, value: true }
-  #   then:
-  #     - action: escalate
-  #       while: { state: [{ ga: 2/3/1, value: true }] }
-  #       steps:
-  #         - { after: 2m,  then: [{ action: log, message: "Front door open for 2 minutes" }] }
-  #         - { after: 10m, then: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Front door open for 10 minutes" }] }
+  # An escalation ladder: steps at growing delays (from the start of the action), as long as `while` holds: the window
+  # closing ends it by itself. A step can be anything: a sound, a spoken warning, a push, a mail.
+  - name: Roof window open too long when it is cold
+    when: { type: telegram, ga: Roof window contact, value: true }
+    then:
+      - action: escalate
+        while: { state: [{ ga: Roof window contact, value: true }], weather: [{ field: temperature, below: 5 }] }
+        steps:
+          - { after: 15m, then: [{ action: log, message: "Roof window open for 15 minutes while it is cold outside" }] }
+          - { after: 1h,  then: [{ action: webhook, url: *ntfy, body: "Roof window has been open for an hour and it is cold outside" }] }
 
   - name: Living room and bedroom both warm - blinds down
     when: { type: aggregate, gas: [2/1/1, 2/1/5], fn: min, above: 26 }   # fn: min | max | avg | sum | count (+ match)
@@ -561,7 +565,7 @@ rules:
   # or bridge its contact while the grid operator blocks/dims it (utility lock, §14a control box, SG Ready 1).
   - name: PV surplus - heating rod on (max 2 h)
     when: { type: modbus, <<: *inverter, kind: input, register: 30775, format: int32, every: 30s, above: 3500, for: 5m }
-    if: { grid: up }                          # never on battery / UPS
+    if: { grid: up, limited: false }          # never on battery / UPS, never while the grid operator limits (a missing signal doesn't count as "not limited")
     cooldown: 15m
     then:
       - action: write
@@ -1017,3 +1021,125 @@ rules:
     when: { type: telegram, ga: 6/0/3, value: 1 }
     then:
       - { action: hue, <<: *hue, scene: Relax, room: Living room, transition: 2s }
+
+  # --- SNMP and new devices on the network ---------------------------------------------------
+  # snmp polls one OID (v1/v2c GET, read-only, no v3): printers, switches, NAS, UPS cards. Keep the community read-only
+  # and on your LAN. `network` fires when a device that isn't in presence.people shows up on a router (its first poll is the baseline).
+
+  - name: Printer toner low
+    when: { type: snmp, host: 192.168.1.40, oid: "1.3.6.1.2.1.43.11.1.1.9.1.1", community: "${PRINTER_COMMUNITY}", every: 1h, below: 15 }   # prtMarkerSuppliesLevel: % on most printers
+    then:
+      - { action: webhook, url: *ntfy, body: "Printer toner is at {{value}} %" }
+
+  - name: NAS too hot for 10 minutes
+    when: { type: snmp, host: 192.168.1.20, oid: "1.3.6.1.4.1.6574.1.2.0", every: 5m, above: 55, for: 10m }   # Synology system temperature, scale: 0.1 for tenths
+    then:
+      - { action: webhook, url: *ntfy, body: "The NAS is at {{value}} degrees" }
+
+  - name: Unknown device on the network
+    when: { type: network, ignore: ["b8:27:eb"] }          # router: <name> limits it to one; ignore: MACs or their first bytes you accept
+    then:
+      - { action: webhook, url: *ntfy, body: "New device {{mac}} {{name}} ({{ip}}) on {{router}}" }
+
+  # --- More conditions: prices, tariffs, climate, sun, warnings, moon, devices, people -------
+  # Most of these only log: swap in the action for your house.
+
+  - name: Boiler may heat in the cheap part of the day
+    when: { type: schedule, every: 30m }
+    if:
+      price: { cheapest: 30, below: 0.30 }        # among the cheapest 30 % of the next 24 h and under 30 ct (expensive: 20 = the dearest 20 %; of: 12h changes the window)
+      not: { tariff: peak }                       # the fixed windows of the top-level tariffs
+      renewable: { above: 40 }                    # share of renewables in the grid, %
+      months: [oct..apr]                          # ranges wrap the year
+    then:
+      - { action: log, message: "cheap, green and off-peak: boiler can heat" }
+
+  - name: Bedroom wall near the mold limit - air out
+    when: { type: schedule, every: 1h }
+    if:
+      climate:                                    # physical values from temperature + humidity addresses
+        - { temperature: Bedroom temperature, humidity: Bedroom humidity, field: moldRisk, surface: Bedroom wall temperature, above: 80 }   # % humidity at the cold wall
+        - { temperature: Bedroom temperature, humidity: Bedroom humidity, field: airing, above: 1.5 }   # outside air is 1.5 g/m3 drier (needs the weather feed); also dewPoint, absoluteHumidity
+      any: [{ days: [sat, sun] }, { home: [anna, ben] }]   # at least one of the blocks
+    cooldown: 6h
+    then:
+      - { action: webhook, url: *ntfy, body: "Mold risk at the bedroom wall: open the window for a few minutes" }
+
+  - name: Terrace awning out in the afternoon sun, unless it is windy
+    when: { type: schedule, every: 10m }
+    if:
+      sun: { azimuth: [200, 290], elevation: { above: 15 } }
+      weather: [{ field: temperature, above: 22 }]
+      not: { warning: { severity: moderate, match: wind } }   # no official wind warning
+    then:
+      - { action: write, ga: 3/2/1, value: true }
+
+  - name: Dark moonless night - garden light on when someone is in the hallway
+    when: { type: telegram, ga: Hallway presence, value: true }
+    if: { moon: { illumination: { below: 25 } }, between: [sunset, sunrise] }
+    then:
+      - { action: write, ga: Garden light, value: true }
+
+  - name: Internet and mains power both gone
+    when: { type: schedule, every: 5m }
+    if:
+      unreachable: [internet]                     # reachability monitors; `reachable` is the opposite
+      ups: [{ ups: rack, field: onBattery, value: true }]
+    cooldown: 1h
+    then:
+      - { action: log, message: "Internet down and the UPS is on battery: a power outage" }
+
+  - name: UPS battery weak after an outage
+    when: { type: schedule, at: "03:00" }
+    if:
+      reachable: [internet]
+      ups: [{ ups: rack, field: battery.charge, below: 90 }]
+    then:
+      - { action: webhook, url: *ntfy, body: "UPS battery is below 90 % after the outage: check it" }
+
+  - name: Rhine high - check the cellar pump
+    when: { type: schedule, every: 1h }
+    if: { water: [{ gauge: rhine, above: 600 }] }   # field: level (cm, default) or trend
+    cooldown: 12h
+    then:
+      - { action: webhook, url: *ntfy, body: "The Rhine is above 600 cm: check the cellar pump" }
+
+  - name: DAX down hard at the morning check
+    when: { type: schedule, at: "09:30" }
+    if: { stock: [{ symbol: dax, field: change, below: -3 }], days: [mon, tue, wed, thu, fri] }   # change in % against the previous close
+    then:
+      - { action: webhook, url: *ntfy, body: "DAX is down more than 3 %" }
+
+  - name: Aurora chance tonight
+    when: { type: schedule, at: "22:00" }
+    if: { space: [{ field: kp, above: 5 }], weather: [{ field: cloud, below: 40 }] }
+    then:
+      - { action: webhook, url: *ntfy, body: "Kp above 5 and a clear sky: look north" }
+
+  - name: Grid operator limit - heating rod off, wallbox to minimum
+    when: { type: limit }                         # event: start (default) | end | change
+    then:
+      - { action: write, ga: 7/3/1, value: false }
+      - { action: mqtt, topic: evcc/loadpoints/1/mode/set, payload: minpv }
+      - { action: webhook, url: *ntfy, body: "Grid operator limit: {{limit}} W" }
+
+  - name: Washer done and still not emptied at 20:00
+    when: { type: schedule, at: "20:00" }
+    if: { appliance: { washer: done }, home: [anna, ben] }
+    then:
+      - { action: webhook, url: *ntfy, body: "The washing machine is done" }
+
+  - name: Heater on while the house already draws unusually much
+    when: { type: telegram, ga: Bathroom heater, value: true }
+    if: { anomaly: [{ ga: House power, direction: above, sigma: 3, min: 500 }] }   # usual for this hour, learned from the history
+    then:
+      - { action: webhook, url: *ntfy, body: "Heater switched on while the house already draws more than usual" }
+
+  - name: Doorbell - front light on when family is arriving
+    when: { type: telegram, ga: Doorbell, value: true }
+    if:
+      any:
+        - { zone: { anna: home } }                # OwnTracks zones
+        - { distance: { ben: { below: 300 } } }   # m from home
+    then:
+      - { action: write, ga: Staircase light, value: true }

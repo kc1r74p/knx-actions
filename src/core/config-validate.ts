@@ -1177,7 +1177,7 @@ export function validate(cfg: Config): Config {
       if (s.field !== undefined && s.field !== "price" && s.field !== "change") err("stock field must be price or change");
     } else {
       const r = (cfg.rules ?? []).find((x) => x?.name === name);
-      if (!r || (r.when?.type !== "http" && r.when?.type !== "modbus")) err(`poll: "${name}" must be the name of a rule with an http or modbus trigger`);
+      if (!r || !isPollTrigger(r.when)) err(`poll: "${name}" must be the name of a rule with an http, modbus or snmp trigger`);
     }
   };
   const historyKeys = new Set<string>();
