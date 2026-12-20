@@ -3,6 +3,10 @@ import { normMac, parseArp, Presence, subnetHosts, type PresenceIO } from "./pre
 import { conditionsMet } from "../operators/conditions";
 import { validate, type Config, type RouterConfig } from "../core/config";
 import type { RouterClient } from "../integrations/routers";
+import { networkMismatch } from "../operators/match";
+import { RuleEngine } from "../core/engine";
+import type { ActionContext } from "../core/actions";
+import type { Rule } from "../core/config";
 
 const ARP = `IP address       HW type     Flags       HW address            Mask     Device
 192.168.1.23     0x1         0x2         AA:BB:CC:DD:EE:01     *        eth0
@@ -311,5 +315,74 @@ describe("validate presence", () => {
     expect(() => router({ type: "fritzbox", host: "h", password: "x", onFail: "maybe" })).toThrow(/onFail must be away or home/);
     expect(() => validate(base({ presence: { people, routers: {} } }))).toThrow(/at least one router/);
     expect(() => validate(base({ presence: { people, arp: false } }))).toThrow(/arp: false needs presence.routers/);
+  });
+});
+
+describe("new devices on a router", () => {
+  const setup = () => {
+    const lists: Record<string, RouterClient[]> = { fritz: [], ap: [] };
+    const full = { fritz: { type: "fritzbox", host: "h", password: "x" }, ap: { type: "openwrt", host: "h2" } } as unknown as Record<string, RouterConfig>;
+    const p = new Presence({ awayAfter: "10m", routers: full, people: { anna: ["aa:bb:cc:dd:ee:01"], ben: ["annas-phone"] } }, fake(), (c) => ({
+      list: async () => lists[Object.keys(full).find((n) => full[n] === c)!]!,
+    }));
+    const seen: object[] = [];
+    p.onNewDevice = (d) => void seen.push(d);
+    return { p, lists, seen };
+  };
+
+  test("the first poll is the baseline; later strangers fire once; people's devices never", async () => {
+    const { p, lists, seen } = setup();
+    lists.fritz = [{ mac: "AA:BB:CC:DD:EE:01" }, { mac: "11:22:33:44:55:66", ip: "192.168.178.50", name: "tv" }];
+    await p.poll("fritz");
+    expect(seen).toEqual([]);
+    lists.fritz = [...lists.fritz, { mac: "DE-AD-BE-EF-00-01", ip: "192.168.178.60", name: "unknown-esp" }, { mac: "aa:bb:cc:dd:ee:77", name: "Annas-Phone" }];
+    await p.poll("fritz");
+    await p.poll("fritz");
+    expect(seen).toEqual([{ router: "fritz", mac: "de:ad:be:ef:00:01", ip: "192.168.178.60", name: "unknown-esp" }]);
+  });
+
+  test("each router has its own baseline; a failing poll fires nothing", async () => {
+    const { p, lists, seen } = setup();
+    await p.poll("fritz");
+    lists.ap = [{ mac: "11:22:33:44:55:66" }];
+    await p.poll("ap"); // baseline of ap
+    expect(seen).toEqual([]);
+    lists.ap = [{ mac: "11:22:33:44:55:66" }, { mac: "11:22:33:44:55:67" }];
+    await p.poll("ap");
+    expect(seen).toMatchObject([{ router: "ap", mac: "11:22:33:44:55:67" }]);
+  });
+});
+
+describe("network trigger", () => {
+  const ev = { kind: "network" as const, event: "new" as const, router: "fritz", mac: "a4:cf:12:00:11:22", name: "esp" };
+  test("networkMismatch: router and ignored MACs / prefixes", () => {
+    expect(networkMismatch(ev, { type: "network" })).toBeUndefined();
+    expect(networkMismatch(ev, { type: "network", router: "fritz" })).toBeUndefined();
+    expect(networkMismatch(ev, { type: "network", router: "ap" })).toBe("new device on fritz");
+    expect(networkMismatch(ev, { type: "network", ignore: ["A4-CF-12"] })).toBe("ignored a4:cf:12:00:11:22");
+    expect(networkMismatch(ev, { type: "network", ignore: ["b8:27:eb", "a4:cf:12:00:11:22"] })).toBe("ignored a4:cf:12:00:11:22");
+    expect(networkMismatch(ev, { type: "network", ignore: ["b8:27:eb"] })).toBeUndefined();
+  });
+
+  test("fires rules with placeholders; the filters skip", async () => {
+    const out: unknown[] = [];
+    const ctx: ActionContext = { defaultInterface: "h", write: async (_i, _g, v) => void out.push(v), read: async () => {}, waitFor: async () => null, publish: async () => {} };
+    const say = (text: string) => [{ action: "write" as const, ga: "0/0/1", value: text, dpt: "16.001" }];
+    const rules: Rule[] = [
+      { name: "any", when: { type: "network" }, then: say("new {{mac}} {{name}} on {{router}}") },
+      { name: "ap only", when: { type: "network", router: "ap" }, then: say("ap") },
+    ];
+    await new RuleEngine(rules, ctx).onNetwork(ev);
+    expect(out).toEqual(["new a4:cf:12:00:11:22 esp on fritz"]);
+  });
+
+  test("validate", () => {
+    const base = (when: object, presence: object | null = { people: { a: ["aa:bb:cc:dd:ee:01"] }, routers: { fritz: { type: "fritzbox", host: "h", password: "x" } } }): Config =>
+      ({ knxInterfaces: [], rules: [{ name: "r", when: when as never, then: [{ action: "log", message: "x" }] }], ...(presence && { presence }) }) as Config;
+    expect(() => validate(base({ type: "network", router: "fritz", ignore: ["a4:cf:12", "b827eb112233"] }))).not.toThrow();
+    expect(() => validate(base({ type: "network" }, null))).toThrow(/needs routers in presence\.routers/);
+    expect(() => validate(base({ type: "network", router: "x" }))).toThrow(/unknown router "x"/);
+    expect(() => validate(base({ type: "network", ignore: ["nope"] }))).toThrow(/ignore must be a list of MAC/);
+    expect(() => validate(base({ type: "network", event: "gone" }))).toThrow(/event must be new/);
   });
 });

@@ -45,3 +45,18 @@ test("YAML errors are reported, not thrown", () => {
   expect(r.ok).toBe(false);
   expect(r.errors.length).toBe(1);
 });
+
+test("checkConfig returns lint advice without failing", () => {
+  const yaml = `
+knxInterfaces: [{ name: a, host: 1.2.3.4 }]
+groupAddresses:
+  1/1/1: { dpt: "1.001" }
+  1/1/2: { dpt: "1.001" }
+rules:
+  - { name: a, when: { type: telegram, ga: 1/1/1 }, then: [{ action: write, ga: 1/1/2, value: true }] }
+  - { name: b, when: { type: telegram, ga: 1/1/1 }, then: [{ action: write, ga: 1/1/2, value: false }] }
+`;
+  const r = checkConfig(yaml, "c.yaml", {});
+  expect(r.errors).toEqual([]);
+  expect(r.warnings?.[0]).toMatch(/^warn: "a" and "b" start on the same event and write 1\/1\/2 differently/);
+});

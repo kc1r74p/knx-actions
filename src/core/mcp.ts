@@ -9,6 +9,7 @@ import type { TraceEntry } from "./trace";
 import { simulate, type SimulateDeps } from "./simulate";
 import { metrics } from "./metrics";
 import { log } from "./log";
+import { lintConfig } from "./lint";
 
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
@@ -36,6 +37,7 @@ const obj = (properties: object = {}, required: string[] = []) => ({ type: "obje
 const INSTRUCTIONS = `knx-actions is the rules server of a KNX smart home: rules are when (trigger) -> if (conditions) -> then (actions), \
 written in YAML by the owner. These tools are read-only: nothing here switches a device.
 - "Why didn't X happen?": list_rules, then get_rule (its trace has the last decisions with the reason).
+- Problems: lint (rules that fight each other or loop, rules that never fired, addresses never seen).
 - Current values: state (KNX group addresses by name), status (feeds, presence, grid, variables).
 - To change the house's behavior, draft rule YAML, check it with validate_rule, try it with simulate (rules_yaml), \
 then show it to the owner to paste into config.yaml. You cannot edit the config.
@@ -193,6 +195,24 @@ const TOOLS: Tool[] = [
       const since = Date.now() - (typeof minutes === "number" && minutes > 0 ? minutes : 60) * 60_000;
       const all: (TraceEntry & { rule: string })[] = Object.entries(d.engine().trace.list(undefined, since)).flatMap(([rule, es]) => es.map((x) => ({ rule, ...x })));
       return all.sort((a, b) => a.at.localeCompare(b.at)).slice(-200);
+    },
+  },
+  {
+    name: "lint",
+    title: "Find rule problems",
+    description:
+      "Advice about the running config: rules that are identical or write one address differently on the same event, rules that start each other (ping-pong), group addresses nothing uses (static); and, since the server started, enabled rules that never fired and listed group addresses never seen on the bus (runtime: only meaningful after a few days of uptime, the data is in memory).",
+    inputSchema: obj(),
+    run: (_a, d) => {
+      const cfg = d.config();
+      const fired = d.engine().lastFired();
+      const ifaces = d.interfaces();
+      return {
+        findings: lintConfig(cfg),
+        uptimeMinutes: Math.round(process.uptime() / 60),
+        neverFired: (cfg.rules ?? []).filter((r) => r.enabled !== false && fired[r.name] === undefined).map((r) => r.name),
+        neverSeen: Object.keys(cfg.groupAddresses ?? {}).filter((ga) => !ifaces.some((i) => d.stateAt(i, ga) !== undefined)).slice(0, 100),
+      };
     },
   },
   {

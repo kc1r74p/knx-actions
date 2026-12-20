@@ -5,6 +5,7 @@ import {
   isRate,
   parseDuration,
   type MqttTrigger,
+  type NetworkTrigger,
   type SeenCondition,
   type PollTrigger,
   type TelegramEvent,
@@ -12,7 +13,7 @@ import {
   type WeatherTrigger,
 } from "../core/config";
 import { lookup } from "../core/template";
-import type { KnxTelegram, MqttMessage } from "../core/events";
+import type { KnxTelegram, MqttMessage, NetworkEvent } from "../core/events";
 
 /** MQTT topic filter match with + (one level) and # (rest). */
 export function topicMatches(filter: string, topic: string): boolean {
@@ -162,4 +163,15 @@ export function patternError(p: unknown): string | undefined {
 /** Does a mail match a mail trigger's from/subject/body filters? */
 export function mailMatches(m: { from: string; subject: string; body: string }, t: { from?: string; subject?: string; body?: string }): boolean {
   return (["from", "subject", "body"] as const).every((k) => t[k] === undefined || textPattern(t[k]!)(m[k]));
+}
+
+/** Hex digits of a MAC or a prefix of one ("A4:CF:12", "a4-cf-12-34"), lower case. */
+const macDigits = (m: string) => m.toLowerCase().replace(/[^0-9a-f]/g, "");
+
+/** Why a new-device event doesn't match the network trigger (for the trace), or undefined when it does. */
+export function networkMismatch(ev: NetworkEvent, w: NetworkTrigger): string | undefined {
+  if (w.router !== undefined && w.router !== ev.router) return `new device on ${ev.router}`;
+  const mac = macDigits(ev.mac);
+  if (w.ignore?.some((p) => macDigits(p) && mac.startsWith(macDigits(p)))) return `ignored ${ev.mac}`;
+  return undefined;
 }

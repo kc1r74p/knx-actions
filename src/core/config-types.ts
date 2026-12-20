@@ -465,6 +465,17 @@ export interface ZoneTrigger {
   distance?: { above?: number; below?: number }; // m from home, instead of zone
 }
 
+/**
+ * A device nobody listed in `presence.people` shows up on a router (presence.routers): a guest, a new gadget, an
+ * intruder. What a router already shows at start (or on its first poll) is the baseline and doesn't fire.
+ */
+export interface NetworkTrigger {
+  type: "network";
+  event?: "new"; // default new
+  router?: string; // a name in presence.routers, default any
+  ignore?: string[]; // MACs or prefixes of them ("a4:cf:12") that never fire (guest phones, your own gadgets)
+}
+
 /** A phone call on a FRITZ!Box (top-level callMonitor): ring (incoming), call (outgoing), connect, disconnect. */
 export interface CallTrigger {
   type: "call";
@@ -519,6 +530,7 @@ export type Trigger =
   | NotifyTrigger
   | ZoneTrigger
   | CallTrigger
+  | NetworkTrigger
   | AnomalyTrigger
   | ApplianceTrigger
   | MaintenanceTrigger
@@ -583,7 +595,8 @@ export interface Conditions {
   zone?: Record<string, string | string[]>; // OwnTracks: person -> zone(s) they are in now (any of them)
   distance?: Record<string, { above?: number; below?: number }>; // OwnTracks: person -> m from home
   grid?: "up" | "unstable" | "down"; // state of the grid monitor
-  price?: { below?: number; above?: number }; // current electricity price (top-level `prices`)
+  price?: { below?: number; above?: number; cheapest?: number; expensive?: number; of?: string }; // current electricity price (top-level `prices`); cheapest/expensive: in the cheapest/dearest N % of the next `of` (default 24h)
+  tariff?: string | string[]; // a window of the top-level `tariffs` is on now (any of them)
   weather?: WeatherCondition[]; // values from the weather feed (top-level `weather`)
   sun?: { azimuth?: [number, number]; elevation?: { above?: number; below?: number } }; // sun position (needs location)
   renewable?: { below?: number; above?: number }; // current renewable share in % (top-level `renewables`)
@@ -605,10 +618,24 @@ export interface Conditions {
   aggregate?: AggregateSpec[]; // e.g. { gas: [...], fn: min, below: 18 }; count + match: n of them have that value
   fired?: { rule: string; within: string }; // that rule fired within the last `within` (use not: for "didn't")
   seen?: SeenCondition[]; // each: a telegram / MQTT message (with that value) came within `within`
+  climate?: ClimateCondition[]; // dew point, absolute humidity, mold risk, airing, from temperature and humidity addresses
   history?: HistoryCondition[]; // recorded values (top-level history): { ga: 1/2/3, window: 24h, stat: avg, above: 21 }
   anomaly?: AnomalySpec[]; // each: that recorded value is unusual now, like the anomaly trigger (without for)
   any?: Conditions[]; // at least one of these blocks holds (each block: all of its conditions)
   not?: Conditions; // this block does not hold (as a whole)
+}
+
+/** Climate values of a room, computed from its temperature and humidity addresses: compared with value / above / below. */
+export const CLIMATE_FIELDS = ["dewPoint", "absoluteHumidity", "moldRisk", "airing"] as const;
+export interface ClimateCondition {
+  temperature: string; // GA of the room temperature in °C (must be in groupAddresses)
+  humidity: string; // GA of the relative humidity in %
+  interface?: string;
+  field?: (typeof CLIMATE_FIELDS)[number]; // dewPoint (°C, default) | absoluteHumidity (g/m³) | moldRisk (% humidity at `surface`; 80+ feeds mold) | airing (g/m³ drier outside than inside; needs the weather feed)
+  surface?: string; // moldRisk: GA of the temperature of the coldest wall / window in °C
+  value?: unknown;
+  above?: number;
+  below?: number;
 }
 
 /** A telegram (ga) or MQTT message (topic), optionally with a value, seen within `within` ("motion in the last 10 minutes"). */
@@ -907,12 +934,12 @@ export type BuiltinSound = (typeof BUILTIN_SOUNDS)[number];
 export const SOUND_FILE_TYPES = ["mp3", "wav", "flac", "ogg", "m4a", "aac"] as const;
 
 /**
- * Play a sound on Sonos speakers of the top-level `speech` section: one of the built-in sounds, a `file` (served by this server),
+ * Play a sound on Sonos / UPnP speakers of the top-level `speech` section: one of the built-in sounds, a `file` (served by this server),
  * or a `url` the speaker fetches itself. Exactly one of the three. The old volume and music come back afterwards.
  */
 export interface SoundAction {
   action: "sound";
-  speaker: string | string[]; // names in speech.speakers (type sonos)
+  speaker: string | string[]; // names in speech.speakers (type sonos or upnp)
   sound?: string; // chime | doorbell | beep | alarm | success (may be a {{placeholder}})
   file?: string; // absolute path of an mp3, wav, flac, ogg, m4a or aac file, at most 10 MB (no placeholders)
   url?: string; // http(s) URL of a clip on your network
@@ -935,9 +962,10 @@ export interface SpeechEngineConfig {
   timeout?: string; // default "30s"
 }
 
-/** Where an announcement comes out: a Sonos (plays the engine's audio), or MQTT / HTTP (get the text). */
+/** Where an announcement comes out: a Sonos or another UPnP/DLNA renderer (plays the engine's audio), or MQTT / HTTP (get the text). */
 export type SpeakerConfig =
   | { type: "sonos"; host: string; volume?: number; resume?: boolean } // resume: put the music back (default true)
+  | { type: "upnp"; url: string; volume?: number; resume?: boolean } // url: the renderer's device description, like http://192.168.1.70:49152/description.xml
   | { type: "mqtt"; topic: string; payload?: unknown; retain?: boolean } // payload default: the text; {{text}}, {{volume}}, {{speaker}}
   | { type: "http"; url: string; method?: string; headers?: Record<string, string>; body?: unknown; timeout?: string }; // body default { text }
 
@@ -1094,6 +1122,13 @@ export interface RouterConfig {
   keepFor?: string; // while the router fails, its last list still counts this long; default "5m"
   leases?: boolean; // openwrt: also count devices with a DHCP lease (wired ones), default false
   onFail?: "away" | "home"; // after keepFor: devices age out (away, default) or everyone counts as home
+}
+
+/** One window of a tariff: times (wraps midnight), days it starts on, months. Without `between` it is the whole day. */
+export interface TariffWindow {
+  between?: [string, string]; // ["06:00", "22:00"] or ["sunset", "sunrise"]
+  days?: Day[];
+  months?: string[]; // ["nov..mar"]
 }
 
 /** Day-ahead electricity prices, fetched every `every`. */
@@ -1400,6 +1435,7 @@ export interface Config {
   presence?: PresenceConfig;
   grid?: GridConfig;
   prices?: PricesConfig;
+  tariffs?: Record<string, TariffWindow | TariffWindow[]>; // named fixed time windows: peak / off-peak, grid fee slots (if.tariff)
   weather?: WeatherConfig;
   monitors?: Record<string, MonitorConfig>;
   aircraft?: AircraftConfig;

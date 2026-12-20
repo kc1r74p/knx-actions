@@ -119,6 +119,15 @@ describe("Speech", () => {
     expect(audio.handle(new Request("http://x/"), `${m![1]}.wav`).status).toBe(200);
   });
 
+  test("an upnp speaker is announced on its description url, with its volume", async () => {
+    const { s, announced } = make(cfg({ speakers: { den: { type: "upnp", url: "http://192.168.1.70:49152/description.xml", volume: 20, resume: false } } }));
+    await s.say(["den"], "Dinner");
+    await s.sound(["den"], { sound: "chime" });
+    expect(announced).toHaveLength(2);
+    expect(announced[0]).toMatchObject({ host: "http://192.168.1.70:49152/description.xml", volume: 20, resume: false });
+    expect(announced[1]!.url).toMatch(/\/tts\/[0-9a-f]{32}\.wav$/);
+  });
+
   test("one clip for several speakers, and again for the same text; the action's volume wins", async () => {
     const { s, f, announced } = make();
     await s.say(["kitchen", "living"], "Dinner", { volume: 60 });
@@ -256,7 +265,7 @@ describe("Speech.sound", () => {
     await expect(s.sound(["kitchen"], { sound: "laser" }, {})).rejects.toThrow(/unknown sound "laser"/);
     await expect(s.sound(["kitchen"], { file: join(dir, "nope.mp3") }, {})).rejects.toThrow(/not found/);
     await expect(s.sound(["kitchen"], { file: join(dir, "x.txt") }, {})).rejects.toThrow(/must be one of/);
-    await expect(s.sound(["hall"], { sound: "beep" }, {})).rejects.toThrow(/only sonos speakers play sounds/);
+    await expect(s.sound(["hall"], { sound: "beep" }, {})).rejects.toThrow(/only sonos and upnp speakers play sounds/);
     await expect(s.sound(["attic"], { sound: "beep" }, {})).rejects.toThrow(/unknown speaker "attic"/);
     await expect(speech({ baseUrl: undefined }).s.sound(["kitchen"], { sound: "beep" }, {})).rejects.toThrow(/baseUrl is needed/);
   });
@@ -305,7 +314,7 @@ describe("sound validation", () => {
     expect(errs(base([r({ speaker: "kitchen", file: "/config/{{x}}.mp3" })]))).toMatch(/fixed path/);
     expect(errs(base([r({ speaker: "kitchen", file: "/config/a.txt" })]))).toMatch(/must be one of: mp3, wav/);
     expect(errs(base([r({ speaker: "kitchen", url: "ftp://a/b" })]))).toMatch(/http\(s\) URL/);
-    expect(errs(base([r({ speaker: "hall", sound: "chime" })]))).toMatch(/only sonos speakers play sounds/);
+    expect(errs(base([r({ speaker: "hall", sound: "chime" })]))).toMatch(/only sonos and upnp speakers play sounds/);
     expect(errs(base([r({ speaker: "attic", sound: "chime" })]))).toMatch(/unknown speaker "attic"/);
     expect(errs(base([r({ speaker: "kitchen", sound: "chime", volume: 101 })]))).toMatch(/volume must be 0-100/);
     expect(errs({ ...base([r({ speaker: "kitchen", sound: "chime" })]), speech: undefined } as unknown as Config)).toMatch(/needs the top-level "speech"/);
@@ -354,18 +363,27 @@ describe("config validation", () => {
   test("sonos needs baseUrl and a host; say on it needs the engine, sound does not", () => {
     expect(errs(base({ speakers: { k: { type: "sonos", host: "1.2.3.4" } } }))).toMatch(/speech\.baseUrl is needed/);
     const noEngine = { baseUrl: "http://192.168.1.5:8080", speakers: { k: { type: "sonos", host: "1.2.3.4" }, h: { type: "mqtt", topic: "a" } } };
-    expect(errs(base(noEngine, [rule({ speaker: "k", text: "Hi" })]))).toMatch(/say on a sonos speaker needs speech\.engine/);
+    expect(errs(base(noEngine, [rule({ speaker: "k", text: "Hi" })]))).toMatch(/say on a sonos or upnp speaker needs speech\.engine/);
     expect(errs(base(noEngine, [rule({ speaker: "h", text: "Hi" })]))).toBe(""); // text speakers need no engine
     expect(errs(base(noEngine, [{ name: "r", when: { type: "schedule", at: "10:00" }, then: [{ action: "sound", speaker: "k", sound: "chime" }] }]))).toBe("");
     expect(errs(base({ ...ok, speakers: { k: { type: "sonos" } } }))).toMatch(/sonos needs "host"/);
     expect(errs(base({ ...ok, speakers: { k: { type: "sonos", host: "1.2.3.4", volume: 120 } } }))).toMatch(/volume must be 0-100/);
+  });
+  test("upnp speaker: needs the description url and baseUrl, plays say and sound", () => {
+    const up = { baseUrl: "http://192.168.1.5:8080", engine: { url: "http://tts:5000" }, speakers: { d: { type: "upnp", url: "http://192.168.1.70:49152/description.xml", volume: 30 } } };
+    expect(errs(base(up, [rule({ speaker: "d", text: "Hi" })]))).toBe("");
+    expect(errs(base(up, [{ name: "r", when: { type: "schedule", at: "10:00" }, then: [{ action: "sound", speaker: "d", sound: "chime" }] }]))).toBe("");
+    expect(errs(base({ ...up, speakers: { d: { type: "upnp" } } }))).toMatch(/upnp needs "url"/);
+    expect(errs(base({ ...up, speakers: { d: { type: "upnp", url: "192.168.1.70" } } }))).toMatch(/upnp needs "url"/);
+    expect(errs(base({ speakers: up.speakers }))).toMatch(/speech\.baseUrl is needed/);
+    expect(errs(base({ baseUrl: up.baseUrl, speakers: up.speakers }, [rule({ speaker: "d", text: "Hi" })]))).toMatch(/needs speech\.engine/);
   });
   test("engine, baseUrl and speaker checks", () => {
     expect(errs(base({ ...ok, engine: { url: "tts:5000" } }))).toMatch(/engine\.url must be an http\(s\) URL/);
     expect(errs(base({ ...ok, engine: { type: "x", url: "http://t" } }))).toMatch(/engine\.type/);
     expect(errs(base({ ...ok, baseUrl: "192.168.1.5" }))).toMatch(/baseUrl must be an http\(s\) URL/);
     expect(errs(base({ ...ok, speakers: {} }))).toMatch(/needs at least one speaker/);
-    expect(errs(base({ ...ok, speakers: { x: { type: "radio" } } }))).toMatch(/type must be sonos, mqtt or http/);
+    expect(errs(base({ ...ok, speakers: { x: { type: "radio" } } }))).toMatch(/type must be sonos, upnp, mqtt or http/);
     expect(errs({ ...base({ speakers: { h: { type: "mqtt", topic: "a" } } }), mqtt: undefined } as unknown as Config)).toMatch(/needs the top-level "mqtt"/);
     expect(errs(base({ ...ok, extra: 1 }))).toMatch(/unknown field/);
   });

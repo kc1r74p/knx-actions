@@ -173,6 +173,16 @@ export interface MailEvent {
   text: string; // snippet of the decoded text, at most 500 characters
 }
 
+/** A device that is on a router and in nobody's `presence.people` list showed up for the first time. */
+export interface NetworkEvent {
+  kind: "network";
+  event: "new";
+  router: string;
+  mac: string; // lower case, colon separated
+  ip?: string;
+  name?: string; // the name the router knows it by
+}
+
 /** A call trigger fired: a FRITZ!Box call monitor event. */
 export interface CallEvent {
   kind: "call";
@@ -265,6 +275,6 @@ export interface AnomalyEvent {
   days: number; // days learned for this hour
 }
 
-export type TriggerEvent = (AnomalyEvent | ApplianceEvent | MaintenanceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | MailEvent | ZoneEvent | CallEvent | NotifyEvent | OcppEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
+export type TriggerEvent = (AnomalyEvent | ApplianceEvent | MaintenanceEvent | KnxTelegram | MqttMessage | PollEvent | GridEvent | PriceEvent | WeatherEvent | MonitorEvent | AircraftEvent | RenewableEvent | SunEvent | WarningEvent | Quake | SilentEvent | BusLoadEvent | MoonEvent | CalendarEvent | SourceEvent | VariableEvent | LimitEvent | AggregateEvent | RssEvent | WebhookEvent | OnvifEvent | MailEvent | ZoneEvent | NetworkEvent | CallEvent | NotifyEvent | OcppEvent) & { increase?: number; baseline?: number; change?: number; fromValue?: number; took?: string };
 
 export const isTelegram = (e?: object): e is KnxTelegram => !!e && "ga" in e;

@@ -146,6 +146,13 @@ prices:
   # source: tibber        # your tariff incl. fees and VAT
   # token: "${TIBBER_TOKEN}"
   # every: 1h
+  # Rules can ask "is it cheap today?" without a fixed number: if: { price: { cheapest: 30 } } (cheapest 30 % of the next 24 h)
+
+# Optional: fixed time windows of a grid fee or tariff (peak / off-peak, night rate) for if.tariff.
+# if: { tariff: peak }, or if: { not: { tariff: peak } } for off-peak. No price feed needed.
+# tariffs:
+#   peak:  { between: ["07:00", "20:00"], days: [mon, tue, wed, thu, fri] }
+#   night: [{ between: ["22:00", "06:00"] }, { days: [sat, sun] }]   # a list: any window counts
 
 # Optional: weather + 2-day forecast from Open-Meteo (free, non-commercial) for "location", for "weather"
 # triggers and if.weather. Fields: temperature, humidity, wind, gusts, rain, cloud, code, isDay,
@@ -268,6 +275,7 @@ speech:
   engine: { url: "http://localhost:5000", voice: en_US-joe-medium }   # type: piper (default); openai: a full .../v1/audio/speech URL
   speakers:
     kitchen: { type: sonos, host: 192.168.1.60, volume: 35 }          # old volume and music come back afterwards
+    # den: { type: upnp, url: "http://192.168.1.70:49152/description.xml", volume: 30 }   # other UPnP/DLNA renderer: its device description URL
     # hall: { type: mqtt, topic: speakers/hall/say }                   # the text goes to e.g. an ESPHome speaker
     # ha: { type: http, url: "http://ha.local:8123/api/services/tts/speak", headers: { Authorization: "Bearer ${HA_TOKEN}" }, body: { entity_id: tts.piper, media_player_entity_id: media_player.kitchen, message: "{{text}}" } }
 

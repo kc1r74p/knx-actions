@@ -103,7 +103,19 @@ interface Router {
   error?: string;
 }
 
+/** A device on a router that is in nobody's `people` list. */
+export interface NewDevice {
+  router: string;
+  mac: string;
+  ip?: string;
+  name?: string;
+}
+
 export class Presence {
+  /** Told about each device a router shows that nobody listed in `people` owns, once (the first poll of a router is the baseline). */
+  onNewDevice?: (d: NewDevice) => void;
+  private strangers = new Set<string>(); // macs of such devices seen so far
+  private baselined = new Set<string>(); // routers polled once
   private people: [string, string[]][];
   private seen = new Map<string, number>(); // mac -> last time a source saw it
   private ips = new Map<string, string>(); // mac -> last known IP
@@ -255,6 +267,7 @@ export class Presence {
       r.lastOk = now;
       metrics.routerPolls.inc({ router: name, result: "ok" });
       this.report(name, list, now);
+      this.noticeStrangers(name, list);
     } catch (e) {
       const now = this.io.now();
       const msg = (e as Error).name === "TimeoutError" ? "no answer (timeout)" : (e as Error).message;
@@ -263,6 +276,23 @@ export class Presence {
       r.error = msg;
       if (now - (r.lastOk ?? this.started) < r.keepFor) this.report(name, r.last, now);
       else if (r.cfg.onFail === "home") this.report(name, this.keys().map((k) => (isMac(k) ? { mac: k } : { name: k })), now);
+    }
+  }
+
+  private noticeStrangers(router: string, list: Sighting[]) {
+    const mine = new Set(this.keys());
+    const first = !this.baselined.has(router);
+    this.baselined.add(router);
+    for (const c of list) {
+      let mac: string;
+      try {
+        mac = normMac(c.mac ?? "");
+      } catch {
+        continue; // not a MAC
+      }
+      if (mine.has(mac) || (c.name && mine.has(c.name.trim().toLowerCase())) || this.strangers.has(mac)) continue;
+      this.strangers.add(mac);
+      if (!first) this.onNewDevice?.({ router, mac, ...(c.ip && { ip: c.ip }), ...(c.name && { name: c.name }) });
     }
   }
 

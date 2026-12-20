@@ -1,6 +1,6 @@
 // Sonos over UPnP (port 1400, SOAP over HTTP): play an announcement clip and put the speaker back as it was.
-// Hand-written, like the Wake-on-LAN and WLED clients: no dependency. Other UPnP/DLNA renderers differ in their
-// control URLs and are not covered.
+// Hand-written, like the Wake-on-LAN and WLED clients: no dependency. A Sonos has fixed control URLs; other
+// UPnP/DLNA renderers (`upnp` speakers) tell theirs in the device description (`upnpCaller()`).
 
 import { log } from "../core/log";
 
@@ -21,8 +21,7 @@ export function sonosBase(host: string): string {
 }
 
 /** The SOAP envelope for one action. Argument values are escaped. */
-export function soapEnvelope(service: SonosService, action: string, args: Record<string, string | number> = {}): string {
-  const urn = `urn:schemas-upnp-org:service:${service}:1`;
+export function soapEnvelope(service: SonosService, action: string, args: Record<string, string | number> = {}, urn = `urn:schemas-upnp-org:service:${service}:1`): string {
   const body = Object.entries(args)
     .map(([k, v]) => `<${k}>${xmlEscape(String(v))}</${k}>`)
     .join("");
@@ -51,6 +50,60 @@ export function sonosCaller(host: string, timeoutMs = 5000, fetchFn: typeof fetc
     if (!res.ok) {
       const code = /<errorCode>(\d+)<\/errorCode>/.exec(text)?.[1];
       throw new Error(`sonos ${base} ${action}: HTTP ${res.status}${code ? ` (UPnP error ${code})` : ""}`);
+    }
+    return soapValues(text);
+  };
+}
+
+/** The control URLs of a renderer's device description XML: service name -> { type (urn), url }. */
+export function upnpServices(xml: string, descriptionUrl: string): Partial<Record<SonosService, { type: string; url: string }>> {
+  const out: Partial<Record<SonosService, { type: string; url: string }>> = {};
+  const base = /<URLBase>\s*([^<\s]+)\s*<\/URLBase>/i.exec(xml)?.[1] ?? descriptionUrl;
+  for (const m of xml.matchAll(/<service>([\s\S]*?)<\/service>/gi)) {
+    const type = /<serviceType>\s*([^<\s]+)\s*<\/serviceType>/i.exec(m[1]!)?.[1];
+    const ctl = /<controlURL>\s*([^<\s]+)\s*<\/controlURL>/i.exec(m[1]!)?.[1];
+    const name = /^urn:schemas-upnp-org:service:(AVTransport|RenderingControl):\d+$/.exec(type ?? "")?.[1] as SonosService | undefined;
+    if (!name || !type || !ctl || out[name]) continue;
+    try {
+      out[name] = { type, url: new URL(xmlUnescape(ctl), base).href };
+    } catch {
+      /* a control URL that doesn't resolve: the service stays missing */
+    }
+  }
+  return out;
+}
+
+/** A SOAP caller for any UPnP/DLNA media renderer: control URLs come from its device description (read once). */
+export function upnpCaller(descriptionUrl: string, timeoutMs = 5000, fetchFn: typeof fetch = fetch): SonosCall {
+  let services: Promise<ReturnType<typeof upnpServices>> | undefined;
+  const load = async () => {
+    const res = await fetchFn(descriptionUrl, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new Error(`upnp ${descriptionUrl}: HTTP ${res.status}`);
+    const found = upnpServices(await res.text(), descriptionUrl);
+    if (!found.AVTransport) throw new Error(`upnp ${descriptionUrl}: no AVTransport service in the device description (is it a media renderer?)`);
+    return found;
+  };
+  return async (service, action, args) => {
+    const p = (services ??= load());
+    let found;
+    try {
+      found = await p;
+    } catch (e) {
+      services = undefined; // try the description again next time
+      throw e;
+    }
+    const svc = found[service];
+    if (!svc) throw new Error(`upnp ${descriptionUrl}: the renderer has no ${service} service`);
+    const res = await fetchFn(svc.url, {
+      method: "POST",
+      headers: { "content-type": 'text/xml; charset="utf-8"', soapaction: `"${svc.type}#${action}"` },
+      body: soapEnvelope(service, action, args, svc.type),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      const code = /<errorCode>(\d+)<\/errorCode>/.exec(text)?.[1];
+      throw new Error(`upnp ${svc.url} ${action}: HTTP ${res.status}${code ? ` (UPnP error ${code})` : ""}`);
     }
     return soapValues(text);
   };

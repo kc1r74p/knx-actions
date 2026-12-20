@@ -8,6 +8,7 @@
 - [House mode (variables)](#house-mode-variables)
 - [History (recorded values)](#history-recorded-values)
 - [Anomalies and leaks](#anomalies-and-leaks)
+- [Room climate (dew point, mold, airing)](#room-climate-dew-point-mold-airing)
 
 ## Conditions on bus state
 
@@ -404,3 +405,37 @@ schedule that looks back at the recorded minimum catches it at 01:00 too:
       - { action: write, ga: 5/0/1, value: false }
       - { action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Water ran for 30 minutes at night: main valve closed" }
 ```
+
+## Room climate (dew point, mold, airing)
+
+A humidity threshold alone says little: 60 % is fine at 18 °C and a mold risk at a cold wall. `if.climate` computes the physical
+value from a room's temperature and humidity addresses (Magnus formula) and compares it like any other value (`value`, `above`, `below`):
+
+| `field` | Value | Typical use |
+| --- | --- | --- |
+| `dewPoint` (default) | Dew point in °C | Cellar dehumidifier, "condensation on the window", cooling ceilings that must stay above it |
+| `absoluteHumidity` | Water in the air, g/m³ | Compare rooms, bathroom fan until it is dry again |
+| `moldRisk` | Relative humidity **at the coldest wall** in %; needs `surface` (that wall's temperature GA). 80 and more feeds mold | "Air out now" alerts |
+| `airing` | Indoor minus outdoor absolute humidity, g/m³; needs the [weather](feeds.md#weather-and-forecast) feed (outdoor temperature and humidity). Above 0: the outside air is drier | "Is opening the window worth it?" |
+
+```yaml
+- name: Mold risk at the north wall
+  when: { type: schedule, every: 30m }
+  if:
+    climate:
+      - { temperature: 2/1/1, humidity: 2/1/2, field: moldRisk, surface: 2/1/3, above: 80 }   # GAs or their names
+    state: [{ ga: 2/2/1, value: false }]                                                     # window closed
+  then:
+    - { action: notify, to: phone, message: "Humidity at the north wall is {{value}} %: air out" }
+
+- name: Air out the bedroom
+  when: { type: schedule, every: 1h }
+  if: { climate: [{ temperature: 2/4/1, humidity: 2/4/2, field: airing, above: 1.5 }] }       # outside is 1.5 g/m³ drier
+  then:
+    - { action: log, message: "Opening the window would dry the bedroom" }
+```
+
+- The addresses must be in `groupAddresses` (the DPT decodes them); `interface` picks the interface. They are read after
+  each (re)connect like `if.state`. Names work like everywhere.
+- Unknown values (no telegram yet, humidity 0 or above 100) never match, also not inside `not`.
+- The formulas are good for -45 to 60 °C. A sensor's own error counts: 3 % humidity is about 0.6 °C of dew point.

@@ -9,6 +9,8 @@ import { matchesValue, matchingWarnings, seenKey } from "./match";
 import { inDateRange, MONTHS, parseMonths, seasonOf } from "./dates";
 import { aggregate } from "./aggregate";
 import type { HistoryCondition } from "./history";
+import { climateValue } from "./climate";
+import { priceRank, type RankSlot } from "./pricerank";
 import { anomalyText, isAnomalous, type AnomalyReading, type AnomalySpec } from "./anomaly";
 
 const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -22,6 +24,10 @@ export type HomeLookup = (person: string) => boolean | undefined;
 /** Current price and weather values for if.price / if.weather; undefined = unknown (never matches). */
 export interface FeedLookups {
   price?: () => number | undefined;
+  /** Price slots, for the rank of the current price (if.price cheapest / expensive). */
+  priceSlots?: () => RankSlot[] | undefined;
+  /** Is a named tariff window on now (if.tariff); undefined = no such tariff. */
+  tariff?: (name: string) => boolean | undefined;
   weather?: (field: string) => number | undefined;
   /** Reachability monitor: true up, false down, undefined unknown. */
   reachable?: (monitor: string) => boolean | undefined;
@@ -128,6 +134,20 @@ export function conditionFailure(
     const p = feeds?.price?.();
     if (p === undefined) return "price unknown";
     if (!matchesValue(c.price, p)) return `price is ${p} (want ${want(c.price)})`;
+    for (const k of ["cheapest", "expensive"] as const) {
+      const n = c.price[k];
+      if (n === undefined) continue;
+      const span = parseDuration(c.price.of ?? "24h")!;
+      const r = priceRank(feeds?.priceSlots?.() ?? [], now.getTime(), span);
+      if (!r) return `price rank over the next ${c.price.of ?? "24h"} unknown (prices known for less than half of it)`;
+      const share = k === "cheapest" ? r.cheaper : r.dearer;
+      if (share >= n) return `price ${p} is not in the ${k} ${n} % of the next ${c.price.of ?? "24h"} (${share} % of the time is ${k === "cheapest" ? "cheaper" : "dearer"})`;
+    }
+  }
+  if (c.tariff !== undefined) {
+    const names = Array.isArray(c.tariff) ? c.tariff : [c.tariff];
+    const on = names.map((n) => feeds?.tariff?.(n));
+    if (!on.some((x) => x === true)) return on.every((x) => x === undefined) ? `tariff ${names.join(", ")} unknown` : `tariff ${names.join(" or ")} is off`;
   }
   const down = (c.reachable ?? []).filter((m) => feeds?.reachable?.(m) !== true);
   if (down.length) return `not reachable: ${down.join(", ")}`;
@@ -219,6 +239,12 @@ export function conditionFailure(
     const r = aggregate(a, (ga) => state?.({ ga, interface: a.interface }));
     if (r.value === undefined) return `${a.fn} of ${a.gas.join(", ")} unknown`;
     if (!matchesValue(a, r.value)) return `${a.fn} of ${a.gas.join(", ")} is ${r.value} (want ${want(a)})`;
+  }
+  for (const q of c.climate ?? []) {
+    const f = q.field ?? "dewPoint";
+    const v = climateValue(q, (ga) => state?.({ ga, interface: q.interface }), (w) => feeds?.weather?.(w));
+    if (v === undefined) return `climate ${f} of ${q.temperature} / ${q.humidity} unknown`;
+    if (!matchesValue(q, v)) return `climate ${f} of ${q.temperature} / ${q.humidity} is ${v} (want ${want(q)})`;
   }
   for (const h of c.history ?? []) {
     const v = feeds?.history?.(h);

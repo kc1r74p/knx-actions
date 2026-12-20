@@ -36,6 +36,7 @@ up in your shell history). The project password is the one you set in ETS, not a
 | `--only <filter>` | keep addresses starting with it (`1/`, `1/2/`) or inside a group range with that name (case-insensitive). Repeatable. |
 | `--entities` | only the proposed `entities:` block (see below), uncommented, to paste into your config. |
 | `--list` | table of address, name, DPT and values instead of YAML. |
+| `--diff <config>` | compare the project with the `groupAddresses` of an existing config (repeat for included files): new addresses, addresses gone from ETS (and which rules or sections still use them), renamed ones (and the rules that refer to the old name), changed DPTs, plus a block to paste. Exit code 1 when anything differs, so it fits a CI check. The config isn't changed. |
 
 ## What you get
 

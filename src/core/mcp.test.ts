@@ -91,7 +91,7 @@ describe("mcp transport", () => {
     expect(old.result.protocolVersion).toBe("2025-11-25");
     expect((await handleMcp(post({ jsonrpc: "2.0", method: "notifications/initialized" }), deps)).status).toBe(202);
     const list = (await (await handleMcp(post({ jsonrpc: "2.0", id: 3, method: "tools/list" }), deps)).json()) as any;
-    expect(list.result.tools.map((t: any) => t.name)).toEqual(["status", "state", "list_rules", "get_rule", "recent", "validate_rule", "simulate"]);
+    expect(list.result.tools.map((t: any) => t.name)).toEqual(["status", "state", "list_rules", "get_rule", "recent", "lint", "validate_rule", "simulate"]);
     expect(list.result.tools.every((t: any) => t.annotations.readOnlyHint === true)).toBe(true);
     const unknown = (await (await handleMcp(post({ jsonrpc: "2.0", id: 4, method: "nope" }), deps)).json()) as any;
     expect(unknown.error.code).toBe(-32601);
@@ -128,6 +128,15 @@ describe("mcp tools", () => {
     const rules = (await call(deps, "list_rules")).data;
     expect(rules[0]).toMatchObject({ name: "hall", when: { type: "telegram", ga: "1/1/1" } });
     expect((await call(deps, "recent")).data.some((e: any) => e.rule === "hall" && e.result === "fired")).toBe(true);
+  });
+
+  test("lint: static findings, rules that never fired", async () => {
+    const { deps, engine } = setup();
+    const before = (await call(deps, "lint")).data;
+    expect(before.neverFired).toContain("hall");
+    expect(Array.isArray(before.findings)).toBe(true);
+    await engine.onTelegram({ interface: "house", ga: "1/1/1", src: "1.1.5", event: "write", value: true });
+    expect((await call(deps, "lint")).data.neverFired).not.toContain("hall");
   });
 
   test("validate_rule: ok, replaces, errors", async () => {

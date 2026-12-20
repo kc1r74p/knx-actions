@@ -11,7 +11,7 @@ export type KeyNode = null | {
   ref?: string; // see DEFS
 };
 
-export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"include":{"items":null},"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"listen":{"ref":"ListenConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"maintenance":{"values":{"ref":"MaintenanceItemConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"speech":{"ref":"SpeechConfig"},"entities":{"values":{"ref":"EntityConfig"}},"groups":{"values":{"items":null}},"rules":{"items":{"ref":"Rule"}}}};
+export const ROOT: KeyNode = {"keys":{"dryRun":null,"vars":null,"include":{"items":null},"timezone":null,"location":{"ref":"Location"},"circadian":{"ref":"CircadianSettings"},"http":{"keys":{"port":null}},"mcp":{"ref":"McpConfig"},"knxInterfaces":{"items":{"ref":"InterfaceConfig"}},"groupAddresses":{"values":{"ref":"GroupAddressConfig"}},"mqtt":{"ref":"MqttConfig"},"presence":{"ref":"PresenceConfig"},"grid":{"ref":"GridConfig"},"prices":{"ref":"PricesConfig"},"tariffs":{"values":{"items":{"ref":"TariffWindow"},"ref":"TariffWindow"}},"weather":{"ref":"WeatherConfig"},"monitors":{"values":{"ref":"MonitorConfig"}},"aircraft":{"ref":"AircraftConfig"},"renewables":{"ref":"RenewablesConfig"},"space":{"ref":"SpaceConfig"},"earthquakes":{"ref":"EarthquakesConfig"},"warnings":{"ref":"WarningsConfig"},"calendars":{"values":{"ref":"CalendarConfig"}},"holidays":{"ref":"HolidaysConfig"},"ups":{"values":{"ref":"UpsConfig"}},"onvif":{"values":{"ref":"OnvifConfig"}},"mail":{"values":{"ref":"MailAccountConfig"}},"callMonitor":{"ref":"CallMonitorConfig"},"water":{"ref":"WaterConfig"},"stocks":{"ref":"StocksConfig"},"webhooks":{"values":{"ref":"WebhookConfig"}},"rss":{"values":{"ref":"RssFeedConfig"}},"departures":{"ref":"DeparturesConfig"},"variables":{"values":{"ref":"VariableConfig"}},"powerLimit":{"ref":"PowerLimitConfig"},"history":{"ref":"HistoryConfig"},"listen":{"ref":"ListenConfig"},"appliances":{"values":{"ref":"ApplianceConfig"}},"maintenance":{"values":{"ref":"MaintenanceItemConfig"}},"ocpp":{"ref":"OcppConfig"},"updates":{"ref":"UpdatesConfig"},"notify":{"ref":"NotifyConfig"},"speech":{"ref":"SpeechConfig"},"entities":{"values":{"ref":"EntityConfig"}},"groups":{"values":{"items":null}},"rules":{"items":{"ref":"Rule"}}}};
 
 export const DEFS: Record<string, KeyNode> = {
  "Location": {
@@ -226,6 +226,19 @@ export const DEFS: Record<string, KeyNode> = {
    "zone": null,
    "token": null,
    "every": null
+  }
+ },
+ "TariffWindow": {
+  "keys": {
+   "between": {
+    "items": null
+   },
+   "days": {
+    "items": null
+   },
+   "months": {
+    "items": null
+   }
   }
  },
  "WeatherConfig": {
@@ -693,6 +706,14 @@ export const DEFS: Record<string, KeyNode> = {
      "resume": null
     }
    },
+   "upnp": {
+    "keys": {
+     "type": null,
+     "url": null,
+     "volume": null,
+     "resume": null
+    }
+   },
    "mqtt": {
     "keys": {
      "type": null,
@@ -800,6 +821,9 @@ export const DEFS: Record<string, KeyNode> = {
    },
    "call": {
     "ref": "CallTrigger"
+   },
+   "network": {
+    "ref": "NetworkTrigger"
    },
    "anomaly": {
     "ref": "AnomalyTrigger"
@@ -957,6 +981,16 @@ export const DEFS: Record<string, KeyNode> = {
     "items": null
    },
    "answered": null
+  }
+ },
+ "NetworkTrigger": {
+  "keys": {
+   "type": null,
+   "event": null,
+   "router": null,
+   "ignore": {
+    "items": null
+   }
   }
  },
  "AnomalyTrigger": {
@@ -1451,8 +1485,14 @@ export const DEFS: Record<string, KeyNode> = {
    "price": {
     "keys": {
      "below": null,
-     "above": null
+     "above": null,
+     "cheapest": null,
+     "expensive": null,
+     "of": null
     }
+   },
+   "tariff": {
+    "items": null
    },
    "weather": {
     "items": {
@@ -1565,6 +1605,11 @@ export const DEFS: Record<string, KeyNode> = {
      "ref": "SeenCondition"
     }
    },
+   "climate": {
+    "items": {
+     "ref": "ClimateCondition"
+    }
+   },
    "history": {
     "items": {
      "ref": "HistoryCondition"
@@ -1653,6 +1698,18 @@ export const DEFS: Record<string, KeyNode> = {
    "path": null,
    "value": null,
    "within": null
+  }
+ },
+ "ClimateCondition": {
+  "keys": {
+   "temperature": null,
+   "humidity": null,
+   "interface": null,
+   "field": null,
+   "surface": null,
+   "value": null,
+   "above": null,
+   "below": null
   }
  },
  "HistoryCondition": {
