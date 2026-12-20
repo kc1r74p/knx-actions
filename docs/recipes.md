@@ -892,3 +892,38 @@ Lights that follow the film, a quiet kitchen when the music stops. The player is
 - Use `for` to ride out short gaps (a new episode starting is not "stopped"), and `mode: restart` for timers that a new "playing" should reset.
 - Poll the server's LAN address every 5 to 10 seconds; Plex and Jellyfin answer in milliseconds. Don't poll cloud APIs this fast.
 - A webhook's token is the password to fire the rule: keep `/hooks/` on your LAN, and nothing safety-relevant (doors, locks) behind a media event.
+
+
+### Lights that dance to the music (WLED audio reactive)
+
+[WLED](integrations.md#wled) has effects that react to sound (marked with a note symbol in its effect list: Gravimeter, Freqmap, Ripple Peak, ...). Analysing
+the audio is done **on the WLED side**, not by knx-actions: that is real-time work (dozens of packets a second) tied to an audio device, which a rule
+engine should stay out of. What knx-actions does is the part only it knows: *when* the stripe should react, and what it shows the rest of the time.
+
+Two ways to give WLED the sound (see the WLED docs, "Audio Reactive" and "Sync interfaces"):
+
+| Source of the sound | Set up |
+| --- | --- |
+| **WLED listens itself** | An ESP32 build with the Audio Reactive usermod and a microphone (I2S, e.g. INMP441) or a line-in. Nothing else needed |
+| **The music machine sends it** | The computer or Pi that plays the music (the one running librespot, Plex Amp, Kodi, ...) runs a sender such as WLEDAudioSync, which sends WLED's sound sync packets over UDP (multicast `239.0.0.1`, port `11988`). Set the stripe's Sync Interfaces to **receive** sound. The sender and the stripe must be on the same network segment; knx-actions isn't in this path |
+
+Then save two presets on the stripe (one with an audio-reactive effect, one for normal light) and let the player events switch them:
+
+```yaml
+- name: Music plays - stripe goes audio reactive
+  when: { type: webhook, hook: spotify, path: event, value: playing }
+  if: { between: [sunset, "01:00"] }
+  then:
+    - { action: wled, host: 192.168.1.50, preset: 7 }       # preset 7: Gravimeter, saved in WLED
+
+- name: Music stopped - stripe back to normal
+  when: { type: webhook, hook: spotify, path: event, value: stopped }
+  then:
+    - { action: wled, host: 192.168.1.50, preset: 1 }       # preset 1: warm white
+```
+
+- The preset holds the effect, its colors, speed and sensitivity; change them in WLED, not in the rules. Without presets, `effect: <id>` and `state: { ... }` in the
+  `wled` action set the effect and any raw [JSON API](https://kno.wled.ge/interfaces/json-api/) field.
+- A paused player usually isn't "stopped": use `paused` for a calmer preset, and `for` to ride out the gap between two tracks.
+- The same events can start a party mode (`set` a [variable](conditions.md#house-mode-variables)) that other rules look at: dim the ceiling, close the blinds.
+- Audio-reactive effects need an ESP32 build of WLED (not the ESP8266). A sender that isn't running makes the effect sit still: the stripe doesn't know why, and neither does knx-actions.
