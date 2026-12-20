@@ -14,6 +14,7 @@
 - [Phone calls (FRITZ!Box call monitor)](#phone-calls-fritzbox-call-monitor)
 - [Polling HTTP APIs](#polling-http-apis)
 - [Modbus TCP](#modbus-tcp)
+- [SNMP](#snmp)
 - [WLED](#wled)
 - [Philips Hue](#philips-hue)
 - [Wake-on-LAN](#wake-on-lan)
@@ -1073,6 +1074,50 @@ looking up registers, formats and scale factors:
   revert timer (`InOutWRte_RvrtTms`) so a crash or restart can't leave the battery blocked, check your inverter's
   manual for which `StorCtl_Mod` bits it honors, and try with `dryRun` first.
 - Not SunSpec, so use registers: Sungrow, Huawei, Growatt and most heat pumps.
+
+## SNMP
+
+Printers, switches, NAS boxes, UPS network cards, heat pump gateways and many industrial devices expose values over SNMP.
+The `snmp` trigger asks one OID (SNMP v1 or v2c GET over UDP, port 161) every `every` and fires like the
+[`http` trigger](#polling-http-apis): when the value enters `value` / `above` / `below`, else on every change; the first poll is
+the baseline. `for`, `increase` / `since` and `rise` / `drop` work too.
+
+```yaml
+rules:
+  - name: Printer toner low
+    when:
+      type: snmp
+      host: 192.168.1.40                              # "host:port", default port 161
+      oid: "1.3.6.1.2.1.43.11.1.1.9.1.1"              # prtMarkerSuppliesLevel, first supply (% on most printers)
+      community: "${PRINTER_COMMUNITY}"               # default "public"
+      every: 1h
+      below: 15
+    then:
+      - { action: notify, to: phone, message: "Toner is at {{value}} %" }
+
+  - name: NAS too hot
+    when: { type: snmp, host: 192.168.1.20, oid: "1.3.6.1.4.1.6574.1.2.0", every: 5m, above: 55, for: 10m }   # Synology system temperature
+    then:
+      - { action: say, speaker: kitchen, text: "The NAS is at {{value}} degrees" }
+
+  - name: Switch port 12 (access point) went down
+    when: { type: snmp, host: 192.168.1.2, oid: "1.3.6.1.2.1.2.2.1.8.12", every: 30s, value: 2 }   # ifOperStatus: 1 up, 2 down
+    then:
+      - { action: notify, to: phone, message: "Access point lost its link" }
+```
+
+- `oid` is numeric (`snmptranslate -On IF-MIB::ifOperStatus.12` turns a name into one); a scalar value ends in `.0`. Tables
+  (`ifOperStatus.12`) are asked by their full OID: there is no walk. Look up OIDs in the vendor's MIB or with `snmpwalk`.
+- **Values:** integers, counters, gauges and time ticks are numbers; text that is a number ("42.5") counts as one; other text stays text
+  (`value: "OK"`). `scale` multiplies a number (tenths of a degree: `scale: 0.1`).
+- `version` `"2c"` (default) or `"1"`; quote it. `timeout` `5s`. **SNMPv3 (users, keys) is not supported.**
+- **Safety:** v1/v2c send the community in clear text. Use a read-only community, restrict it to this machine's IP in the device, keep the
+  device on your LAN, and put a non-default community in `${VAR}`. The trigger only reads; knx-actions never sets an OID.
+- An answer that doesn't come ("no answer in 5000 ms") is a wrong host or community or UDP 161 blocked; "no such object" is a wrong OID.
+  Failures are logged and counted in `knx_actions_polls_total{result="error"}`; `/status` shows the last value per rule.
+- Needs UDP to the device: fine with host networking, and with the default bridge network too (replies come back to the same port).
+- `history.record: [{ poll: "<rule name>" }]` records the values over time like any poll.
+- Tested against a fake agent. If your device answers something odd, please report the OID and what it returned.
 
 ## WLED
 

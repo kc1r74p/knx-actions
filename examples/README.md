@@ -44,6 +44,7 @@ if one stops being valid.
 | [20-voice-assistants.yaml](20-voice-assistants.yaml) | lights, blinds, sensors and scenes as devices in Home Assistant, Alexa, Google Home and Apple Home (`entities`) |
 | [21-voice-shortcuts-and-webhooks.yaml](21-voice-shortcuts-and-webhooks.yaml) | Siri Shortcuts, Alexa through fauxmo, Google through IFTTT, announcements on assistant speakers |
 | [22-floor-heating.yaml](22-floor-heating.yaml) | hydronic floor heating: HVAC mode on away / vacation / open window / workdays, summer lockout, frost, PV and cheap-hour boost, watchdogs |
+| [23-media-players.yaml](23-media-players.yaml) | the lights follow what plays: Plex (polled), Jellyfin (webhook plugin), Spotify Connect (librespot / spotifyd event script) |
 
 One config in several files (the main file, the addresses and a rules file per room): [split-config/](split-config/config.yaml), see [Splitting the config](../docs/config.md#splitting-the-config-into-files).
 

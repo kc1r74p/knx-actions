@@ -1,0 +1,109 @@
+# Media players as triggers: the lights follow what is playing. Plex (polled), Jellyfin (its webhook plugin) and Spotify
+# Connect (librespot / spotifyd call a small script on every player event). Nothing here needs code in knx-actions:
+# it is the `http` trigger and incoming webhooks. Recipe text: docs/recipes.md "Recipes: media players".
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/23-media-players.yaml --allow-missing-env
+#
+# Webhooks: POST /hooks/<name> with the token (Authorization: Bearer <token>, or ?token=<token>). Tokens: openssl rand -hex 32.
+# Keep the hooks on your LAN: anyone with the token can fire these rules (dimming lights is harmless, a door is not).
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }         # for sunset
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+http:
+  port: 8080
+
+webhooks:
+  jellyfin: { token: "${JELLYFIN_HOOK_TOKEN}" }        # the Jellyfin "Webhook" plugin, Generic destination
+  spotify:  { token: "${SPOTIFY_HOOK_TOKEN}" }         # the librespot / spotifyd onevent script (docs/recipes.md)
+
+groupAddresses:
+  1/2/1: { name: Living room ceiling, dpt: "1.001" }
+  1/2/2: { name: Living room dimmer,  dpt: "5.001" }
+  1/2/3: { name: TV wall light,       dpt: "1.001" }
+  3/1/1: { name: Living room blinds,  dpt: "1.008" }   # true = down
+
+rules:
+
+  # --- Plex: poll the server's sessions (Plex Pass is NOT needed). Token: Plex Web > a media item > Get Info > View XML,
+  #     the X-Plex-Token in that URL. It goes in ${PLEX_TOKEN}. Metadata.0 is the first session; the key is missing while
+  #     nothing plays, which counts as "not playing". Poll every 5-10 s: the Plex server answers in a few milliseconds. ---
+
+  - name: Plex plays - living room for the movie
+    when:
+      type: http
+      url: "http://192.168.1.50:32400/status/sessions?X-Plex-Token=${PLEX_TOKEN}"
+      headers: { Accept: application/json }
+      path: MediaContainer.Metadata.0.Player.state
+      every: 5s
+      value: playing
+    if: { between: [sunset, "05:00"] }
+    then:
+      - { action: write, ga: 1/2/1, value: false }       # ceiling off
+      - { action: write, ga: 1/2/2, value: 15 }          # dimmer low
+      - { action: write, ga: 1/2/3, value: true }        # TV wall light on
+
+  - name: Plex paused - a bit more light
+    when:
+      type: http
+      url: "http://192.168.1.50:32400/status/sessions?X-Plex-Token=${PLEX_TOKEN}"
+      headers: { Accept: application/json }
+      path: MediaContainer.Metadata.0.Player.state
+      every: 5s
+      value: paused
+    if: { between: [sunset, "05:00"] }
+    then:
+      - { action: write, ga: 1/2/2, value: 40 }
+
+  - name: Plex stopped - lights back
+    when:
+      type: http
+      url: "http://192.168.1.50:32400/status/sessions?X-Plex-Token=${PLEX_TOKEN}"
+      headers: { Accept: application/json }
+      path: MediaContainer.size                          # number of sessions: 0 when nothing plays or is paused
+      every: 10s
+      value: 0
+      for: 30s                                           # a new episode starting is not "stopped"
+    if: { between: [sunset, "05:00"] }
+    then:
+      - { action: write, ga: 1/2/2, value: 60 }
+      - { action: write, ga: 1/2/3, value: false }
+
+  # --- Jellyfin: Dashboard > Plugins > Webhook > Add Generic Destination: URL http://knx-actions.local:8080/hooks/jellyfin,
+  #     header Authorization: Bearer <token>, notification types Playback Start and Playback Stop, and the template
+  #     {"event": "{{NotificationType}}", "user": "{{NotificationUsername}}", "device": "{{DeviceName}}", "title": "{{Name}}"} ---
+
+  - name: Jellyfin starts on the living room TV
+    when: { type: webhook, hook: jellyfin, path: event, value: PlaybackStart }
+    if: { between: [sunset, "05:00"] }
+    then:
+      - { action: write, ga: 3/1/1, value: true }        # blinds down
+      - { action: write, ga: 1/2/1, value: false }
+      - { action: log, message: "Jellyfin: {{user}} plays {{title}} on {{device}}" }
+
+  - name: Jellyfin stops
+    when: { type: webhook, hook: jellyfin, path: event, value: PlaybackStop }
+    then:
+      - { action: write, ga: 1/2/2, value: 60 }
+
+  # --- Spotify Connect without a Spotify account in knx-actions: librespot (or spotifyd) runs on the machine that plays, and
+  #     calls a script on every player event (librespot --onevent /usr/local/bin/spotify-hook.sh), which tells knx-actions:
+  #       #!/bin/sh
+  #       curl -fsS -m 5 -X POST -H "Authorization: Bearer $SPOTIFY_HOOK_TOKEN" -H "content-type: application/json" \
+  #         -d "{\"event\":\"$PLAYER_EVENT\",\"track\":\"$NAME\"}" http://knx-actions.local:8080/hooks/spotify
+  #     Events: playing, paused, stopped, session_connected, session_disconnected, track_changed, volume_changed, ... ---
+
+  - name: Spotify plays - living room light on
+    when: { type: webhook, hook: spotify, path: event, value: playing }
+    if: { between: [sunset, "23:00"] }
+    then:
+      - { action: write, ga: 1/2/1, value: true }
+
+  - name: Spotify stopped - light off
+    when: { type: webhook, hook: spotify, path: event, value: stopped }
+    then:
+      - { action: write, ga: 1/2/1, value: false }

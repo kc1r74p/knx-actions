@@ -1914,6 +1914,16 @@ export function validate(cfg: Config): Config {
       checkModbusSource(r.when, (m) => errs.push(`${where}: ${m}`));
       checkMatch(r.when, "modbus", (m) => errs.push(`${where}: ${m}`));
     }
+    if (r.when?.type === "snmp") {
+      const w = r.when;
+      if (typeof w.host !== "string" || !w.host.trim() || /\s|\/\//.test(w.host)) errs.push(`${where}: snmp needs "host", an IP or name with an optional :port, like 192.168.1.30`);
+      if (typeof w.oid !== "string" || !/^\.?\d+(\.\d+)+$/.test(w.oid)) errs.push(`${where}: snmp needs "oid", numeric like "1.3.6.1.2.1.1.3.0" (translate names with snmptranslate)`);
+      if (w.community !== undefined && (typeof w.community !== "string" || !w.community)) errs.push(`${where}: snmp community must be text (default "public")`);
+      if (w.version !== undefined && w.version !== "1" && w.version !== "2c") errs.push(`${where}: snmp version must be "1" or "2c" (SNMPv3 isn't supported); quote it`);
+      if (w.timeout !== undefined && !parseDuration(w.timeout)) errs.push(`${where}: snmp timeout must be a duration like "5s"`);
+      if (w.scale !== undefined && !(typeof w.scale === "number" && Number.isFinite(w.scale) && w.scale !== 0)) errs.push(`${where}: snmp scale must be a number other than 0, like 0.1`);
+      checkMatch(w, "snmp", (m) => errs.push(`${where}: ${m}`));
+    }
     if (r.when && isPollTrigger(r.when) && !((parseDuration(r.when.every) ?? 0) >= 1000))
       errs.push(`${where}: ${r.when.type} trigger needs "every", a duration of at least 1s like "30s" or "10m"`);
     if (r.when && isValueTrigger(r.when)) checkTracking(r.when, names, (m) => errs.push(`${where}: ${m}`));

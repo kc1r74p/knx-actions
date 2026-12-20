@@ -26,6 +26,7 @@ export function describeEvent(ev?: object): string {
   if ("ga" in e) return `telegram ${e.ga} ${e.event} ${short(e.value)} from ${e.src}`;
   if ("topic" in e) return `mqtt ${e.topic} ${short(e.payload)}`;
   if ("url" in e) return `http ${e.url} ${short(e.value)}`;
+  if ("oid" in e) return `snmp ${e.host} ${e.oid} = ${short(e.value)}`;
   if ("host" in e) return `modbus ${e.host} ${e.sunspec ?? e.register} = ${short(e.value)}`;
   if ("share" in e) return `renewable ${e.share} % (${e.start} - ${e.end})`;
   if ("azimuth" in e) return `sun ${e.event} at azimuth ${e.azimuth}°, elevation ${e.elevation}°`;

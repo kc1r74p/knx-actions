@@ -133,6 +133,24 @@ export interface HttpTrigger extends Tracking {
   below?: number;
 }
 
+/**
+ * Polls one SNMP value (v1 / v2c GET) like the http trigger polls a URL: a printer's toner level, a switch port's status,
+ * a NAS temperature, a UPS card. Same firing rules (value / above / below, else on change; the first poll is the baseline).
+ */
+export interface SnmpTrigger extends Tracking {
+  type: "snmp";
+  host: string; // IP or hostname, optional ":port" (default 161)
+  oid: string; // numeric, like "1.3.6.1.2.1.1.3.0"; scalars end in .0
+  community?: string; // default "public"; use ${VAR} for anything else
+  version?: "1" | "2c"; // default 2c
+  every: string;
+  timeout?: string; // default "5s"
+  scale?: number; // raw * scale (tenths of a degree: 0.1)
+  value?: unknown;
+  above?: number;
+  below?: number;
+}
+
 export type ModbusKind = "holding" | "input" | "coil" | "discrete";
 export type ModbusFormat = "uint16" | "int16" | "uint32" | "int32" | "float32" | "bool";
 
@@ -530,6 +548,7 @@ export type Trigger =
   | NotifyTrigger
   | ZoneTrigger
   | CallTrigger
+  | SnmpTrigger
   | NetworkTrigger
   | AnomalyTrigger
   | ApplianceTrigger
@@ -565,11 +584,11 @@ export type Trigger =
   | WeatherTrigger
   | ReachableTrigger;
 /** Triggers that look at a value (all but schedule, grid, price and reachable): value/above/below, increase, for. */
-export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | WeatherTrigger;
+export type ValueTrigger = TelegramTrigger | MqttTrigger | HttpTrigger | ModbusTrigger | SnmpTrigger | WeatherTrigger;
 export const isValueTrigger = (t: Trigger): t is ValueTrigger =>
-  ["telegram", "mqtt", "http", "modbus", "weather", "space"].includes(t.type);
-export type PollTrigger = HttpTrigger | ModbusTrigger;
-export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus";
+  ["telegram", "mqtt", "http", "modbus", "snmp", "weather", "space"].includes(t.type);
+export type PollTrigger = HttpTrigger | ModbusTrigger | SnmpTrigger;
+export const isPollTrigger = (t: Trigger): t is PollTrigger => t.type === "http" || t.type === "modbus" || t.type === "snmp";
 
 /** Last known value of a group address (from the bus, our own writes, or a read at connect). */
 export interface StateCondition {

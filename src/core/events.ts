@@ -41,7 +41,14 @@ export interface ModbusPollEvent {
   value: boolean | number | undefined; // undefined: SunSpec point not implemented by the device
 }
 
-export type PollEvent = HttpPollEvent | ModbusPollEvent;
+/** Result of an snmp trigger poll. */
+export interface SnmpPollEvent {
+  host: string;
+  oid: string;
+  value: number | string;
+}
+
+export type PollEvent = HttpPollEvent | ModbusPollEvent | SnmpPollEvent;
 
 /** A price trigger fired: the slot's price (below/above) or the block's average (cheapest/expensive). */
 export interface PriceEvent {

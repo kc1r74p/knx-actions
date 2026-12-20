@@ -9,6 +9,7 @@
 - [Recipes: air conditioning](#recipes-air-conditioning)
 - [Recipes: voice assistants (Alexa, Google Home, Apple)](#recipes-voice-assistants-alexa-google-home-apple)
 - [Recipes: floor heating](#recipes-floor-heating)
+- [Recipes: media players (Plex, Jellyfin, Spotify)](#recipes-media-players-plex-jellyfin-spotify)
 
 ## Recipes: heat pumps and PV
 
@@ -873,3 +874,21 @@ Per-room GAs are for exceptions (a window, a bathroom that warms up before the a
 - A boost needs a stable signal (`for`), a `cooldown`, and an end (a `delay` plus a daily safety net, because a restart drops a waiting `delay`).
 - **Electric floor heating** (mats switched or PWM-controlled by an actuator) is a different thing: it draws kilowatts per room. Read
   [Safety with heavy loads](#safety-with-heavy-loads), stagger the rooms, and don't use the PV-battery trick without limits.
+
+
+## Recipes: media players (Plex, Jellyfin, Spotify)
+
+Lights that follow the film, a quiet kitchen when the music stops. The player is a trigger, no code needed in knx-actions:
+[`examples/23-media-players.yaml`](../examples/23-media-players.yaml) has the rules.
+
+| Player | How it reaches knx-actions | Notes |
+| --- | --- | --- |
+| **Plex** | The [`http` trigger](integrations.md#polling-http-apis) polls `/status/sessions` with `Accept: application/json`; `path: MediaContainer.Metadata.0.Player.state` is `playing` / `paused` / `buffering`, `MediaContainer.size` the number of sessions | Needs your `X-Plex-Token` (`${PLEX_TOKEN}`). No Plex Pass needed; Plex's own webhooks are multipart and are not used. `Metadata.0` is the first session only; while nothing plays the key is missing, which never matches `value: playing` |
+| **Jellyfin / Emby** | The **Webhook** plugin POSTs JSON to `/hooks/<name>` (`PlaybackStart`, `PlaybackStop`, ...: the plugin lists its notification types) | Put a bearer token header in the plugin's destination. Template fields: `{{NotificationType}}`, `{{DeviceName}}`, `{{Name}}`, `{{NotificationUsername}}` (the plugin's own syntax) |
+| **Spotify Connect** | `librespot` or `spotifyd` run an `onevent` script on every player event; the script POSTs `{"event": "$PLAYER_EVENT"}` to `/hooks/spotify` | No Spotify login in knx-actions (their API needs OAuth with refresh tokens). Works for a speaker you run yourself, not for the Spotify app playing elsewhere |
+| **Kodi, MPD, Volumio, Music Assistant** | Their MQTT or HTTP status: an [`mqtt`](triggers.md) trigger or the `http` poll again | Kodi: JSON-RPC `Player.GetActivePlayers` with a POST body in the `http` trigger |
+| **Sonos** | Not a trigger (it can't push). Poll with an `http` trigger on `node-sonos-http-api` (`/<room>/state`, `path: playbackState`) | `say` and `sound` already put the music back after an announcement |
+
+- Use `for` to ride out short gaps (a new episode starting is not "stopped"), and `mode: restart` for timers that a new "playing" should reset.
+- Poll the server's LAN address every 5 to 10 seconds; Plex and Jellyfin answer in milliseconds. Don't poll cloud APIs this fast.
+- A webhook's token is the password to fire the rule: keep `/hooks/` on your LAN, and nothing safety-relevant (doors, locks) behind a media event.
