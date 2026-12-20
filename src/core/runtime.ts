@@ -152,6 +152,10 @@ export function readOnConnectFor(cfg: Config): Record<string, string[]> {
       for (const a of list ?? []) {
         if (a.action === "fade" && a.from === undefined) add(a.interface, a.state ?? a.ga);
         if (a.action === "repeat") fades(a.then);
+        if (a.action === "escalate") {
+          for (const s of a.steps ?? []) fades(s.then);
+          walk(a.while); // its state conditions need their value early too
+        }
         if (a.action === "write" && typeof a.verify === "object") fades(a.verify.onFail);
       }
     };

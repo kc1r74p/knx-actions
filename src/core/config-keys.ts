@@ -1832,6 +1832,19 @@ export const DEFS: Record<string, KeyNode> = {
      }
     }
    },
+   "escalate": {
+    "keys": {
+     "action": null,
+     "steps": {
+      "items": {
+       "ref": "EscalateStep"
+      }
+     },
+     "while": {
+      "ref": "Conditions"
+     }
+    }
+   },
    "wol": {
     "keys": {
      "action": null,
@@ -1933,6 +1946,16 @@ export const DEFS: Record<string, KeyNode> = {
    "retries": null,
    "read": null,
    "onFail": {
+    "items": {
+     "ref": "Action"
+    }
+   }
+  }
+ },
+ "EscalateStep": {
+  "keys": {
+   "after": null,
+   "then": {
     "items": {
      "ref": "Action"
     }

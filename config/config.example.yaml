@@ -412,6 +412,17 @@ rules:
     then:
       - { action: write, ga: 1/1/2, value: true }
 
+  # An escalation ladder: steps at growing delays, as long as `while` holds (the door closing ends it by itself).
+  # Needs the 2/3/1 contact in groupAddresses; add `speech` for say / sound, or use log / notify steps.
+  # - name: Front door open too long
+  #   when: { type: telegram, ga: 2/3/1, value: true }
+  #   then:
+  #     - action: escalate
+  #       while: { state: [{ ga: 2/3/1, value: true }] }
+  #       steps:
+  #         - { after: 2m,  then: [{ action: log, message: "Front door open for 2 minutes" }] }
+  #         - { after: 10m, then: [{ action: webhook, url: "https://ntfy.sh/my-knx-alerts", body: "Front door open for 10 minutes" }] }
+
   - name: Living room and bedroom both warm - blinds down
     when: { type: aggregate, gas: [2/1/1, 2/1/5], fn: min, above: 26 }   # fn: min | max | avg | sum | count (+ match)
     then:

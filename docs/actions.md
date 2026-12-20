@@ -3,6 +3,7 @@
 - [Delays and run mode](#delays-and-run-mode)
 - [Pause and resume rules](#pause-and-resume-rules)
 - [Repeat (blink)](#repeat-blink)
+- [Escalation ladder](#escalation-ladder)
 - [Fade (dimming ramps)](#fade-dimming-ramps)
 - [Verified writes](#verified-writes)
 
@@ -75,6 +76,45 @@ e.g. from a KNX button, a house mode or an [incoming webhook](integrations.md#in
 `mode: restart` cancels a running repeat when the rule fires again. Mind the bus load: KNX TP carries about
 50 telegrams per second in total, so a few hundred milliseconds per step is plenty. Not every actuator or lamp
 type (LED drivers, relays) likes fast switching for long.
+
+## Escalation ladder
+
+`escalate` runs steps at growing delays, as long as a condition still holds: a quiet nudge first, louder ones later,
+and nothing at all once the problem is gone. The door left open, a window open while it freezes, the freezer
+warm, a tap running.
+
+```yaml
+- name: Front door open too long
+  when: { type: telegram, ga: 2/3/1, value: true }                 # contact: open
+  then:
+    - action: escalate
+      while: { state: [{ ga: 2/3/1, value: true }] }               # still open: the ladder goes on
+      steps:
+        - after: 30s
+          then: [{ action: sound, speaker: hall, sound: chime }]
+        - after: 2m
+          then: [{ action: say, speaker: [hall, kitchen], text: "The front door has been open for two minutes" }]
+        - after: 10m
+          then: [{ action: notify, to: phone, message: "Front door open for 10 minutes", priority: high }]
+        - after: 30m
+          then: [{ action: email, to: me@example.com, subject: "Front door", body: "Open for half an hour" }]
+```
+
+- `after` counts from the start of the `escalate` action (not from the step before) and must rise from step to step; `0s`
+  runs at once. A step's `then` is any list of actions.
+- `while` is any [`if` block](conditions.md) (`state`, `variable`, `home`, `any`, `not`, ...). It is checked
+  every 2 seconds while waiting and right before each step: when it stops holding (or can't be evaluated, an unknown
+  value never matches) the ladder ends and the trace says why. Without `while` the ladder always runs to the end.
+  `seen` isn't allowed there. The rule's own `if` is only checked at the start.
+- A new firing of the rule restarts the ladder (`mode: restart`, the default); `mode: parallel` starts a second one.
+  A rule that is paused or reloaded away stops its running ladders.
+- A step whose action fails doesn't stop the later steps (an escalation that gives up when the speaker is off would be
+  useless): the remaining steps run, and the action fails at the end naming what went wrong.
+- Several rules can share one door: put the ladder in the rule that opens, nothing in the rule that closes. The close
+  telegram changes the state and the `while` ends the ladder by itself.
+- A [notify with `ack`](integrations.md#push-messages-and-acknowledgment) has its own escalation to people until someone
+  acknowledges; `escalate` is the general form for anything: sounds, lights, speech, mail.
+- **Dry run:** nothing waits; it logs `escalate: after 30s: ..., after 2m: ...` with what each step would change.
 
 ## Fade (dimming ramps)
 

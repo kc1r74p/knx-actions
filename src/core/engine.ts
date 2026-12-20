@@ -10,6 +10,7 @@ import { everyMatches, moonNow, moonPassed, resolveTime, sunMatches, sunPosition
 import {
   increaseRange,
   isPollTrigger,
+  type Conditions,
   isRate,
   rateAmount,
   conditionBlocks,
@@ -183,8 +184,13 @@ export class RuleEngine {
 
   /** Why the rule's conditions fail now, or null. */
   private why(r: Rule, now: Date) {
+    return this.whyConditions(r.if, now);
+  }
+
+  /** Why these conditions don't hold now (the rule's `if`, or an escalate `while`), or null. */
+  private whyConditions(c: Conditions | undefined, now: Date) {
     return conditionFailure(
-      r.if,
+      c,
       now,
       this.location,
       (c) => this.ctx.state?.(c.interface ?? this.ctx.defaultInterface, c.ga),
@@ -1316,7 +1322,7 @@ export class RuleEngine {
     if ((rule.mode ?? "restart") === "restart") this.cancel(rule, "mode restart");
     const ac = new AbortController();
     runs.add(ac);
-    const ctx = { ...this.ctx, rule: rule.name }; // notify alerts belong to their rule
+    const ctx = { ...this.ctx, rule: rule.name, holds: (c: Conditions) => this.whyConditions(c, new Date()) }; // notify alerts belong to their rule; escalate re-checks its `while`
     try {
       for (const a of rule.then) {
         if (ac.signal.aborted) return;
