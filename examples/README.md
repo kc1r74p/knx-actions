@@ -48,6 +48,7 @@ if one stops being valid.
 | [24-snmp-and-network.yaml](24-snmp-and-network.yaml) | SNMP values (printer toner, NAS temperature, a switch port) and unknown devices on the Wi-Fi, with routers of several brands |
 | [25-conditions-cookbook.yaml](25-conditions-cookbook.yaml) | the `if` part with everything: cheapest hours and tariff windows, renewables, mold and airing, sun, warnings, moon, UPS, river, stocks, space weather, appliances, anomalies, zones, `any` / `not` |
 | [26-safety-and-operations.yaml](26-safety-and-operations.yaml) | an escalation ladder that ends by itself, the grid operator power limit, Sonos and UPnP speakers, MCP, listen mode, the update check |
+| [27-starlink.yaml](27-starlink.yaml) | the Starlink dish through starlink-grpc-tools and MQTT: LTE failover on lost satellites, obstruction, latency, packet loss, dish or power cut? |
 
 One config in several files (the main file, the addresses and a rules file per room): [split-config/](split-config/config.yaml), see [Splitting the config](../docs/config.md#splitting-the-config-into-files).
 

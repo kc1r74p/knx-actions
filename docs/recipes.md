@@ -10,6 +10,7 @@
 - [Recipes: voice assistants (Alexa, Google Home, Apple)](#recipes-voice-assistants-alexa-google-home-apple)
 - [Recipes: floor heating](#recipes-floor-heating)
 - [Recipes: media players (Plex, Jellyfin, Spotify)](#recipes-media-players-plex-jellyfin-spotify)
+- [Recipes: Starlink](#recipes-starlink)
 
 ## Recipes: heat pumps and PV
 
@@ -927,3 +928,36 @@ Then save two presets on the stripe (one with an audio-reactive effect, one for 
 - A paused player usually isn't "stopped": use `paused` for a calmer preset, and `for` to ride out the gap between two tracks.
 - The same events can start a party mode (`set` a [variable](conditions.md#house-mode-variables)) that other rules look at: dim the ceiling, close the blinds.
 - Audio-reactive effects need an ESP32 build of WLED (not the ESP8266). A sender that isn't running makes the effect sit still: the stripe doesn't know why, and neither does knx-actions.
+
+
+## Recipes: Starlink
+
+The dish knows more than "the internet is down": its state, how much of the sky is blocked, latency, packet loss and its own alerts.
+Its local API is **gRPC** on `192.168.100.1` (protobuf, not JSON over HTTP), so an `http` trigger can't read it, and knx-actions doesn't speak it:
+hand-written protobuf for an undocumented API that changes with the firmware isn't worth carrying. A community tool does the talking and
+publishes the values to MQTT, and knx-actions reads them like any other MQTT device. [`examples/27-starlink.yaml`](../examples/27-starlink.yaml) has the rules.
+
+```yaml
+# compose.yaml next to knx-actions: starlink-grpc-tools by sparky8512 (a separate program, built from its repository)
+  starlink:
+    build: https://github.com/sparky8512/starlink-grpc-tools.git
+    restart: unless-stopped
+    network_mode: host          # reaches the dish at 192.168.100.1 and your MQTT broker
+    command: ["python3", "dish_grpc_mqtt.py", "--hostname", "192.168.1.5", "status", "alert_detail"]   # broker; check the tool's README (-h) for the current flags
+```
+
+1. **Reach the dish.** `192.168.100.1` answers on the dish's own network. Behind the Starlink router that is the default; with a third-party router or
+   bypass mode you need a route to `192.168.100.0/24` out of the WAN port (many routers have a "Starlink" setting for it), and the machine running the sidecar must use it.
+2. **Look at what it publishes:** `mosquitto_sub -h <broker> -t 'starlink/#' -v`. The example uses topics like
+   `starlink/dish_status/<dish id>/state` and field names such as `fraction_obstructed`, `pop_ping_latency_ms`, `pop_ping_drop_rate` and `alert_is_heating`:
+   these come from the tool's output, which can change between its versions, so copy the real ones from your own `mosquitto_sub`.
+3. **Write the rules** on those topics with the [`mqtt` trigger](triggers.md): `value: SEARCHING` + `for: 3m`, `above: 0.05` + `for: 10m`, ... A trigger with `for`
+   needs one topic (the dish's id in it), no wildcard. The `silent` trigger takes a wildcard and tells you the sidecar or the dish stopped talking.
+
+What is worth doing with it:
+
+- **Failover:** the dish searching for satellites for a few minutes switches on an LTE backup router (a KNX switch channel that powers it), and off again once it is connected for a while.
+- **Blame the right thing:** the dish's state, the [`reachable` monitor](monitors.md#reachability-internet-servers) and `if.ups` together say whether it is the dish, the provider, the router or a power cut at home.
+- **Obstruction and snow:** a rising `fraction_obstructed`, with a cold outdoor temperature (`if.weather`), is snow or ice on the dish before the connection suffers.
+- **History:** the sidecar tool also exports to InfluxDB and Prometheus; use those for graphs. knx-actions' own [history](conditions.md#history-recorded-values) records KNX, weather and polled values, not MQTT payloads.
+- The dish **can't be switched off or rebooted** from here: the tool reads the status, and the dish's own app is for settings. A reboot is a KNX switch actuator on its power supply (a dish restarts on its own after power returns, and takes minutes to find the satellites again).
