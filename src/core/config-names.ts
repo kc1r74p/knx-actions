@@ -96,6 +96,10 @@ function actions(n: Names, list: unknown, at: string) {
       actions(n, a.verify.onFail, `${here}.verify.onFail`);
     }
     actions(n, a.then, `${here}.then`); // repeat
+    if (a.action === "escalate") {
+      if (Array.isArray(a.steps)) a.steps.forEach((s, j) => isObj(s) && actions(n, s.then, `${here}.steps[${j}].then`));
+      conditions(n, a.while, `${here}.while`);
+    }
     if (isObj(a.ack) && Array.isArray(a.ack.escalate)) a.ack.escalate.forEach((s, j) => isObj(s) && actions(n, s.then, `${here}.ack.escalate[${j}].then`));
   });
 }

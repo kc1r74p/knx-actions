@@ -1,6 +1,6 @@
 // Action registry. Add a new action type: extend `Action` in config.ts and add a case here.
 
-import { parseDuration, type Action, type ModbusTarget, type NotifyAck, type OcppCommand, type Verify } from "./config";
+import { parseDuration, type Action, type Conditions, type ModbusTarget, type NotifyAck, type OcppCommand, type Verify } from "./config";
 import type { Outgoing } from "./alerts";
 import { sendWled, wledState } from "../integrations/wled";
 import { sendHue } from "../integrations/hue";
@@ -96,6 +96,8 @@ export interface ActionContext {
   sound?(speakers: string[], spec: { sound?: string; file?: string; url?: string }, opts: { volume?: number }, signal?: AbortSignal): Promise<void>;
   /** A maintenance item was serviced (serviced action): its counters start over; throws when maintenance isn't configured. */
   serviced?(item: string): void;
+  /** Why the conditions don't hold now, or null when they do (escalate `while`); the engine sets it per run. */
+  holds?(c: Conditions): string | null;
   /** Only describe actions that change something instead of running them (config `dryRun`). */
   dryRun?: boolean;
 }
@@ -153,6 +155,9 @@ export async function runAction(
   if (!h) throw new Error(`unknown action ${(a as { action: string }).action}`);
   return h.run(a, ctx, trigger, signal);
 }
+
+/** How often an escalate ladder looks at its `while` condition while waiting for the next rung. */
+const ESCALATE_CHECK_MS = 2000;
 
 const j = (v: unknown) => JSON.stringify(v);
 
@@ -387,6 +392,43 @@ const ACTIONS: Handlers = {
         }
       }
       return texts.length ? `dry run: repeat ${a.times}x: ${texts.join("; ")}` : undefined;
+    },
+  },
+  escalate: {
+    // e.g. door open: chime after 30s, a spoken warning after 2m, a push after 10m; the door closing ends it
+    dry: (a, ctx, t) =>
+      `escalate: ${a.steps
+        .map((s) => `after ${s.after}: ${s.then.map((x) => dryRunText(x, ctx, t)).filter(Boolean).join(", ") || "(nothing that changes)"}`)
+        .join("; ")}${a.while ? " (while its condition holds)" : ""}`,
+    run: async (a, ctx, t, signal) => {
+      const start = Date.now();
+      const failed: string[] = [];
+      const stopped = () => {
+        const why = a.while ? ctx.holds?.(a.while) : null;
+        return why ? `escalate stopped: ${why}` : undefined;
+      };
+      for (const s of a.steps) {
+        const at = start + parseDuration(s.after)!;
+        // wait in slices: the ladder ends within a few seconds of the condition going away, not at the next rung
+        for (let left = at - Date.now(); left > 0; left = at - Date.now()) {
+          await sleep(Math.min(left, ESCALATE_CHECK_MS), signal);
+          const why = stopped();
+          if (why) return why;
+        }
+        const why = stopped();
+        if (why) return why;
+        for (const x of s.then) {
+          if (signal?.aborted) throw new Error("canceled");
+          try {
+            await runAction(x, ctx, t, signal);
+          } catch (e) {
+            if (signal?.aborted) throw e;
+            failed.push(`${x.action}: ${(e as Error).message}`); // a rung that fails must not stop the next one
+            log.error(`escalate (after ${s.after}) action ${x.action} failed: ${(e as Error).message}`);
+          }
+        }
+      }
+      if (failed.length) throw new Error(`escalate: ${failed.length} action(s) failed: ${failed.join("; ")}`);
     },
   },
   wol: { dry: (a, _ctx, t) => `wol ${renderString(a.mac, t)}`, run: (a, _ctx, t) => sendWol(renderString(a.mac, t), a.address, a.port) },

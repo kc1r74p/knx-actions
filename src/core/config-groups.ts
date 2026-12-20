@@ -44,6 +44,7 @@ export function expandGroups(cfg: Config): string[] {
       const here = `${at}[${i}]`;
       if (isObj(a.verify) && Array.isArray(a.verify.onFail)) a.verify.onFail = actions(a.verify.onFail, `${here}.verify.onFail`);
       if (Array.isArray(a.then)) a.then = actions(a.then, `${here}.then`);
+      if (a.action === "escalate" && Array.isArray(a.steps)) a.steps.forEach((s, j) => isObj(s) && Array.isArray(s.then) && (s.then = actions(s.then, `${here}.steps[${j}].then`)));
       if (isObj(a.ack) && Array.isArray(a.ack.escalate))
         a.ack.escalate.forEach((s, j) => {
           if (isObj(s) && Array.isArray(s.then)) s.then = actions(s.then, `${here}.ack.escalate[${j}].then`);

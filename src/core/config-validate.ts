@@ -19,7 +19,7 @@ import { parseTarget } from "../monitors/reachability";
 import { parseDistance } from "../feeds/aircraft";
 import { patternError } from "../operators/match";
 import { DEFS, ROOT, type KeyNode } from "./config-keys";
-import { APPLIANCE_STATES, type Action, CALL_EVENTS, type Conditions, type Config, ENTITY_TYPES, type EntityConfig, type HueAction, type ImapServerConfig, type InterfaceConfig, type ModbusFormat, type ModbusKind, type ModbusSource, type ModbusTarget, NOTIFY_PRIORITIES, type NotifyEscalation, type NotifyTargetConfig, OCPP_COMMANDS, OCPP_EVENTS, OCPP_FIELDS, OCPP_STATUSES, ONVIF_DETECTS, type OcppCommand, type OwnTracksZone, ROUTER_TYPES, type RouterConfig, type RouterType, type SayAction, type SpeakerConfig, type SpeechConfig, type Tracking, type ValueTrigger, type VariableConfig, type WeatherCondition, type WledAction, caFileError, isPollTrigger, isRate, isValueTrigger, parseDuration, parseOffset, BUILTIN_SOUNDS, SOUND_FILE_TYPES, type SoundAction, type TariffWindow, CLIMATE_FIELDS } from "./config-types";
+import { APPLIANCE_STATES, type Action, CALL_EVENTS, type Conditions, type Config, ENTITY_TYPES, type EntityConfig, type HueAction, type ImapServerConfig, type InterfaceConfig, type ModbusFormat, type ModbusKind, type ModbusSource, type ModbusTarget, NOTIFY_PRIORITIES, type NotifyEscalation, type NotifyTargetConfig, OCPP_COMMANDS, OCPP_EVENTS, OCPP_FIELDS, OCPP_STATUSES, ONVIF_DETECTS, type OcppCommand, type OwnTracksZone, ROUTER_TYPES, type RouterConfig, type RouterType, type SayAction, type SpeakerConfig, type SpeechConfig, type Tracking, type ValueTrigger, type VariableConfig, type WeatherCondition, type WledAction, caFileError, isPollTrigger, isRate, isValueTrigger, parseDuration, parseOffset, BUILTIN_SOUNDS, SOUND_FILE_TYPES, type SoundAction, type TariffWindow, CLIMATE_FIELDS, conditionBlocks } from "./config-types";
 
 // Config validation: validate() (every startup error comes from here), its checkers, and unknownFields().
 // Types and helpers: config-types.ts. Re-exported by config.ts.
@@ -60,7 +60,7 @@ const NTFY_PRIORITIES = ["min", "low", "default", "high", "max", "urgent"];
 
 /** A notify action with ack (escalation steps can't wait for one themselves). */
 const hasAck = (a: Action): boolean =>
-  !!a && ((a.action === "notify" && a.ack !== undefined) || (a.action === "repeat" && Array.isArray(a.then) && a.then.some(hasAck)));
+  !!a && ((a.action === "notify" && a.ack !== undefined) || (a.action === "repeat" && Array.isArray(a.then) && a.then.some(hasAck)) || (a.action === "escalate" && Array.isArray(a.steps) && a.steps.some((s) => Array.isArray(s?.then) && s.then.some(hasAck))));
 
 /** notify.targets.<name>.quiet */
 function checkQuiet(q: unknown, hasLocation: boolean, err: (m: string) => void) {
@@ -1472,6 +1472,30 @@ export function validate(cfg: Config): Config {
       if (a.every !== undefined && parseDuration(a.every) === null) errs.push(`${where}: repeat every must be a duration like "500ms"`);
       if (!Array.isArray(a.then) || !a.then.length) errs.push(`${where}: repeat needs "then", a list of actions`);
       else for (const x of a.then) checkAction(x, `${where} repeat`);
+    }
+    if (a.action === "escalate") {
+      if (!Array.isArray(a.steps) || !a.steps.length) errs.push(`${where}: escalate needs "steps", a list like [{ after: 30s, then: [...] }, { after: 2m, then: [...] }]`);
+      else {
+        let prev = -1;
+        a.steps.forEach((s, i) => {
+          const at = `${where} escalate step ${i + 1}`;
+          const d = isMapping(s) ? parseDuration(s.after) : null;
+          if (!isMapping(s) || d === null) return void errs.push(`${at}: needs "after", a duration like "30s" or "10m" (0s: at once)`);
+          if (d <= prev) errs.push(`${at}: "after" must be later than the step before it (steps run in rising order)`);
+          prev = d;
+          const known = Object.keys(s).filter((k) => k !== "after" && k !== "then");
+          if (known.length) errs.push(`${at}: unknown field "${known[0]}" (after, then)`);
+          if (!Array.isArray(s.then) || !s.then.length) errs.push(`${at}: needs "then", a list of actions`);
+          else for (const x of s.then) checkAction(x, `${at}`);
+        });
+      }
+      if (a.while !== undefined) {
+        if (!isMapping(a.while)) errs.push(`${where}: escalate while must be a mapping of conditions, like { state: [{ ga: 2/3/1, value: true }] }`);
+        else {
+          for (const c of conditionBlocks(a.while)) if (c.seen !== undefined) errs.push(`${where}: escalate while can't use "seen" (it needs a watch from the rule start): use state or variable instead`);
+          checkIf(a.while, `${where} escalate while`);
+        }
+      }
     }
     if (a.action === "set") {
       if (!cfg.variables) errs.push(`${where}: set action needs the top-level "variables" config`);

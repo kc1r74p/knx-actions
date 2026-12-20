@@ -725,6 +725,12 @@ export interface ModbusVerify {
   onFail?: Action[]; // run when the value read back differs or the read fails; {{error}} holds the reason
 }
 
+/** One rung of an `escalate` ladder: its actions run `after` this long from the start of the action (rungs in rising order). */
+export interface EscalateStep {
+  after: string; // "0s", "30s", "10m"
+  then: Action[];
+}
+
 export type Action =
   | { action: "write"; interface?: string; ga: string; group?: string; value: unknown; dpt?: string; verify?: Verify } // group (a name in groups) instead of ga: one write per member
   | { action: "read"; interface?: string; ga: string; group?: string }
@@ -741,6 +747,7 @@ export type Action =
   | { action: "mqtt"; topic: string; payload?: unknown; retain?: boolean; qos?: 0 | 1 | 2 }
   | { action: "delay"; for: string }
   | { action: "repeat"; times: number; every?: string; then: Action[] } // run `then` times times, `every` apart (blink)
+  | { action: "escalate"; steps: EscalateStep[]; while?: Conditions } // a ladder: each step's actions run `after` that long, until `while` stops holding
   | { action: "wol"; mac: string; address?: string; port?: number } // address: broadcast IP, default 255.255.255.255
   | ({ action: "modbus"; value: unknown; verify?: boolean | ModbusVerify } & ModbusSource) // register, or a writable sunspec point
   | { action: "rule"; rule: string; enabled: boolean | string } // pause (false) / resume (true) a rule until restart; may be a {{placeholder}}

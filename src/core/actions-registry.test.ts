@@ -16,7 +16,7 @@ describe("the action registry", () => {
   });
 
   test("the types are what the config knows", () => {
-    expect([...ACTION_TYPES].sort()).toEqual(["ack", "delay", "email", "fade", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "serviced", "set", "sound", "webhook", "wled", "wol", "write"]);
+    expect([...ACTION_TYPES].sort()).toEqual(["ack", "delay", "email", "escalate", "fade", "hue", "log", "modbus", "mqtt", "notify", "ocpp", "read", "repeat", "rule", "say", "serviced", "set", "sound", "webhook", "wled", "wol", "write"]);
   });
 
   // an action that changes something has a one-line description; log, read, delay and repeat have none and run even in a dry run
@@ -39,6 +39,7 @@ describe("the action registry", () => {
     [{ action: "ocpp", charger: "garage", command: "stop" } as Action, "ocpp garage stop"],
     [{ action: "say", speaker: "kitchen", text: "hi", volume: 30 }, 'say kitchen at 30 %: "hi"'],
     [{ action: "sound", speaker: ["a", "b"], sound: "chime" }, "sound a, b: chime"],
+    [{ action: "escalate", steps: [{ after: "5m", then: [{ action: "write", ga: "1/1/2", value: true }] }] }, "escalate: after 5m: write house 1/1/2 = true"],
   ];
   test("what changes something is described, secrets left out", () => {
     for (const [a, text] of changing) expect(dryRunText(a, ctx)).toStartWith(text);
