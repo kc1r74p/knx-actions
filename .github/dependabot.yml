@@ -10,9 +10,6 @@ updates:
     groups:
       minor-and-patch: { update-types: [minor, patch] }
     commit-message: { prefix: "chore", include: scope } # chore(deps): / chore(deps-dev):
-    ignore:
-      # TypeScript 7 has no compiler API in the "typescript" entry: scripts/gen-config-keys.ts needs it
-      - { dependency-name: typescript, update-types: [version-update:semver-major] }
     open-pull-requests-limit: 5
 
   - package-ecosystem: bun # .knxproj importer
