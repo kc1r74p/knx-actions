@@ -1,0 +1,64 @@
+# Home air quality meters: AirGradient and Awair (local HTTP APIs), IKEA VINDSTYRKA (Zigbee2MQTT).
+# Ventilate on CO2, show the value on the bus, say when the air is bad.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/33-air-quality.yaml
+# Set-up of each meter: docs/recipes.md "air quality meters".
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt: { url: "mqtt://192.168.1.5:1883" }
+
+groupAddresses:
+  4/6/1: { name: Living room CO2,    dpt: "9.008" }     # ppm, for displays and visualizations
+  4/6/2: { name: Ventilation boost,  dpt: "1.001" }
+  4/6/3: { name: Bedroom warning LED, dpt: "1.001" }
+
+vars:
+  airgradient: &airgradient "http://192.168.1.80/measures/current"
+  awair: &awair "http://192.168.1.81/air-data/latest"
+
+rules:
+
+  # --- AirGradient (living room) -------------------------------------------------------------------
+  - name: CO2 to the bus
+    when: { type: http, url: *airgradient, path: rco2, every: 1m }
+    then:
+      - { action: write, ga: 4/6/1, value: "{{value.rco2}}" }
+
+  - name: Stuffy - ventilation boost
+    when: { type: http, url: *airgradient, path: rco2, every: 1m, above: 1000, for: 5m }
+    then:
+      - { action: write, ga: 4/6/2, value: true }
+
+  - name: Fresh again - ventilation back to normal
+    when: { type: http, url: *airgradient, path: rco2, every: 1m, below: 700, for: 10m }   # gap to 1000: no flapping
+    then:
+      - { action: write, ga: 4/6/2, value: false }
+
+  # --- Awair (bedroom) -----------------------------------------------------------------------------
+  - name: Bedroom air getting bad - LED on
+    when: { type: http, url: *awair, path: score, every: 2m, below: 70, for: 10m }
+    then:
+      - { action: write, ga: 4/6/3, value: true }
+
+  - name: Bedroom air fine again - LED off
+    when: { type: http, url: *awair, path: score, every: 2m, above: 80, for: 10m }
+    then:
+      - { action: write, ga: 4/6/3, value: false }
+
+  # --- IKEA VINDSTYRKA (kitchen): frying shows up as fine dust --------------------------------------
+  - name: Fine dust in the kitchen - ventilation boost
+    when: { type: mqtt, topic: zigbee2mqtt/kitchen_air, path: pm25, above: 35, for: 3m }
+    then:
+      - { action: write, ga: 4/6/2, value: true }
+
+  - name: Dust gone - ventilation back to normal
+    when: { type: mqtt, topic: zigbee2mqtt/kitchen_air, path: pm25, below: 12, for: 10m }
+    if: { state: [{ ga: 4/6/1, below: 700 }] }          # not while CO2 still wants the boost
+    then:
+      - { action: write, ga: 4/6/2, value: false }

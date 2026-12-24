@@ -534,6 +534,8 @@ rules:
 ## Appliances (washer, dryer, dishwasher)
 
 A washing machine, dryer or dishwasher without a smart connection still tells when it's done: by its power draw.
+The same works for any "dumb" device you can measure somehow (coffee machine, 3D printer, pump, charger): measuring
+it is what makes it smart, without opening or replacing it.
 Measure it with an actuator that has current detection (KNX), a smart plug (Shelly, Tasmota, Zigbee via MQTT or
 HTTP) or a meter (Modbus), and knx-actions follows each appliance through **idle → running → done → idle**.
 

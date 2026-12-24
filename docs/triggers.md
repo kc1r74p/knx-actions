@@ -345,6 +345,24 @@ tells "coming in" from "going out", and the same step twice is a double tap.
 - Double tap: a button set to toggle sends true, then false; leave `value` out of its steps. A normal rule on
   the same button still fires on every single tap.
 
+**`presses`: a button as a number.** Counts telegrams on one address until it stays quiet for `gap` (default `1s`,
+`200ms` to `10s`), then fires once with `{{count}}`. A wall button becomes a timer or a picker.
+
+```yaml
+- name: Egg timer - one press per minute
+  when: { type: presses, ga: 1/1/1, gap: 1500ms }          # the gong sounds that long after the last press, plus the minutes
+  mode: restart                                            # press again to set a new time
+  then:
+    - { action: delay, for: "{{count}}m" }
+    - { action: sound, speaker: kitchen, sound: alarm }
+```
+
+- `value` counts only those telegrams (`value: true` for a button that sends true and false per press). Without it
+  every write counts, which fits a button set to toggle.
+- A normal `telegram` rule on the same address still fires on every single press: use an address of its own, or a
+  long-press object.
+- A reload or restart drops a count in progress.
+
 **`busload`: too many telegrams.** A rule loop (two rules answering each other), a chattering sensor or a
 device with a broken configuration floods the bus. Measured per interface, averaged over `window`:
 

@@ -42,6 +42,7 @@ export interface Track {
   baseline?: number; // increase: starting point
   last?: number; // increase: latest value seen
   samples?: { t: number; v: number }[]; // rise/drop: values seen within `within`
+  presses?: number; // presses: counted so far, until `timer` sees a quiet gap
 }
 
 /** Per price block rule: the window it is in and the block picked there. */

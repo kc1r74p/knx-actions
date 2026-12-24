@@ -10,7 +10,8 @@
 
 ## Delays and run mode
 
-`delay` waits before the next action, e.g. a staircase light that switches itself off:
+`delay` waits before the next action, e.g. a staircase light that switches itself off. `for` is a duration, and may
+use a placeholder of the trigger (`"{{count}}m"`, see the [`presses` trigger](triggers.md#watchdogs-and-sequences)):
 
 ```yaml
 - name: Staircase light, 3 minutes
