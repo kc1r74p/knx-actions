@@ -1,7 +1,7 @@
 // The layers of src/, as a test. See docs/overview.md ("The core and the extras") and CLAUDE.md ("Layers").
 //
 //   operators/   pure logic, no IO
-//   core/        the engine, config, actions, the wiring (runtime.ts, config-validate.ts) and index.ts
+//   core/        the engine, config, actions, the wiring (runtime.ts, config-validate*.ts) and index.ts
 //   integrations/, feeds/, monitors/   the extras: each talks to the outside world and reports through callbacks
 //
 // An extra never reaches into the engine, and the engine barely knows the extras. The lists below are the exceptions that exist TODAY:
@@ -98,9 +98,9 @@ describe("layers", () => {
   });
 
   test("the engine and the actions know the extras only through a few pure helpers", () => {
-    // runtime.ts and config-validate.ts are the wiring: they may import anything. Everything else in core/ is listed here.
-    const wiring = ["core/runtime.ts", "core/config-validate.ts"];
-    const found = values.filter((e) => layer(e.from) === "core" && EXTRAS.includes(layer(e.to)) && !wiring.includes(e.from)).map(key);
+    // runtime.ts and config-validate*.ts are the wiring: they may import anything. Everything else in core/ is listed here.
+    const wiring = (f: string) => f === "core/runtime.ts" || /^core\/config-validate(-\w+)?\.ts$/.test(f);
+    const found = values.filter((e) => layer(e.from) === "core" && EXTRAS.includes(layer(e.to)) && !wiring(e.from)).map(key);
     check("core -> extras", found, [
       "core/actions.ts -> integrations/hue.ts", // actions that call a device
       "core/actions.ts -> integrations/mail.ts",
@@ -108,10 +108,11 @@ describe("layers", () => {
       "core/actions.ts -> integrations/wled.ts",
       "core/actions.ts -> integrations/wol.ts",
       "core/alerts.ts -> integrations/notify.ts",
+      "core/engine-base.ts -> feeds/prices.ts",
+      "core/engine-timed.ts -> feeds/calendar.ts",
+      "core/engine-timed.ts -> feeds/holidays.ts",
+      "core/engine-timed.ts -> feeds/prices.ts",
       "core/engine.ts -> feeds/aircraft.ts", // matching helpers that should move to operators/ over time
-      "core/engine.ts -> feeds/calendar.ts",
-      "core/engine.ts -> feeds/holidays.ts",
-      "core/engine.ts -> feeds/prices.ts",
       "core/engine.ts -> feeds/rss.ts",
       "core/engine.ts -> integrations/callmonitor.ts",
       "core/engine.ts -> integrations/onvif.ts",

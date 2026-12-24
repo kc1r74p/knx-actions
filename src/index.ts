@@ -4,7 +4,7 @@ import { loadConfig, parseDuration, readRaw, type Config } from "./core/config";
 import { KnxHub } from "./integrations/knx";
 import { startScheduler } from "./core/engine";
 import { MqttBridge } from "./integrations/mqtt";
-import { buildRuntime, mqttTopics, ownTracksTopics, readOnConnectFor, restartNeeded, type Runtime, type Shared } from "./core/runtime";
+import { buildRuntime, mqttTopics, ownTracksTopics, readOnConnectFor, restartNeeded, partStatus, stopRuntime, type Runtime, type Shared } from "./core/runtime";
 import { nextRun, sunPosition, sunToday } from "./operators/sun";
 import { circadian } from "./operators/circadian";
 import { gauge, metrics, renderMetrics } from "./core/metrics";
@@ -15,7 +15,8 @@ import { Maintenance } from "./monitors/maintenance";
 import { simulate } from "./core/simulate";
 import { handleTelegrams, TelegramLog } from "./core/listen";
 import { handleMcp, type McpDeps } from "./core/mcp";
-import { handleWebhook, sameToken } from "./core/hooks";
+import { handleWebhook } from "./core/hooks";
+import { readRoutes } from "./core/http";
 import { UpdateCheck } from "./core/updates";
 import { OcppServer } from "./integrations/ocpp";
 import { Alerts, handleAck } from "./core/alerts";
@@ -280,33 +281,11 @@ const statusBody = () => ({
   ...(rt.config.location && { sun: sunToday(rt.config.location) }),
   interfaces: hub.status(),
   state: hub.states(),
-  ...(rt.presence && { presence: rt.presence.status() }),
+  ...partStatus(rt), // presence, grid, the feeds, ...: every part of the runtime (owntracks: no coordinates unless presence.owntracks.coordinates)
   ...(rt.config.presence?.routers && rt.presence && { routers: rt.presence.routerStatus() }),
-  ...(rt.owntracks && { owntracks: rt.owntracks.status() }), // no coordinates unless presence.owntracks.coordinates
-  ...(rt.grid && { grid: rt.grid.status() }),
-  ...(rt.prices && { prices: rt.prices.status() }),
-  ...(rt.weather && { weather: rt.weather.status() }),
-  ...(rt.monitors && { monitors: rt.monitors.status() }),
-  ...(rt.aircraft && { aircraft: rt.aircraft.status() }),
-  ...(rt.renewables && { renewables: rt.renewables.status() }),
-  ...(rt.space && { space: rt.space.status() }),
-  ...(rt.earthquakes && { earthquakes: rt.earthquakes.status() }),
-  ...(rt.warnings && { warnings: rt.warnings.status() }),
-  ...(rt.calendars && { calendars: rt.calendars.status() }),
-  ...(rt.holidays && { holidays: rt.holidays.status() }),
-  ...(rt.ups && { ups: rt.ups.status() }),
-  ...(rt.water && { water: rt.water.status() }),
-  ...(rt.stocks && { stocks: rt.stocks.status() }),
-  ...(rt.rss && { rss: rt.rss.status() }),
-  ...(rt.departures && { departures: rt.departures.status() }),
-  ...(rt.onvif && { onvif: rt.onvif.status() }),
-  ...(rt.mail && { mail: rt.mail.status() }),
-  ...(rt.callMonitor && { calls: rt.callMonitor.status() }),
   ...(rt.config.webhooks && { webhooks: Object.keys(rt.config.webhooks).map((name) => `/hooks/${name}`) }),
-  ...(rt.powerLimit && { powerLimit: rt.powerLimit.status() }),
   ...((rt.config.notify || alerts.size > 0) && { alerts: alerts.status() }), // notify alerts waiting for an ack
   ...(Object.keys(alerts.waiting()).length && { notifyHeld: alerts.waiting() }), // messages waiting for a target's quiet hours to end
-  ...(rt.appliances && { appliances: rt.appliances.status() }),
   ...(ocpp && { ocpp: ocpp.status() }),
   ...(rt.config.variables && { variables: variables.status() }),
   ...(rt.config.maintenance && { maintenance: maintenance.status() }),
@@ -350,50 +329,19 @@ const mcpDeps: McpDeps = {
 };
 if (config.mcp) log.info("mcp: tools served at POST /mcp (read-only, bearer token)");
 
-function historyResponse(req: Request): Response {
-  if (!history) return Response.json({ error: "history is not configured" }, { status: 404 });
-  const q = new URL(req.url).searchParams;
-  const want = rt.config.history?.token;
-  if (want) {
-    const got = /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? q.get("token") ?? "";
-    if (!sameToken(got, want)) return Response.json({ error: "unauthorized: send Authorization: Bearer <history.token> or ?token=" }, { status: 401, headers: { "www-authenticate": "Bearer" } });
-  }
-  const key = q.get("key");
-  if (!key) return Response.json(history.status());
-  const window = parseDuration(q.get("window") ?? "24h");
-  const bucket = q.get("bucket") === null ? undefined : parseDuration(q.get("bucket")!);
-  if (!window || bucket === null || (bucket !== undefined && bucket < 1000)) return Response.json({ error: 'window and bucket must be durations like "24h" and "1h"' }, { status: 400 });
-  if (bucket !== undefined && window / bucket > 10_000) return Response.json({ error: "too many buckets (at most 10000): use a larger bucket" }, { status: 400 });
-  const to = Date.now();
-  const from = to - window;
-  return Response.json({
-    key,
-    from: new Date(from).toISOString(),
-    to: new Date(to).toISOString(),
-    stats: history.stats(key, from, to) ?? null,
-    ...(bucket !== undefined && { series: history.series(key, from, to, bucket).map((b) => ({ ...b, t: new Date(b.t).toISOString() })) }),
-  });
-}
-
 const server = Bun.serve({
   port: Number(process.env.PORT ?? config.http?.port ?? 8080),
   routes: {
-    "/healthz": new Response("ok"),
-    "/metrics": () => new Response(renderMetrics(), { headers: { "content-type": "text/plain; version=0.0.4" } }),
-    "/trace": (req) => Response.json(rt.engine.trace.list(new URL(req.url).searchParams.get("rule") ?? undefined)),
-    "/simulate": {
-      // feed a made-up event to a dry-run copy of the rules: nothing is sent, also outside dry run
-      POST: async (req) => {
-        let b: unknown;
-        try {
-          b = await req.json();
-        } catch {
-          return Response.json({ error: "body must be JSON" }, { status: 400 });
-        }
-        const res = await simulate(b, { ...simulateDeps(), engine: rt.engine });
-        return Response.json(res, { status: "error" in res ? 400 : 200 });
-      },
-    },
+    // /healthz, and behind http.token (when set): /metrics, /trace, /simulate, /status, /history
+    ...readRoutes({
+      token: config.http?.token,
+      historyToken: () => rt.config.history?.token,
+      history: () => history,
+      status: statusBody,
+      metrics: renderMetrics,
+      trace: (rule) => rt.engine.trace.list(rule),
+      simulate: (body) => simulate(body, { ...simulateDeps(), engine: rt.engine }),
+    }),
     // listen mode (top-level listen.token): recent telegrams as JSON, or live with ?follow=1
     "/telegrams": (req, srv) => handleTelegrams(req, telegrams, rt.config, () => srv.timeout(req, 0)),
     "/mcp": (req) => handleMcp(req, mcpDeps),
@@ -406,9 +354,6 @@ const server = Bun.serve({
     "/tts/:file": (req) => audio.handle(req, req.params.file),
     // OwnTracks HTTP mode (presence.owntracks.http): the app posts its locations, Basic auth
     "/owntracks": (req) => handleOwnTracksHttp(req, rt.owntracks, rt.config.presence?.owntracks),
-    "/status": () => Response.json(statusBody()),
-    // recorded values: /history lists the keys, /history?key=ga:1/2/3&window=24h[&bucket=1h] gives stats (+ series)
-    "/history": (req) => historyResponse(req),
   },
   fetch: () => new Response("not found", { status: 404 }),
 });
@@ -418,35 +363,11 @@ const shutdown = async () => {
   log.info("shutting down");
   clearInterval(ticker);
   watcher?.close();
-  rt.pollers.stop();
-  rt.presence?.stop();
-  rt.owntracks?.stop();
-  rt.grid?.stop();
-  rt.prices?.stop();
-  rt.weather?.stop();
-  rt.monitors?.stop();
-  rt.aircraft?.stop();
-  rt.renewables?.stop();
-  rt.space?.stop();
-  rt.earthquakes?.stop();
-  rt.warnings?.stop();
-  rt.calendars?.stop();
-  rt.holidays?.stop();
-  rt.ups?.stop();
-  rt.water?.stop();
-  rt.stocks?.stop();
-  rt.rss?.stop();
-  rt.departures?.stop();
-  rt.onvif?.stop();
-  rt.mail?.stop();
-  rt.callMonitor?.stop();
-  rt.powerLimit?.stop();
-  rt.appliances?.stop();
+  stopRuntime(rt);
   updateCheck?.stop();
   ocpp?.stop();
   alerts.stop();
   maintenance.stop();
-  rt.engine.stop();
   if (persistTimer) clearInterval(persistTimer);
   savePersist();
   server.stop();

@@ -1562,7 +1562,8 @@ export interface Config {
   location?: Location;
   /** Circadian light: settings for the {{circadian.*}} placeholders (needs location). Defaults apply without it. */
   circadian?: CircadianSettings;
-  http?: { port?: number };
+  /** token: needed for /status, /trace, /simulate, /metrics and /history (Bearer or ?token=); unset = open. */
+  http?: { port?: number; token?: string };
   /** MCP endpoint (POST /mcp) for AI assistants, read-only; on when a token is set. */
   mcp?: McpConfig;
   /** KNX/IP interfaces (key `knxInterfaces`). Empty or left out: no KNX, the other triggers and actions still work. */

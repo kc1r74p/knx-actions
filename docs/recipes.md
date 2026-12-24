@@ -130,7 +130,7 @@ that knx-actions doesn't use. Buderus, Bosch, Junkers and Nefit: see [EMS-ESP](#
 
    With the rod on, the meter shows 3 kW less export, so the on threshold (3.5 kW export) is above the rod's
    own power: switching on doesn't push the reading into the off range.
-3. **Modbus TCP with the vendor's register list** ([Modbus TCP](integrations.md#modbus-tcp)). Start with read-only triggers;
+3. **Modbus TCP with the vendor's register list** ([Modbus TCP](energy-devices.md#modbus-tcp)). Start with read-only triggers;
    write setpoints only after checking register, format and scale against the manual, and limit them with
    `above`/`below` on the trigger. Some heat pumps store holding registers in flash: don't write them every
    minute (use `cooldown`, and write only on change).
@@ -179,7 +179,7 @@ with an MQTT client on `ems-esp/#` (the base topic is `ems-esp` by default). The
   docs, and try them with a `log` action first.
 - SG Ready (above) works with Buderus heat pumps too, without any gateway.
 
-**PV without Modbus:** some inverters offer a local HTTP API, which the [`http` trigger](integrations.md#polling-http-apis)
+**PV without Modbus:** some inverters offer a local HTTP API, which the [`http` trigger](devices.md#polling-http-apis)
 polls directly. Example: Fronius Solar API (enable it in the inverter's web UI; check the field names once in a browser):
 
 ```yaml
@@ -204,7 +204,7 @@ in", "charging started" and "charging done" become events, and writes them with 
 
 **OCPP:** if the box can be pointed at an OCPP 1.6J backend (most can, in the web UI or the installer app),
 knx-actions can be that backend: status, sessions and meter values as triggers, start/stop and the current limit
-as an action, one config for every brand. See [OCPP wallboxes](integrations.md#ocpp-wallboxes) (incl. PV surplus and cheapest
+as an action, one config for every brand. See [OCPP wallboxes](energy-devices.md#ocpp-wallboxes) (incl. PV surplus and cheapest
 hours). It replaces the vendor cloud for that box; if you need the cloud or evcc to control the box, use the
 recipes below instead.
 
@@ -303,7 +303,7 @@ release it after 15 stable minutes.
 ```
 
 **KEBA KeContact P20 / P30 (UDP, port 7090):** the box takes short text commands over UDP once its UDP interface is switched on (DIP
-switch, see the manual). The [`udp` action](integrations.md#tcp-and-udp) sends them; it doesn't read the answer, so use it for commands and
+switch, see the manual). The [`udp` action](devices.md#tcp-and-udp) sends them; it doesn't read the answer, so use it for commands and
 get the state from the box's Modbus or from evcc.
 
 ```yaml
@@ -346,14 +346,14 @@ box enters that state:
   the box's and the circuit's limits, and limit how often you write (`cooldown`).
 - Some boxes switch Modbus off by default or need a "remote control" mode enabled in their settings.
 
-**Not covered:** EEBus, and cloud-only APIs (Easee, Zaptec, Wallbox). OCPP: see [OCPP wallboxes](integrations.md#ocpp-wallboxes)
+**Not covered:** EEBus, and cloud-only APIs (Easee, Zaptec, Wallbox). OCPP: see [OCPP wallboxes](energy-devices.md#ocpp-wallboxes)
 (the box talks to *one* backend, so knx-actions then replaces the vendor cloud or company billing).
 
 ## Recipes: PV inverters and batteries over Modbus (Victron, Huawei)
 
-SMA, Fronius, SolarEdge and others speak [SunSpec](integrations.md#sunspec-pv-inverters-and-meters), where you name the value and
+SMA, Fronius, SolarEdge and others speak [SunSpec](energy-devices.md#sunspec-pv-inverters-and-meters), where you name the value and
 the register table is built in. **Victron** and **Huawei** have their own register lists, so you give the register, its format and
-its scale in a plain [`modbus` trigger](integrations.md#modbus-tcp). The tables below are a starting point; **check the register
+its scale in a plain [`modbus` trigger](energy-devices.md#modbus-tcp). The tables below are a starting point; **check the register
 numbers, units and signs against the manual of your firmware** (they change between models and versions) and against the vendor's app once.
 
 **Victron (Cerbo GX, Venus OS):** switch on *Settings -> Services -> Modbus/TCP*. The `system` service (the whole installation) is unit `100`
@@ -386,7 +386,7 @@ on port 502, registers are holding registers; Victron's "CCGX-Modbus-TCP-registe
     - { action: notify, to: phone, message: "Importing {{value}} W on L1" }
 ```
 
-Writing (the ESS grid setpoint) is possible with the [`modbus` action](integrations.md#modbus-tcp), but a wrong value drains or overcharges the
+Writing (the ESS grid setpoint) is possible with the [`modbus` action](energy-devices.md#modbus-tcp), but a wrong value drains or overcharges the
 battery: read the register list's notes on it first, keep a `cooldown`, and see [Safety with heavy loads](#safety-with-heavy-loads).
 
 **Huawei SUN2000 (with or without LUNA2000 battery):** Modbus TCP is off by default and has to be switched on by the installer (on the inverter
@@ -454,7 +454,7 @@ Many devices publish JSON objects; match one field with `path`.
 ```
 
 **A Shelly input or button into a rule** works with its action URLs (Gen1) or webhooks (Gen2) in the Shelly's web UI. Each one is a plain GET to
-an [incoming webhook](integrations.md#incoming-webhooks) with `get: true`; put your own `event` parameter in the URL and filter on it:
+an [incoming webhook](notifications.md#incoming-webhooks) with `get: true`; put your own `event` parameter in the URL and filter on it:
 
 ```yaml
 webhooks:
@@ -551,7 +551,7 @@ Ecowitt gateways (GW1100, GW2000, WS3910, ...) and consoles that offer the same 
 *Weather Services -> Customized*, choose the **Ecowitt** protocol, enter your knx-actions host, the port (`8080` by default), the upload
 interval and a path. That is an HTTP POST with form fields (`tempf`, `humidity`, `windspeedmph`, `windgustmph`, `uv`, `rainratein`,
 `dailyrainin`, `baromrelin`, `soilmoisture1`, ... in US units, plus the station's `PASSKEY`), which is exactly an
-[incoming webhook](integrations.md#incoming-webhooks). Form values are text; `above` and `below` read them as numbers.
+[incoming webhook](notifications.md#incoming-webhooks). Form values are text; `above` and `below` read them as numbers.
 
 ```yaml
 webhooks:
@@ -580,7 +580,7 @@ rules:
 - **Temperatures are in °F** in the Ecowitt protocol (`tempf`: 68 °F = 20 °C), wind in mph, rain in inches. Put the converted numbers in your
   thresholds, or take °C from the [`weather` feed](feeds.md#weather-and-forecast) for the same place.
 - For a local-only path without a custom server, the gateway's own HTTP API (`http://<gateway>/get_livedata_info`) is a JSON document you can poll
-  with an [`http` trigger](integrations.md#polling-http-apis); its list layout is awkward (values with units in text), so the push is easier.
+  with an [`http` trigger](devices.md#polling-http-apis); its list layout is awkward (values with units in text), so the push is easier.
 
 ## Recipes: door intercoms and cameras
 
@@ -590,7 +590,7 @@ Doorbells, intercoms and security cameras tell others about a button press or mo
 |---|---|---|
 | Reolink cameras, Reolink Video Doorbell | Webhook: HTTP POST with JSON on motion / AI detection (newer firmware; not for cameras behind an NVR) | `webhook` trigger, `path: alarm.type` |
 | Akuvox, DoorBird, 2N, Hikvision, Dahua intercoms | "Action URL" / HTTP notification: a plain GET to a URL you enter, per event | `webhook` trigger on a hook with `get: true`, `query` |
-| Most IP cameras and NVRs, Reolink behind an NVR | ONVIF events | `onvif` trigger ([ONVIF events](integrations.md#onvif-events)) |
+| Most IP cameras and NVRs, Reolink behind an NVR | ONVIF events | `onvif` trigger ([ONVIF events](devices.md#onvif-events)) |
 | Frigate, Scrypted, ring-mqtt, eufy-security-ws (cloud doorbells: Ring, Nest, Eufy) | MQTT | `mqtt` trigger |
 
 **Akuvox** (door phones like R20, R25, R26, E12, E21, R29, X912): set the Action URLs in the web UI
@@ -653,15 +653,15 @@ rules:
       - { action: write, ga: 1/2/1, value: true }
 ```
 
-Cameras behind a Reolink NVR or Home Hub don't send webhooks: use [ONVIF events](integrations.md#onvif-events) on the recorder.
+Cameras behind a Reolink NVR or Home Hub don't send webhooks: use [ONVIF events](devices.md#onvif-events) on the recorder.
 
 ## Recipes: push and chat messages
 
 All of these are a `webhook` with the right URL and body. Secrets come from the environment; quote them
 when they sit inside `{ }`.
 
-ntfy, Pushover, Telegram and Gotify also have their own action: [`notify`](integrations.md#push-messages-and-acknowledgment)
-(named targets, acknowledgment, escalation). Plain email has its own action: [`email`](integrations.md#email-smtp-imap).
+ntfy, Pushover, Telegram and Gotify also have their own action: [`notify`](notifications.md#push-messages-and-acknowledgment)
+(named targets, acknowledgment, escalation). Plain email has its own action: [`email`](notifications.md#email-smtp-imap).
 
 **Push apps:**
 
@@ -756,12 +756,12 @@ stay in the Apprise container's config, not in knx-actions:
 ```
 
 Add `tag: urgent` to the body to reach only the URLs with that tag. It's for sending: acknowledgment and escalation stay with the
-[`notify` action](integrations.md#push-messages-and-acknowledgment).
+[`notify` action](notifications.md#push-messages-and-acknowledgment).
 
 ## Recipes: Sonos
 
 Sonos speakers take UPnP commands on port 1400 of the local network: plain HTTP POSTs with an XML body. The
-[webhook](integrations.md#webhooks) action sends them as they are; headers you set replace its default JSON `content-type`.
+[webhook](notifications.md#webhooks) action sends them as they are; headers you set replace its default JSON `content-type`.
 Give each speaker a fixed IP (DHCP reservation). The Sonos app shows the IPs under *Settings → System →
 About My System*.
 
@@ -821,7 +821,7 @@ A play/pause switch on one GA is two rules: `value: true` with Play, `value: fal
   started from). Volume works per speaker.
 - A command that doesn't fit the speaker's state (pause while nothing plays) answers HTTP 500. The action then
   logs an error, which is harmless.
-- **Announcements** (text to speech, with the old volume and music put back afterwards) are the [`say` action](integrations.md#speech-text-to-speech).
+- **Announcements** (text to speech, with the old volume and music put back afterwards) are the [`say` action](speech.md#speech-text-to-speech).
   Playing other clips and resuming needs more calls than a webhook can do: use `say` with your own audio server, run a Sonos HTTP bridge such as
   [node-sonos-http-api](https://github.com/jishi/node-sonos-http-api) next to knx-actions and call its
   endpoints with `method: GET`, or use Home Assistant ([Home Assistant](integrations.md#home-assistant)).
@@ -938,7 +938,7 @@ Notes:
 ### B: Apple Shortcuts, Siri and phone automations
 
 No Home Assistant needed: an iPhone / iPad / Mac / HomePod runs a shortcut, the shortcut calls a knx-actions
-[webhook](integrations.md#incoming-webhooks), a rule does the rest. **The shortcut's name is the Siri phrase:** "Hey Siri, movie night".
+[webhook](notifications.md#incoming-webhooks), a rule does the rest. **The shortcut's name is the Siri phrase:** "Hey Siri, movie night".
 
 1. knx-actions: a hook and a rule per scene (below).
 2. Shortcuts app → new shortcut → action **Get Contents of URL**: URL `https://knx.example.org/hooks/phone` (or `http://<host>:8080/hooks/phone`
@@ -1024,7 +1024,7 @@ The light-weight way is **IFTTT**: applet "If *Google Assistant*: say a simple p
 
 ### E: speech on Echo, Google and HomePod speakers
 
-The [`say` action](integrations.md#speech-text-to-speech) speaks on Sonos and on anything that takes text. For assistant speakers, hand the text to
+The [`say` action](speech.md#speech-text-to-speech) speaks on Sonos and on anything that takes text. For assistant speakers, hand the text to
 Home Assistant, which knows how to talk to them (its own `tts.speak` for Google and Apple/AirPlay speakers, an Alexa add-on for Echo):
 
 ```yaml
@@ -1100,7 +1100,7 @@ Lights that follow the film, a quiet kitchen when the music stops. The player is
 
 | Player | How it reaches knx-actions | Notes |
 | --- | --- | --- |
-| **Plex** | The [`http` trigger](integrations.md#polling-http-apis) polls `/status/sessions` with `Accept: application/json`; `path: MediaContainer.Metadata.0.Player.state` is `playing` / `paused` / `buffering`, `MediaContainer.size` the number of sessions | Needs your `X-Plex-Token` (`${PLEX_TOKEN}`). No Plex Pass needed; Plex's own webhooks are multipart and are not used. `Metadata.0` is the first session only; while nothing plays the key is missing, which never matches `value: playing` |
+| **Plex** | The [`http` trigger](devices.md#polling-http-apis) polls `/status/sessions` with `Accept: application/json`; `path: MediaContainer.Metadata.0.Player.state` is `playing` / `paused` / `buffering`, `MediaContainer.size` the number of sessions | Needs your `X-Plex-Token` (`${PLEX_TOKEN}`). No Plex Pass needed; Plex's own webhooks are multipart and are not used. `Metadata.0` is the first session only; while nothing plays the key is missing, which never matches `value: playing` |
 | **Jellyfin / Emby** | The **Webhook** plugin POSTs JSON to `/hooks/<name>` (`PlaybackStart`, `PlaybackStop`, ...: the plugin lists its notification types) | Put a bearer token header in the plugin's destination. Template fields: `{{NotificationType}}`, `{{DeviceName}}`, `{{Name}}`, `{{NotificationUsername}}` (the plugin's own syntax) |
 | **Spotify Connect** | `librespot` or `spotifyd` run an `onevent` script on every player event; the script POSTs `{"event": "$PLAYER_EVENT"}` to `/hooks/spotify` | No Spotify login in knx-actions (their API needs OAuth with refresh tokens). Works for a speaker you run yourself, not for the Spotify app playing elsewhere |
 | **Kodi, MPD, Volumio, Music Assistant** | Their MQTT or HTTP status: an [`mqtt`](triggers.md) trigger or the `http` poll again | Kodi: JSON-RPC `Player.GetActivePlayers` with a POST body in the `http` trigger |
@@ -1113,7 +1113,7 @@ Lights that follow the film, a quiet kitchen when the music stops. The player is
 
 ### Lights that dance to the music (WLED audio reactive)
 
-[WLED](integrations.md#wled) has effects that react to sound (marked with a note symbol in its effect list: Gravimeter, Freqmap, Ripple Peak, ...). Analysing
+[WLED](devices.md#wled) has effects that react to sound (marked with a note symbol in its effect list: Gravimeter, Freqmap, Ripple Peak, ...). Analysing
 the audio is done **on the WLED side**, not by knx-actions: that is real-time work (dozens of packets a second) tied to an audio device, which a rule
 engine should stay out of. What knx-actions does is the part only it knows: *when* the stripe should react, and what it shows the rest of the time.
 

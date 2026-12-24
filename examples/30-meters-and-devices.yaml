@@ -5,7 +5,7 @@
 #
 # Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
 # Check it: bun run check examples/30-meters-and-devices.yaml --allow-missing-env
-# Reference: docs/integrations.md "Smart meter P1 (DSMR)" and "TCP and UDP", docs/feeds.md "Electricity prices".
+# Reference: docs/energy-devices.md "Smart meter P1 (DSMR)" and "TCP and UDP", docs/feeds.md "Electricity prices".
 
 timezone: Europe/Stockholm
 location: { latitude: 59.33, longitude: 18.07 }

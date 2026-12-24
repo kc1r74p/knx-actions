@@ -6,7 +6,8 @@ import { validate } from "./config-validate";
 // Loading a config: YAML/JSON parsing, ${VAR} substitution, defaults, validate(). The shape is in config-types.ts and the checks
 // in config-validate.ts; both are re-exported here, so import everything from "./config".
 export * from "./config-types";
-export { NOTIFY_PROVIDERS, rateAmount, unknownFields, validate } from "./config-validate";
+export { unknownFields, validate } from "./config-validate";
+export { NOTIFY_PROVIDERS, rateAmount } from "./config-validate-util";
 
 /**
  * Replace ${VAR} in every string of the config with the environment variable, so secrets

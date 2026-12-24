@@ -7,7 +7,7 @@
 #
 # Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
 # Check it: bun run check examples/28-sensors-and-cameras.yaml --allow-missing-env
-# Reference: docs/conditions.md "Derived values", docs/integrations.md "Camera snapshots", docs/operations.md "Rule safety".
+# Reference: docs/conditions.md "Derived values", docs/notifications.md "Camera snapshots", docs/operations.md "Rule safety".
 
 timezone: Europe/Berlin
 location: { latitude: 52.52, longitude: 13.405 }

@@ -297,7 +297,7 @@ send an alert, switch to emergency lighting, shut down a NAS, keep heavy loads o
 step at a time instead of all at once.
 
 The `grid` block watches one or more **checks**: a meter's phase voltage or frequency via
-[Modbus / SunSpec](integrations.md#modbus-tcp), or a KNX group address such as the RMS voltage of a switch actuator with energy
+[Modbus / SunSpec](energy-devices.md#modbus-tcp), or a KNX group address such as the RMS voltage of a switch actuator with energy
 measurement or a relay on a binary input. With `measure: voltage | frequency` a check is judged by the normal
 ranges of your **region**; other checks say themselves what "grid OK" looks like (`value` / `above` / `below`):
 
@@ -419,7 +419,7 @@ value (`voltage: [360, 440]`). Measuring at the meter, voltage drop inside the h
 ### Grid frequency from the internet
 
 Without a meter of your own, public sites publish the Continental European grid frequency (50 Hz) live. The
-[`http` trigger](integrations.md#polling-http-apis) reads them, no extra feature needed. Example: netzfrequenz.info (plain number,
+[`http` trigger](devices.md#polling-http-apis) reads them, no extra feature needed. Example: netzfrequenz.info (plain number,
 no key):
 
 ```yaml
@@ -589,7 +589,7 @@ rules:
 
 | Part | Meaning |
 | --- | --- |
-| source | exactly one: `ga` (+ `interface`; in groupAddresses, read after each connect), `mqtt` (`topic`, `path` to the number in a JSON payload), `modbus` (like a [modbus trigger](integrations.md#modbus-tcp): `register` … or `sunspec`) or `http` (GET `url`, `path`, `headers`, `timeout`); modbus/http are polled every `every` (`10s`) |
+| source | exactly one: `ga` (+ `interface`; in groupAddresses, read after each connect), `mqtt` (`topic`, `path` to the number in a JSON payload), `modbus` (like a [modbus trigger](energy-devices.md#modbus-tcp): `register` … or `sunspec`) or `http` (GET `url`, `path`, `headers`, `timeout`); modbus/http are polled every `every` (`10s`) |
 | `start`, `startAfter` | running once the power stays above `start` W for `startAfter` (`1m`); short spikes (a display, the pump) don't count |
 | `finish`, `finishAfter` | done once it stays below `finish` W (default: `start`) for `finishAfter` (`5m`). Pick `finishAfter` longer than the longest pause: soaking, the dryer's anti-crease turns, a dishwasher's drying phase |
 | `reset` | done → idle when `ga` sends `value` (default `true`: a door contact or button) and/or `after` that long |

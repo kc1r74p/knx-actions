@@ -254,7 +254,7 @@ weather:
     - { action: write, ga: 7/1/1, value: true, verify: { ga: 7/1/11 } }
 ```
 
-- The trigger works like a [polled value](integrations.md#polling-http-apis): the first fetch after start only sets the
+- The trigger works like a [polled value](devices.md#polling-http-apis): the first fetch after start only sets the
   baseline; with `value`/`above`/`below` it fires when the value enters the range, without them on every change.
   `for` (must hold this long) is checked at each fetch, so use multiples of `every`.
 - **`if.weather: [{ field, value? | above? | below? }]`**: all entries must hold; unknown values never match.
