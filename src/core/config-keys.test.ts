@@ -6,7 +6,7 @@ const rule = (r: object) => ({ knxInterfaces: [], rules: [{ name: "r", then: [{ 
 
 describe("config-keys", () => {
   test("generated file is up to date (run `bun run config-keys`)", async () => {
-    expect((await Bun.file(OUT).text()).replaceAll("\r\n", "\n")).toBe(render(buildSchema()));
+    expect((await Bun.file(OUT).text()).replaceAll("\r\n", "\n")).toBe(render(await buildSchema()));
   }, 30_000);
 
   test("config.example.yaml has no unknown fields", async () => {
