@@ -1,0 +1,88 @@
+# LaMetric Time (a clock that shows messages) and Elgato Stream Deck (buttons on the desk). No extra code: the clock
+# has a local HTTP API (webhook action), the Stream Deck calls incoming webhooks.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/32-lametric-and-stream-deck.yaml --allow-missing-env
+# Icon numbers: https://developer.lametric.com/icons
+# Set-up of both: docs/recipes.md "LaMetric Time" and "Stream Deck".
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+http:
+  port: 8080
+
+webhooks:
+  deck: { token: "${DECK_TOKEN}" }                      # openssl rand -hex 32
+
+variables:
+  mode: { values: [home, away, sleep, vacation], default: home }
+
+groupAddresses:
+  1/1/2:  { name: Office light,        dpt: "1.001" }
+  1/1/12: { name: Office light status, dpt: "1.001" }
+  1/3/1:  { name: Doorbell,            dpt: "1.001" }
+  8/0/3:  { name: Water alarm,         dpt: "1.005" }
+
+vars:
+  clock: &clock http://192.168.1.70:8080/api/v2/device/notifications
+  clockAuth: &clockAuth "Basic ${LAMETRIC_BASIC}"       # base64 of dev:<API key>
+
+rules:
+
+  # --- LaMetric ---------------------------------------------------------------------------------------
+  - name: Doorbell on the clock
+    when: { type: telegram, ga: 1/3/1, value: true }
+    then:
+      - action: webhook
+        url: *clock
+        headers: { Authorization: *clockAuth }
+        body:
+          model:
+            frames: [{ icon: 2867, text: "DOOR" }]
+            sound: { category: notifications, id: knock-knock }
+
+  - name: Water alarm on the clock - stays until dismissed
+    when: { type: telegram, ga: 8/0/3, value: true }
+    then:
+      - action: webhook
+        url: *clock
+        headers: { Authorization: *clockAuth }
+        body:
+          priority: critical
+          model:
+            cycles: 0                                   # 0 = until someone presses the button on the clock
+            frames: [{ icon: 2867, text: "WATER" }]
+            sound: { category: alarms, id: alarm1, repeat: 3 }
+
+  # --- Stream Deck: one hook, a "key" field -----------------------------------------------------------
+  - name: Deck key - office light toggle on
+    when: { type: webhook, hook: deck, path: key, value: light }
+    if: { state: [{ ga: 1/1/12, value: false }] }
+    then:
+      - { action: write, ga: 1/1/2, value: true }
+
+  - name: Deck key - office light toggle off
+    when: { type: webhook, hook: deck, path: key, value: light }
+    if: { state: [{ ga: 1/1/12, value: true }] }
+    then:
+      - { action: write, ga: 1/1/2, value: false }
+
+  - name: Deck key - good night
+    when: { type: webhook, hook: deck, path: key, value: night }
+    then:
+      - { action: set, variable: mode, value: sleep }
+
+  # --- Feedback on the keys (Companion): create the custom variables office and mode there first ------
+  - name: Show the office light on the deck
+    when: { type: telegram, ga: 1/1/12, event: [write, response] }
+    then:
+      - { action: webhook, url: "http://192.168.1.20:8000/api/custom-variable/office/value?value={{value}}" }
+
+  - name: Show the house mode on the deck
+    when: { type: variable, name: mode }
+    then:
+      - { action: webhook, url: "http://192.168.1.20:8000/api/custom-variable/mode/value?value={{value}}" }

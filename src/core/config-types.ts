@@ -359,6 +359,18 @@ export interface SequenceTrigger {
   within: string;
 }
 
+/**
+ * Presses in a row on one address, counted until it stays quiet for `gap`: a wall button as a number input.
+ * The actions see `{{count}}`.
+ */
+export interface PressesTrigger {
+  type: "presses";
+  ga: string;
+  interface?: string;
+  value?: unknown; // count only telegrams with this value; default: every write (a toggling button)
+  gap?: string; // default "1s", 200ms-10s
+}
+
 /** Telegrams per second on an interface (own telegrams not counted), averaged over `window`: a rule loop or a broken device. */
 export interface BusLoadTrigger {
   type: "busload";
@@ -627,6 +639,7 @@ export type Trigger =
   | MoonTrigger
   | BusLoadTrigger
   | SequenceTrigger
+  | PressesTrigger
   | SilentTrigger
   | SunTrigger
   | RenewableTrigger

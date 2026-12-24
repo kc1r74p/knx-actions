@@ -52,6 +52,10 @@ if one stops being valid.
 | [28-sensors-and-cameras.yaml](28-sensors-and-cameras.yaml) | derived values (net power, PV self-sufficiency, heat pump COP), camera pictures in pushes and mail (Frigate), the `maxFires` circuit breaker and `persist` |
 | [29-rule-building-blocks.yaml](29-rule-building-blocks.yaml) | scripts and `call`, `from` (open to closed, away to home), `if.compare` (inside against outside), `stat: slope` (pressure falling) |
 | [30-meters-and-devices.yaml](30-meters-and-devices.yaml) | A smart meter (P1 / DSMR), bytes to receivers, projectors and Art-Net nodes (`tcp` / `udp`), Nord Pool prices |
+| [31-diy-ideas.yaml](31-diy-ideas.yaml) | bus countdown lamp, caller theme songs, plane spotter, laundry line advisor for a non-smart washer, thirsty plant, egg timer on a wall button |
+| [32-lametric-and-stream-deck.yaml](32-lametric-and-stream-deck.yaml) | messages on a LaMetric Time clock, Stream Deck keys through webhooks, key feedback through Bitfocus Companion |
+| [33-air-quality.yaml](33-air-quality.yaml) | air quality meters (AirGradient, Awair, IKEA VINDSTYRKA): CO2 on the bus, ventilation boost, fine dust |
+| [34-diy-devices.yaml](34-diy-devices.yaml) | AWTRIX clock, 3D printer, robot vacuum, mmWave presence, garage door, AV receiver, Nanoleaf, balcony solar, meter IR reader, boiler on eBUS, AdGuard Home, irrigation |
 
 One config in several files (the main file, the addresses and a rules file per room): [split-config/](split-config/config.yaml), see [Splitting the config](../docs/config.md#splitting-the-config-into-files).
 

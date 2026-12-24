@@ -400,7 +400,14 @@ const ACTIONS: Handlers = {
     },
   },
   call: { run: () => void log.error("a call action reached the engine: scripts are inlined at load") }, // expandScripts() replaces every call
-  delay: { run: (a, _ctx, _t, signal) => sleep(parseDuration(a.for)!, signal) },
+  delay: {
+    run: (a, _ctx, t, signal) => {
+      const text = String(render(a.for, t)); // "{{count}}m": the length comes from the trigger
+      const ms = parseDuration(text);
+      if (ms === null) throw new Error(`delay: for ${j(text)} is not a duration like "5m"`);
+      return sleep(ms, signal);
+    },
+  },
   repeat: {
     // e.g. blink a lamp: then [on, delay, off], every 500ms; a dry run reports the first round
     run: async (a, ctx, t, signal) => {

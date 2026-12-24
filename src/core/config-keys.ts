@@ -1662,6 +1662,9 @@ export const DEFS: Record<string, KeyNode> = {
    "sequence": {
     "ref": "SequenceTrigger"
    },
+   "presses": {
+    "ref": "PressesTrigger"
+   },
    "silent": {
     "ref": "SilentTrigger"
    },
@@ -2063,6 +2066,15 @@ export const DEFS: Record<string, KeyNode> = {
    "value": null,
    "above": null,
    "below": null
+  }
+ },
+ "PressesTrigger": {
+  "keys": {
+   "type": null,
+   "ga": null,
+   "interface": null,
+   "value": null,
+   "gap": null
   }
  },
  "SilentTrigger": {

@@ -79,6 +79,8 @@ export class RuleEngine extends TimedTriggers {
         const ev = this.advance(r, r.when, (s) => s.ga !== undefined && telegramSource(s, msg) && matchesValue(s, msg.value), now, msg);
         if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
       }
+      if (r.when.type === "presses" && telegramSource({ interface: r.when.interface, ga: r.when.ga }, msg) && matchesValue({ value: r.when.value }, msg.value))
+        this.press(r, r.when.gap, msg);
       if (r.when.type === "silent" && r.when.ga && telegramSource({ event: ["write", "response"], interface: r.when.interface, ga: r.when.ga }, msg)) {
         const run = this.heard(r, now);
         if (run) runs.push(run);
@@ -88,6 +90,19 @@ export class RuleEngine extends TimedTriggers {
       if (ev && this.hit(r, now, ev)) runs.push(this.fire(r, ev));
     }
     await Promise.all(runs);
+  }
+
+  /** presses: count, and fire once the address stays quiet for the gap. A reload drops a count in progress. */
+  private press(r: Rule, gap: string | undefined, msg: KnxTelegram) {
+    const t = this.track(r);
+    t.presses = (t.presses ?? 0) + 1;
+    clearTimeout(t.timer);
+    t.timer = setTimeout(() => {
+      const ev = { ...msg, count: t.presses! };
+      t.timer = undefined;
+      t.presses = undefined;
+      if (this.hit(r, new Date(), ev)) void this.fire(r, ev);
+    }, parseDuration(gap ?? "1s")!);
   }
 
   /** Called for every incoming MQTT message on a subscribed topic. */

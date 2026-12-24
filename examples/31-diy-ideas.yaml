@@ -1,0 +1,130 @@
+# DIY ideas: a bus countdown lamp, caller theme songs, a plane spotter, a laundry line advisor, a thirsty plant
+# and an egg timer on a wall button.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/31-diy-ideas.yaml
+#
+# Non-smart devices can be made smart as long as something can be measured: the washer below has no network at all,
+# a metering actuator or smart plug sees its power draw and that is enough to know when it is done. The same goes
+# for a coffee machine, a 3D printer or a pump (and a contact or a soil sensor does it for other things).
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt: { url: "mqtt://192.168.1.5:1883" }                # for the soil sensor (e.g. Zigbee2MQTT)
+
+departures:
+  every: 1m
+  stops:
+    work: { stop: "de-VBB_de:11000:900003201::5", line: S5, direction: Spandau, walk: 6m }
+
+callMonitor: { host: 192.168.178.1 }                    # FRITZ!Box: dial #96*5* once to switch it on
+
+aircraft:
+  url: "https://api.adsb.lol/v2/point/52.52/13.405/5"   # free; or your own receiver
+  every: 15s
+
+weather: {}                                             # Open-Meteo for "location"
+
+speech:
+  baseUrl: http://192.168.1.5:8080
+  engine: { url: "http://localhost:5000", voice: en_US-joe-medium }
+  speakers:
+    kitchen: { type: sonos, host: 192.168.1.60, volume: 35 }
+
+appliances:
+  washer:
+    ga: 7/5/3                                           # W, from a metering actuator
+    start: 10
+    finish: 5
+    finishAfter: 5m
+    reset: { after: 4h }
+
+groupAddresses:
+  1/1/9: { name: Egg timer button, dpt: "1.001" }
+  7/5/3: { name: Washing machine power, dpt: "14.056" }
+
+vars:
+  lamp: &lamp 192.168.1.50                              # a WLED lamp in the hall
+
+rules:
+
+  # --- Bus countdown lamp: green = relax, yellow = shoes on, red = run ------------------------------
+  - name: Bus lamp green
+    when: { type: departure, stop: work, field: in, above: 7 }
+    if: { days: [mon, tue, wed, thu, fri], between: ["06:30", "08:30"] }
+    then:
+      - { action: wled, host: *lamp, on: true, color: "#00ff00" }
+
+  - name: Bus lamp yellow
+    when: { type: departure, stop: work, field: in, below: 8 }
+    if: { days: [mon, tue, wed, thu, fri], between: ["06:30", "08:30"] }
+    then:
+      - { action: wled, host: *lamp, on: true, color: "#ffc000" }
+
+  - name: Bus lamp red
+    when: { type: departure, stop: work, field: in, below: 3 }
+    if: { days: [mon, tue, wed, thu, fri], between: ["06:30", "08:30"] }
+    then:
+      - { action: wled, host: *lamp, on: true, color: "#ff0000" }
+
+  - name: Bus lamp off after the morning
+    when: { type: schedule, at: "08:30" }
+    then:
+      - { action: wled, host: *lamp, on: false }
+
+  # --- Caller theme songs: one rule per person, your own files (no placeholders in "file") -----------
+  - name: Grandma calls - her jingle
+    when: { type: call, event: ring, from: "0301234567" }
+    then:
+      - { action: sound, speaker: kitchen, file: /config/sounds/grandma.mp3 }
+
+  - name: Unknown number - plain chime
+    when: { type: call, event: ring, from: anonymous }
+    then:
+      - { action: sound, speaker: kitchen, sound: chime }
+
+  # --- Plane spotter: the house names what flies over --------------------------------------------------
+  - name: Low aircraft overhead - say the flight
+    when: { type: aircraft, within: 3km, below: 1500m }
+    if: { between: ["09:00", "20:00"] }
+    cooldown: 30m
+    then:
+      - { action: say, speaker: kitchen, text: "Look up: flight {{flight}}, at {{altitude}} meters" }
+
+  # --- Laundry line advisor: a washer without any network ----------------------------------------------
+  - name: Washer done, dry next hour - hang it outside
+    when: { type: appliance, appliance: washer }
+    if:
+      weather: [{ field: nextHour.rain, below: 0.1 }, { field: temperature, above: 12 }]
+      between: ["08:00", "18:00"]
+    then:
+      - { action: say, speaker: kitchen, text: "The washing is done. It stays dry: hang it outside." }
+
+  - name: Washer done, rain coming - use the dryer
+    when: { type: appliance, appliance: washer }
+    if:
+      weather: [{ field: nextHour.rain, above: 0.09 }]          # mm; together with the rule above: any amount
+      between: ["08:00", "18:00"]
+    then:
+      - { action: say, speaker: kitchen, text: "The washing is done. Rain is coming: keep it inside." }
+
+  # --- Thirsty plant drama -------------------------------------------------------------------------------
+  - name: The fern is thirsty
+    when: { type: mqtt, topic: zigbee2mqtt/fern, path: soil_moisture, below: 25, for: 10m }
+    if: { between: ["10:00", "20:00"] }
+    cooldown: 12h
+    then:
+      - { action: say, speaker: kitchen, text: "It is me, the fern. I am so dry. Tell my story." }
+
+  # --- Egg timer: press the button once per minute, wait, gong -------------------------------------------
+  - name: Egg timer - one press per minute
+    when: { type: presses, ga: 1/1/9, gap: 1500ms }
+    mode: restart                                       # press again to set a new time
+    then:
+      - { action: sound, speaker: kitchen, sound: beep }   # "got it"
+      - { action: delay, for: "{{count}}m" }
+      - { action: repeat, times: 2, every: 4s, then: [{ action: sound, speaker: kitchen, sound: alarm }] }

@@ -117,6 +117,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   point, at least 0°, and solar noon; brightness fades 0° to -6°; `sleep` window = minimum or its own kelvin/brightness; `cct` = WLED white channel 0-255 over min..maxKelvin). `runAction()` adds
   `circadian` to the event only for actions that use `{{circadian...}}` (`ctx.circadian()`); also on `/status`.
 - Engine-only triggers (no feed): `silent` (`heardAt`/`silentNow`, checked in `onTick`), `sequence` (`advance()`),
+  `presses` (`press()`: count per rule, fires after a quiet `gap`),
   `busload` (telegram times per interface, `busHits()` on telegrams and ticks), `moon` (`moonHits()`, `moonNow()`/`moonPassed()`
   in `sun.ts`), `rise`/`drop` on value triggers (`rate()`, samples in `Track`). New event kinds carry `kind` (generic trace line).
 - `src/operators/dates.ts` – `if.months` (ranges wrap the year), `if.date` (month-days, wraps New Year), `if.seasons` (meteorological, flipped

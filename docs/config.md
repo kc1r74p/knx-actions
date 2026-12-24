@@ -76,6 +76,7 @@ What each piece can be used for:
 | [Aircraft](feeds.md#aircraft-and-drones-ads-b) | `aircraft` | | | Drone approaching → landing pad lights on |
 | [Watchdog](triggers.md#watchdogs-and-sequences) (KNX, MQTT) | `silent` | | | Weather station silent for 30 minutes → push |
 | [Sequences](triggers.md#watchdogs-and-sequences) (KNX, MQTT) | `sequence` | | | Door, then hall motion → someone came in |
+| [Button presses](triggers.md#watchdogs-and-sequences) | `presses` | | | Press 7 times → 7 minute egg timer |
 | [Bus load](triggers.md#watchdogs-and-sequences) | `busload` | | | Telegram storm (rule loop) → push |
 | [MQTT](integrations.md#mqtt) | `mqtt` | `seen` | `mqtt` | Zigbee button → KNX hallway light |
 | [HTTP](devices.md#polling-http-apis) ([webhooks](notifications.md#webhooks)) | `http` (poll) | | `webhook` | Wallbox done → push to your phone |
@@ -188,6 +189,7 @@ actions, `if.state`, `since`, and `ga` grid checks. Adding KNX later is one `knx
 | `when` ups | `ups`, `field` (`onBattery`, `battery.charge`, ...), `value` / `above` / `below`, `for`. See [UPS](monitors.md#ups-nut). |
 | `when` calendar | `calendar`, `match`, `event`: `start` (default) | `end`, `offset` (`"-12h"`). See [Calendars](feeds.md#calendars-and-holidays). |
 | `when` moon | `phase`: `new` | `first-quarter` | `full` | `last-quarter`. See [the moon](feeds.md#aurora-and-the-iss). |
+| `when` presses | `ga` (+ `interface`), `value` (count only these), `gap` (`1s`, 200ms-10s): fires once the address is quiet for `gap`, with `{{count}}`. See [presses](triggers.md#watchdogs-and-sequences). |
 | `when` busload | `above` (telegrams per second), `interface`, `window` (`10s`, 1s-60s), `event`: `start` (default) | `end`. See [Watchdogs and sequences](triggers.md#watchdogs-and-sequences). |
 | `when` sequence | `steps` (each: `ga` + `interface`/`event`, or `topic` + `path`; `value` / `above` / `below`), `within` (`100ms`-`1h`, from the first step). See [Watchdogs and sequences](triggers.md#watchdogs-and-sequences). |
 | `when` derived | `derived` (a name from `derived`), `every` (at least `1s`), `value` / `above` / `below`, `for`. A computed value fires like a polled one; see [Derived values](conditions.md#derived-values-virtual-sensors). |

@@ -13,6 +13,11 @@
 - [Recipes: floor heating](#recipes-floor-heating)
 - [Recipes: media players (Plex, Jellyfin, Spotify)](#recipes-media-players-plex-jellyfin-spotify)
 - [Recipes: Starlink](#recipes-starlink)
+- [Recipes: DIY ideas](#recipes-diy-ideas)
+- [Recipes: LaMetric Time](#recipes-lametric-time)
+- [Recipes: Stream Deck](#recipes-stream-deck)
+- [Recipes: air quality meters](#recipes-air-quality-meters)
+- [Recipes: more local devices](#recipes-more-local-devices)
 
 ## Recipes: heat pumps and PV
 
@@ -1177,3 +1182,114 @@ What is worth doing with it:
 - **Obstruction and snow:** a rising `fraction_obstructed`, with a cold outdoor temperature (`if.weather`), is snow or ice on the dish before the connection suffers.
 - **History:** the sidecar tool also exports to InfluxDB and Prometheus; use those for graphs. knx-actions' own [history](conditions.md#history-recorded-values) records KNX, weather and polled values, not MQTT payloads.
 - The dish **can't be switched off or rebooted** from here: the tool reads the status, and the dish's own app is for settings. A reboot is a KNX switch actuator on its power supply (a dish restarts on its own after power returns, and takes minutes to find the satellites again).
+
+## Recipes: DIY ideas
+
+Small, playful rules over the normal blocks, all in [`examples/31-diy-ideas.yaml`](../examples/31-diy-ideas.yaml).
+
+| Idea | Blocks |
+| --- | --- |
+| Bus countdown lamp: green, yellow, red as your bus nears | [`departure`](feeds.md#public-transport-departures) `field: in`, `wled` |
+| Caller theme songs: a jingle per person | `call` trigger, [`sound`](speech.md#sounds-the-sound-action) with your own `file` |
+| Plane spotter voice: the house names the flight overhead | [`aircraft`](feeds.md#aircraft-and-drones-ads-b), `say` |
+| Laundry line advisor: hang it out, or not | [`appliance`](monitors.md#appliances-washer-dryer-dishwasher), `if.weather` `nextHour.rain`, `say` |
+| Thirsty plant drama | `mqtt` soil sensor with `for`, `say` |
+| Egg timer on a wall button: 7 presses, 7 minutes | [`presses`](triggers.md#watchdogs-and-sequences), `delay: { for: "{{count}}m" }` |
+
+**Non-smart devices can be made smart as long as you can measure them.** A washer without any network still says when
+it is done, because a metering actuator or a smart plug sees its power draw. The same works for a coffee machine, a
+3D printer, a pump or a charger ([appliances](monitors.md#appliances-washer-dryer-dishwasher),
+[maintenance counters](monitors.md#maintenance-counters)); contacts, soil or vibration sensors do it for other things.
+Mind the rating of the plug or channel before you put a heavy load behind it.
+
+## Recipes: LaMetric Time
+
+The [LaMetric Time](https://lametric.com) clock takes notifications over its local HTTP API, so it is a `webhook` action:
+icon, text, sound, priority. Rules: [`examples/32-lametric-and-stream-deck.yaml`](../examples/32-lametric-and-stream-deck.yaml).
+
+1. Get the device's API key (devices page of your LaMetric developer account) and its IP address.
+2. Put the login into the environment: `LAMETRIC_BASIC=$(printf 'dev:<API key>' | base64 -w0)`.
+3. Send:
+
+```yaml
+- action: webhook
+  url: http://192.168.1.70:8080/api/v2/device/notifications
+  headers: { Authorization: "Basic ${LAMETRIC_BASIC}" }
+  body:
+    priority: info                              # info | warning | critical
+    model:
+      frames: [{ icon: 2867, text: "{{value}} C" }]   # icon numbers: see the gallery below
+      sound: { category: notifications, id: cat }
+```
+
+Find icon numbers in the [LaMetric icon gallery](https://developer.lametric.com/icons).
+
+`cycles: 0` in `model` keeps a message until it is dismissed on the clock. Plain HTTP on port 8080 is for your own
+network; the clock's HTTPS port has a self-signed certificate, which the `webhook` action refuses. First-generation
+clocks may log in differently.
+
+## Recipes: Stream Deck
+
+A Stream Deck hangs on a PC, knx-actions runs on a server. The keys only need to call an
+[incoming webhook](notifications.md#incoming-webhooks); nothing of knx-actions is installed on the PC.
+
+```
+POST http://<server>:8080/hooks/deck
+Authorization: Bearer <DECK_TOKEN>
+Content-Type: application/json
+
+{"key": "night"}
+```
+
+- **Elgato's app:** use a plugin that sends HTTP requests with headers and a body (for example API Ninja or Web Requests).
+  The built-in "Website" action can only GET: then set `get: true` on the hook and use
+  `http://<server>:8080/hooks/deck?token=<token>&key=night` with `query: key` instead of `path: key` in the rules.
+  The token is then part of the URL, so it can end up in logs.
+- **[Bitfocus Companion](https://bitfocus.io/companion)** (free, open source; runs on the PC or on a small server with the
+  Stream Deck plugged into it): its "Generic HTTP" connection sends the request above. It can also show state:
+  create a custom variable there, let a rule set it (`POST http://<companion>:8000/api/custom-variable/<name>/value?value=...`)
+  and color the key from the variable. Companion only listens locally by default: change its GUI interface setting if
+  knx-actions runs on another machine. Its HTTP API has no password, so keep it inside your network.
+- **Safety:** whoever sits at the desk can press the keys. No doors, locks or garage doors.
+
+## Recipes: air quality meters
+
+Meters with a local API or Zigbee need no cloud: an [`http`](devices.md#polling-http-apis) or `mqtt` trigger reads them.
+Rules: [`examples/33-air-quality.yaml`](../examples/33-air-quality.yaml). For outdoor air without any sensor see
+[weather and forecast](feeds.md#weather-and-forecast) (`air.pm25`, pollen).
+
+| Meter | How knx-actions reads it | Useful fields |
+| --- | --- | --- |
+| [AirGradient](https://github.com/airgradienthq/arduino/blob/master/docs/local-server.md) | `GET http://<meter>/measures/current` | `rco2` (ppm), `pm02` (PM2.5, ug/m3), `tvocIndex`, `atmp`, `rhum` |
+| Awair | `GET http://<meter>/air-data/latest`, with the Local API switched on in the Awair app (newer firmware may not offer it) | `score` (0-100), `co2`, `voc` (ppb), `pm25`, `temp`, `humid` |
+| [IKEA VINDSTYRKA](https://www.zigbee2mqtt.io/devices/E2112.html) | Zigbee2MQTT topic `zigbee2mqtt/<name>` | `pm25`, `voc_index` (100 = normal), `temperature`, `humidity` |
+
+- Field names differ between firmware versions: look at what your meter really sends (`curl`, `mosquitto_sub`) first.
+- Some VINDSTYRKA firmware stops reporting; a [`silent` trigger](triggers.md#watchdogs-and-sequences) on its topic tells you.
+- Keep a gap between the on and off thresholds and use `for`, so the ventilation doesn't flap.
+- These meters are comfort sensors. They are no replacement for smoke or carbon monoxide detectors.
+
+## Recipes: more local devices
+
+Rules for all of these: [`examples/34-diy-devices.yaml`](../examples/34-diy-devices.yaml). Topics, field names and
+endpoints differ between firmware versions, so check what your device really sends first.
+
+| Device | Over | Example | Set-up |
+| --- | --- | --- | --- |
+| [AWTRIX 3](https://github.com/Blueforcer/awtrix3/blob/main/docs/api.md) pixel clock (Ulanzi TC001) | `webhook` to `/api/notify`, `/api/custom` | CO2 page, doorbell | give it a fixed IP |
+| 3D printer with [Moonraker](https://moonraker.readthedocs.io/en/latest/printer_objects/) | `http` | done, failed, power off once cold | allow the server in Moonraker's trusted clients, or send `X-Api-Key` |
+| Robot vacuum with [Valetudo](https://valetudo.cloud/pages/integrations/mqtt/) | `mqtt` | clean when away, home when a door opens | switch on MQTT in Valetudo |
+| mmWave presence sensor (ESPHome) | `mqtt` | light stays on while you sit still | add `mqtt:` to the ESPHome config |
+| Garage door with [ratgdo](https://paulwieland.github.io/ratgdo/01_features.html) | `mqtt` | open at night: say so | MQTT firmware |
+| Denon / Marantz receiver | [`tcp`](devices.md#tcp-and-udp) | cinema button | enable network control; one client at a time |
+| [Nanoleaf](https://support.nanoleaf.me/hc/en-us/articles/41105798500628-API-Quick-Start-Guide) | `webhook` `PUT` | doorbell light | hold the power button, then `POST /api/v1/new` for a token |
+| Balcony solar with [OpenDTU](https://www.opendtu.solar/firmware/mqtt_topics/) | `mqtt` | "good time for the dishwasher" | set the MQTT base topic |
+| Meter IR reader with [Tasmota SML](https://tasmota.github.io/docs/Smart-Meter-Interface/) | `mqtt` | live grid power on the bus | some meters need a PIN before they report power |
+| Boiler on eBUS with [ebusd](https://github.com/john30/ebusd/wiki/3.3.-MQTT-client) | `mqtt` | burner starting too often | `--mqttjson`; message names depend on the boiler |
+| [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) | `webhook`, `http` | pause blocking, warn when left off | `ADGUARD_BASIC` = base64 of `user:password` |
+| Soil sensor and irrigation valve | `mqtt`, KNX | water if dry and no rain | maximum on-time in the actuator |
+
+- **Garage doors:** tell, don't close. A rule can't see who stands under the door.
+- **Printers:** switching the socket off is no fire protection; keep the printer's own safety features and a smoke detector.
+- **Water:** a restart of knx-actions drops a waiting `delay`, so the valve needs its own time limit in the actuator.
+- go-e and other wallboxes: see [wallboxes](#recipes-wallboxes).

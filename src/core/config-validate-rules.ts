@@ -365,6 +365,14 @@ export function checkRules(v: ValidationContext): void {
       if (!(d !== null && d >= 1000 && d <= 60_000)) errs.push(`${where}: busload window must be a duration from 1s to 60s, like "10s"`);
       if (w.event !== undefined && w.event !== "start" && w.event !== "end") errs.push(`${where}: busload event must be start or end`);
     }
+    if (r.when?.type === "presses") {
+      const w = r.when;
+      if (!knx) errs.push(`${where}: ${needsKnx("presses trigger")}`);
+      if (typeof w.ga !== "string" || !GROUP_ADDR.test(w.ga)) errs.push(`${where}: presses trigger needs "ga", a group address like 1/2/3`);
+      if (w.interface && !names.has(w.interface)) errs.push(`${where}: unknown interface "${w.interface}"`);
+      const d = parseDuration(w.gap ?? "1s");
+      if (!(d !== null && d >= 200 && d <= 10_000)) errs.push(`${where}: presses gap must be a duration from 200ms to 10s, like "1s"`);
+    }
     if (r.when?.type === "sequence") {
       const w = r.when;
       if (!Array.isArray(w.steps) || w.steps.length < 2) errs.push(`${where}: sequence needs "steps", a list of at least two, like [{ ga: 1/1/1, value: true }, { ga: 8/1/1, value: true }]`);

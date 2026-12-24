@@ -21,7 +21,7 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [History](conditions.md#history-recorded-values): `history` records values over time (SQLite), `if.history` (average of the last 24 h, warmer than yesterday)
 - [Anomalies and leaks](conditions.md#anomalies-and-leaks): `anomaly` trigger and `if.anomaly` (learned usual value per hour: power draw much higher than usual), water running at night
 - [Energy counters and durations](triggers.md#energy-counters-and-durations): `increase` (every 100 Wh), `since`, `for` (below 5 W for 3 minutes), `rise`/`drop` (2 °C colder within 5 minutes)
-- [Watchdogs and sequences](triggers.md#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm)
+- [Watchdogs and sequences](triggers.md#watchdogs-and-sequences): `silent` (a device stopped sending), `sequence` (door, then motion: someone came in; double tap), `busload` (telegram storm), `presses` (a button as a number: egg timer)
 - [Delays and run mode](actions.md#delays-and-run-mode): `delay` action, staircase lights, `restart` vs. `parallel`
 - [Pause and resume rules](actions.md#pause-and-resume-rules): `rule` action, switch rules off and on while running (vacation, a button)
 - [Repeat](actions.md#repeat-blink): `repeat` action, flash a lamp for the doorbell or an alarm
@@ -95,6 +95,10 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [Sonos](recipes.md#recipes-sonos): volume, play and pause over the local network (announcements: the [`say` action](speech.md#speech-text-to-speech))
 - [Media players](recipes.md#recipes-media-players-plex-jellyfin-spotify): Plex, Jellyfin, Spotify Connect as triggers, [WLED audio reactive](recipes.md#lights-that-dance-to-the-music-wled-audio-reactive)
 - [Starlink](recipes.md#recipes-starlink): the dish through MQTT: LTE failover, obstruction, latency, dish or power cut
+- [DIY ideas](recipes.md#recipes-diy-ideas): bus countdown lamp, caller theme songs, plane spotter, laundry advisor for non-smart washers, egg timer
+- [LaMetric Time](recipes.md#recipes-lametric-time) and [Stream Deck](recipes.md#recipes-stream-deck): messages on a clock, keys that run rules
+- [Air quality meters](recipes.md#recipes-air-quality-meters): AirGradient, Awair, IKEA VINDSTYRKA
+- [More local devices](recipes.md#recipes-more-local-devices): AWTRIX, 3D printer, robot vacuum, garage door, balcony solar and more
 - [Air conditioning](recipes.md#recipes-air-conditioning): KNX/Modbus gateways, Tasmota IR dongle, compressor safety
 - [Floor heating](recipes.md#recipes-floor-heating): thermostats and heating actuator: away, window, summer lockout, frost, PV and cheap hours
 - [Voice assistants](recipes.md#recipes-voice-assistants-alexa-google-home-apple): Alexa, Google Home and Apple: lights as devices through Home Assistant (`entities`), Siri Shortcuts, fauxmo

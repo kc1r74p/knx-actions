@@ -158,7 +158,7 @@ export function actionChecker(v: ValidationContext, checkIf: ReturnType<typeof c
       if (!(typeof a.enabled === "boolean" || (typeof a.enabled === "string" && isPlaceholder(a.enabled))))
         errs.push(`${where}: rule action needs enabled: true or false (or a "{{placeholder}}")`);
     }
-    if (a.action === "delay" && !parseDuration(a.for)) errs.push(`${where}: delay needs "for", a duration like "5m" or "500ms"`);
+    if (a.action === "delay" && !parseDuration(a.for) && !/\{\{.+\}\}/.test(String(a.for))) errs.push(`${where}: delay needs "for", a duration like "5m" or "500ms"`);
     if (a.action === "modbus") {
       const err = (m: string) => errs.push(`${where}: ${m}`);
       if (a.sunspec === undefined) checkModbus(a as ModbusTarget, true, err);

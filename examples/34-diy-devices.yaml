@@ -1,0 +1,171 @@
+# More devices on your own network: AWTRIX pixel clock, 3D printer, robot vacuum, mmWave presence, garage door,
+# AV receiver, Nanoleaf, balcony solar, meter IR reader, boiler on eBUS, AdGuard Home, irrigation.
+#
+# Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
+# Check it: bun run check examples/34-diy-devices.yaml --allow-missing-env
+# Topics, field names and endpoints differ between firmware versions: look at what your device really sends
+# (mosquitto_sub -t '#' -v, curl) and adjust. More in docs/recipes.md "more local devices".
+
+timezone: Europe/Berlin
+location: { latitude: 52.52, longitude: 13.405 }
+
+knxInterfaces:
+  - { name: house, host: 192.168.1.10, port: 3671, protocol: TunnelUDP }
+
+mqtt: { url: "mqtt://192.168.1.5:1883" }
+
+weather: {}                                             # Open-Meteo, for the irrigation rule
+
+speech:
+  baseUrl: http://192.168.1.5:8080
+  engine: { url: "http://localhost:5000", voice: en_US-joe-medium }
+  speakers:
+    kitchen: { type: sonos, host: 192.168.1.60, volume: 35 }
+
+variables:
+  mode: { values: [home, away], default: home }
+
+groupAddresses:
+  1/5/1:  { name: Back door,            dpt: "1.019" }
+  1/6/1:  { name: Study light,          dpt: "1.001" }
+  1/7/1:  { name: Cinema button,        dpt: "1.001" }
+  1/7/2:  { name: Ad blocker pause button, dpt: "1.001" }
+  1/3/1:  { name: Doorbell,             dpt: "1.001" }
+  4/6/1:  { name: Living room CO2,      dpt: "9.008" }
+  4/8/1:  { name: 3D printer socket,    dpt: "1.001" }
+  5/2/1:  { name: Grid power,           dpt: "14.056" }
+  6/1/1:  { name: Soil moisture,        dpt: "9.007" }
+  6/1/2:  { name: Irrigation valve,     dpt: "1.001" }
+
+vars:
+  vacuum: &vacuum valetudo/robot/BasicControlCapability/operation/set
+
+rules:
+
+  # --- AWTRIX 3 (Ulanzi pixel clock) -----------------------------------------------------------------
+  - name: CO2 as a page on the pixel clock
+    when: { type: telegram, ga: 4/6/1, event: [write, response] }
+    then:
+      - { action: webhook, url: "http://192.168.1.90/api/custom?name=co2", body: { text: "{{value}} ppm" } }
+
+  - name: Doorbell on the pixel clock
+    when: { type: telegram, ga: 1/3/1, value: true }
+    then:
+      - { action: webhook, url: "http://192.168.1.90/api/notify", body: { text: "DOOR", rtttl: "d:d=4,o=5,b=140:e,c" } }
+
+  # --- 3D printer (Klipper with Moonraker) -----------------------------------------------------------
+  - name: Print done
+    when: { type: http, url: "http://192.168.1.91:7125/printer/objects/query?print_stats", path: result.status.print_stats.state, every: 30s, value: complete }
+    then:
+      - { action: say, speaker: kitchen, text: "The print is done" }
+
+  - name: Print failed
+    when: { type: http, url: "http://192.168.1.91:7125/printer/objects/query?print_stats", path: result.status.print_stats.state, every: 30s, value: error }
+    then:
+      - { action: say, speaker: kitchen, text: "The 3D printer has an error" }
+
+  - name: Printer cooled down after a finished print - power off
+    when: { type: http, url: "http://192.168.1.91:7125/printer/objects/query?extruder", path: result.status.extruder.temperature, every: 1m, below: 50, for: 5m }
+    if: { fired: { rule: Print done, within: 2h } }
+    then:
+      - { action: write, ga: 4/8/1, value: false }
+
+  # --- Robot vacuum (Valetudo) -----------------------------------------------------------------------
+  - name: Everyone left - clean
+    when: { type: variable, name: mode, value: away }
+    if: { days: [mon, wed, fri], between: ["09:00", "16:00"] }
+    then:
+      - { action: mqtt, topic: *vacuum, payload: START }
+
+  - name: Back door opens while cleaning - robot home
+    when: { type: telegram, ga: 1/5/1, value: true }
+    then:
+      - { action: mqtt, topic: *vacuum, payload: HOME }
+
+  # --- mmWave presence sensor (ESPHome over MQTT): light stays on while you sit still -----------------
+  - name: Study occupied - light on
+    when: { type: mqtt, topic: study-presence/binary_sensor/occupancy/state, value: "ON" }
+    then:
+      - { action: write, ga: 1/6/1, value: true }
+
+  - name: Study empty for 2 minutes - light off
+    when: { type: mqtt, topic: study-presence/binary_sensor/occupancy/state, value: "OFF", for: 2m }
+    then:
+      - { action: write, ga: 1/6/1, value: false }
+
+  # --- Garage door (ratgdo MQTT firmware): tell, never close by itself --------------------------------
+  - name: Garage open at night
+    when: { type: mqtt, topic: ratgdo/garage/status/door, value: open, for: 10m }
+    if: { between: ["22:00", "06:00"] }
+    then:
+      - { action: say, speaker: kitchen, text: "The garage door is still open" }
+
+  # --- AV receiver (Denon / Marantz telnet) -----------------------------------------------------------
+  - name: Cinema button - receiver on, Blu-ray, volume
+    when: { type: telegram, ga: 1/7/1, value: true }
+    then:
+      - { action: tcp, host: "192.168.1.40:23", send: "PWON\r" }
+      - { action: delay, for: 2s }                      # it needs a moment after power on
+      - { action: tcp, host: "192.168.1.40:23", send: "SIBD\r" }
+      - { action: tcp, host: "192.168.1.40:23", send: "MV40\r" }
+
+  # --- Nanoleaf -----------------------------------------------------------------------------------------
+  - name: Doorbell lights the Nanoleaf
+    when: { type: telegram, ga: 1/3/1, value: true }
+    then:
+      - action: webhook
+        method: PUT
+        url: "http://192.168.1.92:16021/api/v1/${NANOLEAF_TOKEN}/state"
+        body: { on: { value: true }, brightness: { value: 100 } }
+
+  # --- Balcony solar (OpenDTU) --------------------------------------------------------------------------
+  - name: Sun is plenty - dishwasher hint
+    when: { type: mqtt, topic: solar/ac/power, above: 500, for: 15m }
+    if: { between: ["10:00", "15:00"] }
+    cooldown: 20h
+    then:
+      - { action: say, speaker: kitchen, text: "Good time for the dishwasher: {{value}} watts from the balcony" }
+
+  # --- Meter IR reader (Tasmota SML): live grid power on the bus -----------------------------------------
+  - name: Grid power to KNX
+    when: { type: mqtt, topic: tele/meter/SENSOR, path: SML.Power_curr }   # key names come from your meter script
+    then:
+      - { action: write, ga: 5/2/1, value: "{{value.SML.Power_curr}}" }
+
+  # --- Boiler on eBUS (ebusd with --mqttjson): short cycling -----------------------------------------------
+  - name: Burner starts too often
+    when: { type: mqtt, topic: ebusd/bai/HcStarts, path: "0.value", rise: 6, within: 1h }
+    cooldown: 12h
+    then:
+      - { action: say, speaker: kitchen, text: "The boiler started more than five times within an hour" }
+
+  # --- AdGuard Home ---------------------------------------------------------------------------------------
+  - name: Button - pause ad blocking for 10 minutes
+    when: { type: telegram, ga: 1/7/2, value: true }
+    then:
+      - action: webhook
+        url: http://192.168.1.2/control/protection
+        headers: { Authorization: "Basic ${ADGUARD_BASIC}" }
+        body: { enabled: false, duration: 600000 }      # milliseconds
+
+  - name: Ad blocking off for half an hour
+    when: { type: http, url: "http://192.168.1.2/control/status", headers: { Authorization: "Basic ${ADGUARD_BASIC}" }, path: protection_enabled, every: 5m, value: false, for: 30m }
+    then:
+      - { action: say, speaker: kitchen, text: "Ad blocking is still off" }
+
+  # --- Irrigation: water in the morning if the soil is dry and no rain is coming --------------------------
+  - name: Soil moisture to the bus
+    when: { type: mqtt, topic: zigbee2mqtt/bed, path: soil_moisture }
+    then:
+      - { action: write, ga: 6/1/1, value: "{{value.soil_moisture}}" }
+
+  - name: Water the bed
+    when: { type: schedule, at: "06:00" }
+    if:
+      state: [{ ga: 6/1/1, below: 30 }]
+      weather: [{ field: today.rain, below: 2 }]
+      months: [apr..sep]
+    then:
+      - { action: write, ga: 6/1/2, value: true }        # also set a maximum on-time in the actuator
+      - { action: delay, for: 10m }
+      - { action: write, ga: 6/1/2, value: false }
