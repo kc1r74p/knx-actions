@@ -1701,10 +1701,10 @@ export const DEFS: Record<string, KeyNode> = {
    "price": {
     "ref": "PriceTrigger"
    },
-   "weather": {
+   "space": {
     "ref": "WeatherTrigger"
    },
-   "space": {
+   "weather": {
     "ref": "WeatherTrigger"
    },
    "reachable": {

@@ -2,113 +2,138 @@
 // src/core/config-types.ts, with the TypeScript compiler (dev dependency, never loaded at runtime).
 // Run `bun run config-keys` after changing a config type; config-keys.test.ts fails when it is stale.
 
-import ts from "typescript";
+import { API, IndexKind, SignatureKind, TypeFlags, type Type, type TypeReference } from "typescript/sync";
+import type { InterfaceDeclaration, Node } from "typescript/ast";
+import { isInterfaceDeclaration, isTypeAliasDeclaration, isUnionTypeNode } from "typescript/ast/is";
 import type { KeyNode } from "../src/core/config-keys.ts";
 
 const ROOT = `${import.meta.dir}/..`;
 export const OUT = `${ROOT}/src/core/config-keys.ts`;
 
 export function buildSchema(): { root: KeyNode; defs: Record<string, KeyNode> } {
-  const file = `${ROOT}/src/core/config-types.ts`.replaceAll("\\", "/");
-  const program = ts.createProgram([file], { strict: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, allowImportingTsExtensions: true, noEmit: true });
-  const checker = program.getTypeChecker();
-  const src = program.getSourceFile(file)!;
-  const configDecl = src.statements.find((s): s is ts.InterfaceDeclaration => ts.isInterfaceDeclaration(s) && s.name.text === "Config")!;
-  const defs: Record<string, KeyNode> = {};
-  const named = new Map<ts.Type, string>(); // interface -> def name (also stops recursion)
+  const api = new API(); // the compiler runs as a child process
+  try {
+    return readSchema(api);
+  } finally {
+    api.close();
+  }
+}
 
-  const isObject = (t: ts.Type) => !!(t.flags & ts.TypeFlags.Object) || !!(t.flags & ts.TypeFlags.Intersection);
+function readSchema(api: API): { root: KeyNode; defs: Record<string, KeyNode> } {
+  const file = `${ROOT}/src/core/config-types.ts`.replaceAll("\\", "/");
+  // the project of tsconfig.json that holds the file: its checker reads the types with the repo's strict settings
+  const project = api.createSnapshot({ openFiles: [file] }).getDefaultProjectForFile(file)!;
+  const { program, checker } = project;
+  const src = program.getSourceFile(file)!;
+  const configDecl = src.statements.find((s): s is InterfaceDeclaration => isInterfaceDeclaration(s) && s.name.text === "Config")!;
+  const defs: Record<string, KeyNode> = {};
+  const named = new Map<number, string>(); // type id -> def name (also stops recursion)
+  const members = (t: Type) => (t.isUnionType() ? t.getTypes() : [t]);
+
+  const isObject = (t: Type) => !!(t.flags & TypeFlags.Object) || !!(t.flags & TypeFlags.Intersection);
   /** String literal values of a type ("a" or "a" | "b"); empty if it is not only string literals. */
-  const literals = (t: ts.Type): string[] => {
-    const parts = t.isUnion() ? t.types : [t];
-    return parts.every((p) => p.isStringLiteral()) ? parts.map((p) => (p as ts.StringLiteralType).value) : [];
+  const literals = (t: Type): string[] => {
+    const parts = members(t);
+    return parts.every((p) => p.isStringLiteralType()) ? parts.map((p) => (p as Type & { value: string }).value) : [];
   };
-  const tagValues = (m: ts.Type, name: string) => {
+  const tagValues = (m: Type, name: string) => {
     const p = checker.getPropertyOfType(m, name);
-    return p ? literals(checker.getNonNullableType(checker.getTypeOfSymbol(p))) : [];
+    return p ? literals(checker.getNonNullableType(checker.getTypeOfSymbol(p)!)) : [];
   };
 
   /** The property every member has with its own string literal(s) (type, action), if any. */
-  function discriminant(members: ts.Type[]): string | undefined {
-    if (members.length < 2) return;
-    return checker.getPropertiesOfType(members[0]!).map((p) => p.name).find((name) => {
-      const values = members.map((m) => tagValues(m, name));
+  function discriminant(types: readonly Type[]): string | undefined {
+    if (types.length < 2) return;
+    return checker.getPropertiesOfType(types[0]!).map((p) => p.name).find((name) => {
+      const values = types.map((m) => tagValues(m, name));
       const all = values.flat();
       return values.every((v) => v.length) && new Set(all).size === all.length;
     });
   }
 
-  function objectNode(t: ts.Type): KeyNode {
+  /**
+   * The tag values in the order the named union is written (`Action = | write | read | ...`): the compiler orders union
+   * members its own way, and error messages list the values ("one of: ...").
+   */
+  function written(t: Type, tag: string): string[] {
+    const decl = t.getAliasSymbol()?.declarations[0]?.resolve() as Node | undefined;
+    if (!decl || !isTypeAliasDeclaration(decl) || !isUnionTypeNode(decl.type)) return [];
+    return decl.type.types.flatMap((n) => members(checker.getTypeAtLocation(n)!).flatMap((m) => tagValues(m, tag)));
+  }
+
+  function objectNode(t: Type): KeyNode {
     const props = checker.getPropertiesOfType(t);
-    const index = checker.getIndexInfoOfType(t, ts.IndexKind.String);
-    if (!props.length) return index ? { values: node(index.type) } : null;
+    const index = checker.getIndexInfoOfType(t, IndexKind.String);
+    if (!props.length) return index ? { values: node(index.valueType) } : null;
     const keys: Record<string, KeyNode> = {};
-    for (const p of props) keys[p.name] = node(checker.getNonNullableType(checker.getTypeOfSymbol(p)));
+    for (const p of props) keys[p.name] = node(checker.getNonNullableType(checker.getTypeOfSymbol(p)!));
     return { keys };
   }
 
-  const visiting = new Set<ts.Type>();
-  const hasObject = (t: ts.Type) => (t.isUnion() ? t.types.some(isObject) : isObject(t));
+  const visiting = new Set<number>();
+  const hasObject = (t: Type) => members(t).some(isObject);
   /** Interfaces and named unions (Action, Trigger) become DEFS entries: shorter output, and recursion stops. */
-  function defName(t: ts.Type) {
-    const sym = t.aliasSymbol ?? (t.isUnion() ? undefined : t.getSymbol());
+  function defName(t: Type) {
+    const sym = t.getAliasSymbol() ?? (t.isUnionType() ? undefined : t.getSymbol());
     if (!sym || sym.name.startsWith("__") || ["Record", "Omit", "Pick", "Partial", "Array"].includes(sym.name)) return;
     return hasObject(t) ? sym.name : undefined;
   }
 
-  function object(t: ts.Type): KeyNode {
-    if (checker.getSignaturesOfType(t, ts.SignatureKind.Call).length) return null;
+  function object(t: Type): KeyNode {
+    if (checker.getSignaturesOfType(t, SignatureKind.Call).length) return null;
     return objectNode(t);
   }
 
-  function node(t: ts.Type): KeyNode {
-    if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return null;
+  function node(t: Type): KeyNode {
+    if (t.flags & (TypeFlags.Any | TypeFlags.Unknown)) return null;
     const name = defName(t);
     if (name) {
-      let def = named.get(t);
+      let def = named.get(t.id);
       if (!def) {
         def = defs[name] === undefined ? name : `${name}_${Object.keys(defs).length}`;
-        named.set(t, def);
+        named.set(t.id, def);
         defs[def] = null; // placeholder while recursing
         defs[def] = build(t);
       }
       return { ref: def };
     }
     if (checker.isArrayType(t)) return build(t); // its element type stops recursion
-    if (visiting.has(t)) return null; // anonymous object inside itself
-    visiting.add(t);
+    if (visiting.has(t.id)) return null; // anonymous object inside itself
+    visiting.add(t.id);
     try {
       return build(t);
     } finally {
-      visiting.delete(t);
+      visiting.delete(t.id);
     }
   }
 
-  function build(t: ts.Type): KeyNode {
+  function build(t: Type): KeyNode {
     if (checker.isArrayType(t) || checker.isTupleType(t)) {
-      const el = checker.getTypeArguments(t as ts.TypeReference);
+      const el = checker.getTypeArguments(t as TypeReference);
       return { items: el.length === 1 ? node(el[0]!) : null }; // tuples: not checked
     }
-    if (t.isUnion() && !(t.flags & ts.TypeFlags.Boolean)) {
-      const parts = t.types.filter((m) => !(m.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)));
-      if (parts.some((m) => m.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))) return null;
+    if (t.isUnionType() && !(t.flags & TypeFlags.Boolean)) {
+      const parts = t.getTypes().filter((m) => !(m.flags & (TypeFlags.Undefined | TypeFlags.Null)));
+      if (parts.some((m) => m.flags & (TypeFlags.Any | TypeFlags.Unknown))) return null;
       const objects = parts.filter((m) => isObject(m) && !checker.isArrayType(m) && !checker.isTupleType(m));
       const arrays = parts.filter((m) => checker.isArrayType(m) || checker.isTupleType(m));
       const out: Exclude<KeyNode, null> = {};
       if (arrays.length === 1) Object.assign(out, node(arrays[0]!));
       else if (arrays.length > 1) out.items = null;
       // a free-form mapping among the members (Record<string, ...>): any field goes
-      if (objects.some((m) => !checker.getPropertiesOfType(m).length && checker.getIndexInfoOfType(m, ts.IndexKind.String))) return null;
+      if (objects.some((m) => !checker.getPropertiesOfType(m).length && checker.getIndexInfoOfType(m, IndexKind.String))) return null;
       const tag = discriminant(objects);
       if (tag) {
         out.tag = tag;
+        const order = written(t, tag);
+        const all = objects.flatMap((m) => tagValues(m, tag).map((v) => [v, m] as const));
         out.variants = {};
-        for (const m of objects) for (const v of tagValues(m, tag)) out.variants[v] = node(m);
+        for (const [v, m] of all.sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))) out.variants[v] = node(m);
       } else if (objects.length === 1) Object.assign(out, node(objects[0]!));
       else if (objects.length > 1) {
         // no tag: any member's field is allowed
         const keys: Record<string, KeyNode> = {};
-        for (const m of objects) for (const p of checker.getPropertiesOfType(m)) keys[p.name] ??= node(checker.getNonNullableType(checker.getTypeOfSymbol(p)));
+        for (const m of objects) for (const p of checker.getPropertiesOfType(m)) keys[p.name] ??= node(checker.getNonNullableType(checker.getTypeOfSymbol(p)!));
         out.keys = keys;
       }
       return Object.keys(out).length ? out : null;
