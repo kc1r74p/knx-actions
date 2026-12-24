@@ -62,27 +62,27 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 
 - [MQTT](integrations.md#mqtt): triggers, actions, mirroring the bus to a broker
 - [Home Assistant](integrations.md#home-assistant): working together over MQTT and webhooks
-- [Webhooks](integrations.md#webhooks) and [polling HTTP APIs](integrations.md#polling-http-apis): call any endpoint, trigger on any JSON value
-- [Incoming webhooks](integrations.md#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
-- [Push messages and acknowledgment](integrations.md#push-messages-and-acknowledgment): `notify` to ntfy, Pushover, Telegram, Gotify;
+- [Webhooks](notifications.md#webhooks) and [polling HTTP APIs](devices.md#polling-http-apis): call any endpoint, trigger on any JSON value
+- [Incoming webhooks](notifications.md#incoming-webhooks): `POST /hooks/<name>` starts rules (shortcuts, IFTTT, scripts)
+- [Push messages and acknowledgment](notifications.md#push-messages-and-acknowledgment): `notify` to ntfy, Pushover, Telegram, Gotify;
   escalate when nobody acknowledges; quiet hours hold messages until morning
-- [Camera snapshots](integrations.md#camera-snapshots): `attach` a camera picture (Frigate, an IP camera) to a push or an email
-- [Speech](integrations.md#speech-text-to-speech): `say` and `sound` on Sonos and any [UPnP/DLNA renderer](integrations.md#the-speakers), local Piper voices
-- [SNMP](integrations.md#snmp): printers, switches, NAS and UPS cards as triggers, with [how to find the OID](integrations.md#finding-the-oid)
-- [Smart meter P1](integrations.md#smart-meter-p1-dsmr): power now, meter readings, voltage and gas from a DSMR meter's P1 reader
+- [Camera snapshots](notifications.md#camera-snapshots): `attach` a camera picture (Frigate, an IP camera) to a push or an email
+- [Speech](speech.md#speech-text-to-speech): `say` and `sound` on Sonos and any [UPnP/DLNA renderer](speech.md#the-speakers), local Piper voices
+- [SNMP](devices.md#snmp): printers, switches, NAS and UPS cards as triggers, with [how to find the OID](devices.md#finding-the-oid)
+- [Smart meter P1](energy-devices.md#smart-meter-p1-dsmr): power now, meter readings, voltage and gas from a DSMR meter's P1 reader
 - [New devices on the network](monitors.md#new-devices-on-the-network): a stranger on the Wi-Fi, from the routers presence already polls
 - [Backup](operations.md#backup): an encrypted daily backup of config and state to S3, SFTP, WebDAV, ... with a sidecar
-- [ONVIF events](integrations.md#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
+- [ONVIF events](devices.md#onvif-events): motion, person, vehicle, doorbell from IP cameras, NVRs and door intercoms;
   [door intercoms and cameras](recipes.md#recipes-door-intercoms-and-cameras) (Reolink, Akuvox, ...)
-- [OCPP wallboxes](integrations.md#ocpp-wallboxes): wallboxes connect to knx-actions (OCPP 1.6J): plug, status, sessions, meter values; start, stop, current limit
-- [Email](integrations.md#email-smtp-imap): send mail (SMTP), start rules on incoming mail (IMAP IDLE): parcel notices, alarm systems, invoices
-- [Phone calls](integrations.md#phone-calls-fritzbox-call-monitor): incoming, outgoing, answered and missed calls from the FRITZ!Box call monitor
-- [Modbus TCP](integrations.md#modbus-tcp): heat pumps, PV inverters, wallboxes, meters; [SunSpec](integrations.md#sunspec-pv-inverters-and-meters) points by name
-- [WLED](integrations.md#wled): LED controllers via their JSON API
-- [Philips Hue](integrations.md#philips-hue): lights, rooms, zones and scenes via the local bridge
-- [Wake-on-LAN](integrations.md#wake-on-lan): wake PCs, NAS and media players
-- [TCP and UDP](integrations.md#tcp-and-udp): bytes to receivers, projectors, Art-Net nodes, relay boards and serial gateways
-- [DALI](integrations.md#dali): DALI lighting behind a KNX-DALI gateway
+- [OCPP wallboxes](energy-devices.md#ocpp-wallboxes): wallboxes connect to knx-actions (OCPP 1.6J): plug, status, sessions, meter values; start, stop, current limit
+- [Email](notifications.md#email-smtp-imap): send mail (SMTP), start rules on incoming mail (IMAP IDLE): parcel notices, alarm systems, invoices
+- [Phone calls](notifications.md#phone-calls-fritzbox-call-monitor): incoming, outgoing, answered and missed calls from the FRITZ!Box call monitor
+- [Modbus TCP](energy-devices.md#modbus-tcp): heat pumps, PV inverters, wallboxes, meters; [SunSpec](energy-devices.md#sunspec-pv-inverters-and-meters) points by name
+- [WLED](devices.md#wled): LED controllers via their JSON API
+- [Philips Hue](devices.md#philips-hue): lights, rooms, zones and scenes via the local bridge
+- [Wake-on-LAN](devices.md#wake-on-lan): wake PCs, NAS and media players
+- [TCP and UDP](devices.md#tcp-and-udp): bytes to receivers, projectors, Art-Net nodes, relay boards and serial gateways
+- [DALI](devices.md#dali): DALI lighting behind a KNX-DALI gateway
 
 **Recipes** (no extra integration needed)
 
@@ -91,8 +91,8 @@ Everything knx-actions can do, with links to the details. The idea and the core:
 - [PV inverters and batteries over Modbus](recipes.md#recipes-pv-inverters-and-batteries-over-modbus-victron-huawei): Victron GX and Huawei SUN2000 register tables
 - [Shelly, Zigbee2MQTT, Tasmota](recipes.md#recipes-shelly-zigbee2mqtt-tasmota), plus Shelly Gen1 and ESPHome
 - [Weather stations](recipes.md#recipes-weather-stations-ecowitt): an Ecowitt gateway posting to a webhook
-- [Push and chat messages](recipes.md#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp, Apprise (ntfy, Pushover, Telegram, Gotify also via [notify](integrations.md#push-messages-and-acknowledgment))
-- [Sonos](recipes.md#recipes-sonos): volume, play and pause over the local network (announcements: the [`say` action](integrations.md#speech-text-to-speech))
+- [Push and chat messages](recipes.md#recipes-push-and-chat-messages): ntfy, Pushover, Telegram, Slack, Teams, Discord, Signal, WhatsApp, Apprise (ntfy, Pushover, Telegram, Gotify also via [notify](notifications.md#push-messages-and-acknowledgment))
+- [Sonos](recipes.md#recipes-sonos): volume, play and pause over the local network (announcements: the [`say` action](speech.md#speech-text-to-speech))
 - [Media players](recipes.md#recipes-media-players-plex-jellyfin-spotify): Plex, Jellyfin, Spotify Connect as triggers, [WLED audio reactive](recipes.md#lights-that-dance-to-the-music-wled-audio-reactive)
 - [Starlink](recipes.md#recipes-starlink): the dish through MQTT: LTE failover, obstruction, latency, dish or power cut
 - [Air conditioning](recipes.md#recipes-air-conditioning): KNX/Modbus gateways, Tasmota IR dongle, compressor safety

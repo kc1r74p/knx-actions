@@ -78,8 +78,28 @@ export interface Runtime {
   baselines: Baselines;
   appliances?: Appliances;
   speech?: Speech;
+  /** Every running part of this build (kept or new): shutdown and /status walk this list, so a new feed can't be forgotten. */
+  parts: RuntimePart[];
   /** Parts created by this build (not reused from the previous one): start them once the runtime is current. */
   fresh: { start(): void }[];
+}
+
+export interface RuntimePart {
+  /** Its field in /status; none = not shown there. */
+  key?: string;
+  stop(): void;
+  status?: () => unknown;
+}
+
+/** Stop everything a runtime started (shutdown). */
+export function stopRuntime(rt: Runtime) {
+  for (const p of rt.parts) p.stop();
+  rt.engine.stop();
+}
+
+/** The /status fields of the running parts, by their key. */
+export function partStatus(rt: Runtime): Record<string, unknown> {
+  return Object.fromEntries(rt.parts.flatMap((p) => (p.key && p.status ? [[p.key, p.status()]] : [])));
 }
 
 export interface Shared {
@@ -193,10 +213,12 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   const { hub, mqtt } = shared;
   const same = (...keys: (keyof Config)[]) => !!prev && keys.every((k) => j(prev.config[k]) === j(cfg[k]));
   const fresh: { start(): void }[] = [];
-  const keepOrMake = <T extends { stop(): void; start(): void }>(old: T | undefined, want: boolean, keep: boolean, make: () => T) => {
+  const parts: RuntimePart[] = [];
+  const keepOrMake = <T extends { stop(): void; start(): void; status(): unknown }>(key: string, old: T | undefined, want: boolean, keep: boolean, make: () => T) => {
     const next = want ? (keep && old ? old : make()) : undefined;
     if (old && old !== next) old.stop();
     if (next && next !== old) fresh.push(next);
+    if (next) parts.push({ key, stop: () => next.stop(), status: () => next.status() });
     return next;
   };
 
@@ -206,75 +228,75 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
     void shared.current().onSource(kind, name, values);
   };
 
-  const presence = keepOrMake(prev?.presence, !!cfg.presence, same("presence"), () => new Presence(cfg.presence!));
+  const presence = keepOrMake("presence", prev?.presence, !!cfg.presence, same("presence"), () => new Presence(cfg.presence!));
   if (presence) presence.onNewDevice = (d) => void shared.current().onNetwork({ kind: "network", event: "new", ...d });
   // OwnTracks feeds presence: a new presence (config changed) or another home location means a new one
-  const owntracks = keepOrMake(prev?.owntracks, !!cfg.presence?.owntracks, presence === prev?.presence && same("location"), () =>
+  const owntracks = keepOrMake("owntracks", prev?.owntracks, !!cfg.presence?.owntracks, presence === prev?.presence && same("location"), () =>
     new OwnTracks(cfg.presence!.owntracks!, cfg.location, presence, (ev) => void shared.current().onZone(ev)),
   );
-  const grid = keepOrMake(prev?.grid, !!cfg.grid, same("grid"), () =>
+  const grid = keepOrMake("grid", prev?.grid, !!cfg.grid, same("grid"), () =>
     new GridMonitor(cfg.grid!, (ev) => void shared.current().onGrid(ev), {
       state: (iface, ga) => hub.stateAt(iface ?? hub.defaultInterface, ga),
       read: (iface, ga) => hub.read(iface, ga),
     }),
   );
-  const prices = keepOrMake(prev?.prices, !!cfg.prices, same("prices"), () => new PriceFeed(cfg.prices!));
-  const weather = keepOrMake(prev?.weather, !!cfg.weather, same("weather", "location"), () =>
+  const prices = keepOrMake("prices", prev?.prices, !!cfg.prices, same("prices"), () => new PriceFeed(cfg.prices!));
+  const weather = keepOrMake("weather", prev?.weather, !!cfg.weather, same("weather", "location"), () =>
     new WeatherFeed(cfg.weather!, cfg.location!, (values) => {
       shared.history?.onValues("weather", values);
       void shared.current().onWeather(values);
     }),
   );
 
-  const monitors = keepOrMake(prev?.monitors, !!cfg.monitors, same("monitors"), () =>
+  const monitors = keepOrMake("monitors", prev?.monitors, !!cfg.monitors, same("monitors"), () =>
     new Monitors(cfg.monitors!, (ev) => void shared.current().onMonitor(ev)),
   );
 
-  const aircraft = keepOrMake(prev?.aircraft, !!cfg.aircraft, same("aircraft", "location"), () =>
+  const aircraft = keepOrMake("aircraft", prev?.aircraft, !!cfg.aircraft, same("aircraft", "location"), () =>
     new AircraftFeed(cfg.aircraft!, cfg.location, (list) => void shared.current().onAircraft(list)),
   );
 
-  const renewables = keepOrMake(prev?.renewables, !!cfg.renewables, same("renewables"), () => new RenewableFeed(cfg.renewables!));
-  const space = keepOrMake(prev?.space, !!cfg.space, same("space", "location"), () =>
+  const renewables = keepOrMake("renewables", prev?.renewables, !!cfg.renewables, same("renewables"), () => new RenewableFeed(cfg.renewables!));
+  const space = keepOrMake("space", prev?.space, !!cfg.space, same("space", "location"), () =>
     new SpaceFeed(cfg.space!, cfg.location!, (values) => {
       shared.history?.onValues("space", values);
       void shared.current().onSpace(values);
     }),
   );
-  const earthquakes = keepOrMake(prev?.earthquakes, !!cfg.earthquakes, same("earthquakes", "location"), () =>
+  const earthquakes = keepOrMake("earthquakes", prev?.earthquakes, !!cfg.earthquakes, same("earthquakes", "location"), () =>
     new QuakeFeed(cfg.earthquakes!, cfg.location!, (list) => void shared.current().onQuakes(list)),
   );
-  const warnings = keepOrMake(prev?.warnings, !!cfg.warnings, same("warnings", "location"), () =>
+  const warnings = keepOrMake("warnings", prev?.warnings, !!cfg.warnings, same("warnings", "location"), () =>
     new WarningFeed(cfg.warnings!, cfg.location, (list) => void shared.current().onWarnings(list)),
   );
 
-  const calendars = keepOrMake(prev?.calendars, !!cfg.calendars, same("calendars"), () => new CalendarFeed(cfg.calendars!));
-  const holidays = keepOrMake(prev?.holidays, !!cfg.holidays, same("holidays"), () => new HolidayFeed(cfg.holidays!));
+  const calendars = keepOrMake("calendars", prev?.calendars, !!cfg.calendars, same("calendars"), () => new CalendarFeed(cfg.calendars!));
+  const holidays = keepOrMake("holidays", prev?.holidays, !!cfg.holidays, same("holidays"), () => new HolidayFeed(cfg.holidays!));
 
-  const ups = keepOrMake(prev?.ups, !!cfg.ups, same("ups"), () => new UpsMonitor(cfg.ups!, (name, values) => source("ups", name, values)));
+  const ups = keepOrMake("ups", prev?.ups, !!cfg.ups, same("ups"), () => new UpsMonitor(cfg.ups!, (name, values) => source("ups", name, values)));
 
-  const water = keepOrMake(prev?.water, !!cfg.water, same("water"), () => new WaterFeed(cfg.water!, (gauge, values) => source("water", gauge, values)));
+  const water = keepOrMake("water", prev?.water, !!cfg.water, same("water"), () => new WaterFeed(cfg.water!, (gauge, values) => source("water", gauge, values)));
 
-  const stocks = keepOrMake(prev?.stocks, !!cfg.stocks, same("stocks"), () => new StockFeed(cfg.stocks!, (name, values) => source("stock", name, values)));
+  const stocks = keepOrMake("stocks", prev?.stocks, !!cfg.stocks, same("stocks"), () => new StockFeed(cfg.stocks!, (name, values) => source("stock", name, values)));
 
-  const rss = keepOrMake(prev?.rss, !!cfg.rss, same("rss"), () => new RssFeed(cfg.rss!, (feed, items) => void shared.current().onRss(feed, items)));
+  const rss = keepOrMake("rss", prev?.rss, !!cfg.rss, same("rss"), () => new RssFeed(cfg.rss!, (feed, items) => void shared.current().onRss(feed, items)));
 
-  const departures = keepOrMake(prev?.departures, !!cfg.departures, same("departures"), () =>
+  const departures = keepOrMake("departures", prev?.departures, !!cfg.departures, same("departures"), () =>
     new DepartureFeed(cfg.departures!, (watch, values) => void shared.current().onSource("departure", watch, values)),
   );
 
-  const onvif = keepOrMake(prev?.onvif, !!cfg.onvif, same("onvif"), () => new OnvifFeed(cfg.onvif!, (ev) => void shared.current().onOnvif(ev)));
+  const onvif = keepOrMake("onvif", prev?.onvif, !!cfg.onvif, same("onvif"), () => new OnvifFeed(cfg.onvif!, (ev) => void shared.current().onOnvif(ev)));
 
   // one connection per watched account + mailbox: kept while accounts and watched mailboxes stay the same
   const mailFeed = cfg.mail ? new MailFeed(cfg.mail, cfg.rules, (m) => shared.current().onMail(m)) : undefined;
-  const mail = keepOrMake(prev?.mail, !!mailFeed?.watches.length, prev?.mail?.key === mailFeed?.key, () => mailFeed!);
-  const callMonitor = keepOrMake(prev?.callMonitor, !!cfg.callMonitor, same("callMonitor"), () => new CallMonitor(cfg.callMonitor!, (ev) => void shared.current().onCall(ev)));
+  const mail = keepOrMake("mail", prev?.mail, !!mailFeed?.watches.length, prev?.mail?.key === mailFeed?.key, () => mailFeed!);
+  const callMonitor = keepOrMake("calls", prev?.callMonitor, !!cfg.callMonitor, same("callMonitor"), () => new CallMonitor(cfg.callMonitor!, (ev) => void shared.current().onCall(ev)));
 
-  const powerLimit = keepOrMake(prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
+  const powerLimit = keepOrMake("powerLimit", prev?.powerLimit, !!cfg.powerLimit, same("powerLimit"), () => new PowerLimit(cfg.powerLimit!, (ev) => void shared.current().onLimit(ev)));
 
   const baselines = prev?.baselines ?? new Baselines(parseDuration);
   // appliances: a changed config builds a new set, but unchanged appliances keep their state (a run, a done waiting)
-  const appliances = keepOrMake(prev?.appliances, !!cfg.appliances, same("appliances", "groupAddresses"), () => {
+  const appliances = keepOrMake("appliances", prev?.appliances, !!cfg.appliances, same("appliances", "groupAddresses"), () => {
     const a = new Appliances(cfg.appliances!, (ev) => void shared.current().onAppliance(ev), undefined, (ga) => cfg.groupAddresses?.[ga]?.dpt);
     if (prev?.appliances) a.carryOver(prev.appliances);
     return a;
@@ -382,8 +404,9 @@ export function buildRuntime(cfg: Config, shared: Shared, prev?: Runtime): Runti
   const pollFn = (t: PollTrigger) => (t.type === "derived" ? Promise.resolve({ derived: t.derived, value: derivedValues.value(t.derived) }) : poll(t));
   const pollers = new Pollers(cfg.rules, (r, ev) => void engine.onPoll(r, ev), pollFn, (r, v) => shared.history?.onPoll(r.name, v));
   fresh.push(pollers);
+  parts.push({ stop: () => pollers.stop() });
   // a kept weather feed has values already: new weather rules get their baseline now, not in 15 minutes
   if (weather && !fresh.includes(weather) && Object.keys(weather.values).length)
     fresh.push({ start: () => void engine.onWeather(weather.values) });
-  return { config: cfg, derived: cfg.derived ? derivedValues : undefined, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, speech, baselines, fresh };
+  return { config: cfg, derived: cfg.derived ? derivedValues : undefined, ctx, engine, pollers, presence, owntracks, grid, prices, weather, monitors, aircraft, renewables, space, earthquakes, warnings, calendars, holidays, ups, water, stocks, rss, departures, onvif, callMonitor, powerLimit, appliances, speech, baselines, parts, fresh };
 }

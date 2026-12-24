@@ -1,5 +1,5 @@
 #!/bin/sh
-# Download the voice once (kept in /data), then serve it. PIPER_VOICE: see docs/integrations.md "Speech" for licenses.
+# Download the voice once (kept in /data), then serve it. PIPER_VOICE: see docs/speech.md "Speech" for licenses.
 set -e
 VOICE="${PIPER_VOICE:-en_US-joe-medium}"
 if [ ! -f "/data/${VOICE}.onnx" ]; then

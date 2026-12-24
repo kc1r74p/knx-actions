@@ -63,7 +63,7 @@ services:
 
   # Optional local text to speech for the "say" action (Piper, GPL-3.0, built from PyPI, a separate program):
   # docker compose --profile tts up -d --build, then in config.yaml: speech.engine.url: http://localhost:5000
-  # (knx-actions uses host networking, so it reaches the port published on this machine). docs/integrations.md "Speech".
+  # (knx-actions uses host networking, so it reaches the port published on this machine). docs/speech.md "Speech".
   tts:
     build: ./tts
     profiles: [tts]

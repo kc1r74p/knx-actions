@@ -131,7 +131,7 @@ rules:
   to it. Use knx-actions where that isn't possible: Zigbee/MQTT buttons, Shelly inputs, a button that only sends
   "on", a double tap ([sequence](triggers.md#watchdogs-and-sequences)) or a toggle that depends on more (time, presence).
 - Dimmers: the same with the dimmer's status (`above: 0` = on). Hue and WLED have a built-in `on: toggle`
-  ([Hue](integrations.md#philips-hue), [WLED](integrations.md#wled)).
+  ([Hue](devices.md#philips-hue), [WLED](devices.md#wled)).
 
 ## Combining conditions (any, not)
 
@@ -342,7 +342,7 @@ It needs at least two samples with time between them, otherwise it is unknown (a
   `ups:main:battery.charge`, `water:rhine:level`, `stock:dax:price`, `poll:<rule>`.
 - `history.token` (at least 16 characters, e.g. `"${HISTORY_TOKEN}"`) protects `/history`: send
   `Authorization: Bearer <token>` or `?token=`; without it the answer is 401. `/status.history` then shows only the
-  row count (no keys or path). Off by default, like the rest of the unauthenticated endpoints.
+  row count (no keys or path). `http.token` ([HTTP](operations.md#http)) opens `/history` too.
 
 ## Anomalies and leaks
 

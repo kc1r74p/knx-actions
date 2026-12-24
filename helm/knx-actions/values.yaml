@@ -64,6 +64,8 @@ metrics:
     enabled: false
     interval: 30s
     labels: {}   # e.g. release: kube-prometheus-stack
+    # with http.token set in the config: the Secret key holding it, like { name: knx-actions-env, key: HTTP_TOKEN }
+    tokenSecret: {}
 
 resources:
   requests: { cpu: 10m, memory: 64Mi }

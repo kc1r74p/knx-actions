@@ -6,6 +6,7 @@
 
 rest:
   - resource: http://192.168.1.5:8080/status      # TODO: host and port of knx-actions (http.port)
+    # headers: { Authorization: !secret knx_actions_auth }   # with http.token set; secrets.yaml: knx_actions_auth: "Bearer <token>"
     scan_interval: 30
     timeout: 10
     sensor:

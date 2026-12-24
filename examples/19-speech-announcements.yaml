@@ -5,7 +5,7 @@
 #
 # Local engine (Piper in a container, nothing leaves the house): docker compose --profile tts up -d --build
 # Sonos speakers fetch the audio from this server: "baseUrl" must be its LAN address (not localhost).
-# Details, licenses of the voices and the other speaker types: docs/integrations.md "Speech (text to speech)".
+# Details, licenses of the voices and the other speaker types: docs/speech.md "Speech (text to speech)".
 
 timezone: Europe/Berlin
 location: { latitude: 52.52, longitude: 13.405 }

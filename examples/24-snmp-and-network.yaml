@@ -7,8 +7,8 @@
 #
 # Copy the rules you want into the "rules:" list of config/config.yaml (plus the top-level sections they need).
 # Check it: bun run check examples/24-snmp-and-network.yaml --allow-missing-env
-# Finding the OID of the value you want (walk the device, a MIB browser, oid-base.com): docs/integrations.md "Finding the OID".
-# Reference: docs/integrations.md "SNMP", docs/monitors.md "New devices on the network".
+# Finding the OID of the value you want (walk the device, a MIB browser, oid-base.com): docs/devices.md "Finding the OID".
+# Reference: docs/devices.md "SNMP", docs/monitors.md "New devices on the network".
 
 timezone: Europe/Berlin
 

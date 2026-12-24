@@ -1,7 +1,7 @@
 # knx-actions
 
 KNX automation rules server: Bun + TypeScript, `knxultimate` is the only runtime dependency.
-Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → `then` (actions). User docs: README.md (overview, quick start, contents) + `docs/*.md` (config, triggers, conditions, actions, integrations, feeds, monitors, recipes, operations).
+Rules are Outlook-style: `when` (telegram | schedule) → `if` (conditions) → `then` (actions). User docs: README.md (overview, quick start, contents) + `docs/*.md` (config, triggers, conditions, actions, integrations, notifications, speech, energy-devices, devices, feeds, monitors, recipes, operations).
 
 ## Commands
 
@@ -25,7 +25,7 @@ could use? core; (3) a client with its own logic for a device, protocol or data 
 
 ### Layers
 
-`operators/` is pure (no IO). `core/` is the engine, config, actions and the wiring (`runtime.ts`, `config-validate.ts`, `index.ts`). `integrations/`, `feeds/` and
+`operators/` is pure (no IO). `core/` is the engine, config, actions and the wiring (`runtime.ts`, `config-validate*.ts`, `index.ts`). `integrations/`, `feeds/` and
 `monitors/` are the extras: they talk to the outside world, report through callbacks, and may use only the core's shared vocabulary (`config`, `events`,
 `log`, `metrics`, `template`), never the engine, actions or runtime. `src/boundaries.test.ts` enforces this as a ratchet: the allowed cross-layer imports are
 listed there, a new one fails until it is added on purpose (or, better, the shared code moves down a layer, like `topicMatches` moved to `operators/match.ts`),
@@ -42,8 +42,9 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `monitors/` – local state machines with their own timers: grid, presence, reachability, power limit.
 
 - Config is three files, import everything from `./config` (it re-exports the other two): `src/core/config-types.ts` (the `Config` type and
-  every config interface, constants, small helpers like `parseDuration()`), `src/core/config-validate.ts` (`validate()`, its `check*` helpers,
-  `unknownFields()`; all config errors are caught here at startup) and `src/core/config.ts` (`parseConfig()`: YAML via built-in `Bun.YAML`, or
+  every config interface, constants, small helpers like `parseDuration()`), `src/core/config-validate.ts` (`validate()`,
+  `unknownFields()`; all config errors are caught here at startup; the passes are in `config-validate-{sections,rules,conditions,actions}.ts`,
+  shared names in `config-validate-context.ts`, field checks in `config-validate-util.ts`) and `src/core/config.ts` (`parseConfig()`: YAML via built-in `Bun.YAML`, or
   JSON by extension; `${VAR}` substitution, `loadConfig()`).
   Unknown fields: `unknownFields()` walks the config against `config-keys.ts`, generated from the types by
   `scripts/gen-config-keys.ts` (TypeScript compiler, dev only). Free-form fields are `unknown`/`Record<string, unknown>` in the types.
@@ -55,7 +56,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
   new config fields that take a group address must be added there. Unknown name → error with "did you mean".
 - `src/core/config-groups.ts` – `expandGroups()`: second step of `validate()` (after `resolveNames()`); top-level `groups` (name -> addresses) used as `group: name` become plain config: `write`/`read` -> one action per member (no `verify`),
   telegram trigger / aggregate -> `gas` list (`telegramSource()` matches any of `gas`), `if.state` -> one entry per member, `match: any` -> an `if.any` block. The engine knows nothing about groups.
-- `src/core/engine.ts` – `RuleEngine` (cooldown locks, parallel rule firing), minute scheduler. `src/core/events.ts` – event types
+- `src/core/engine.ts` – `RuleEngine` (event handlers), minute scheduler; it extends `engine-timed.ts` (tick-driven triggers), which extends `engine-base.ts` (rule state, tracking, conditions, cooldown locks, parallel rule firing). `src/core/events.ts` – event types
   (`KnxTelegram`, `TriggerEvent`, ...). Pure logic in `src/operators/`: `match.ts` (`matchesTelegram`, `matchesValue`, `pollStep()`),
   `conditions.ts` (`conditionFailure()`, `conditionsMet`).
 - `src/core/actions.ts` – action dispatch + verified writes. Talks to the outside world only through `ActionContext`. One `ACTIONS` table, one entry per action type with `dry` (the dry-run line; none = it changes
@@ -240,7 +241,8 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - `if.compare`: a formula without a name, evaluated by `Derived.evaluate()` (same inputs/rounding as `derived`, parse cached by expr) via `ctx.compute()`; validated by the shared `checkDerivedDef()`.
 - `stat: slope` (`if.history`): `slopePerHour()` in `operators/history.ts`, least squares through the window's rows plus the value that held at its start; < 2 points or no time between = unknown.
 - `src/core/trace.ts` – per-rule ring buffer of engine decisions (`/trace`); reasons come from `conditionFailure()` in `operators/conditions.ts` (`conditionsMet` = no failure).
-- `src/core/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence + routers, grid, feeds, call monitor). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `knxInterfaces`/`mqtt`/`http`/`ocpp.port` changes need a restart (`restartNeeded()`).
+- `src/core/http.ts` – the routes behind `http.token` (`/status`, `/trace`, `/simulate`, `/metrics`, `/history`) and `/healthz`; `index.ts` adds the routes with their own secrets. A new endpoint that shows house data goes through `readRoutes()`.
+- `src/core/runtime.ts` – `buildRuntime()`: everything a config reload swaps (engine, pollers, presence + routers, grid, feeds, call monitor); a new part is made with `keepOrMake(<status key>, ...)`, which puts it on `parts` (shutdown and `/status` walk that list). Unchanged sections keep their instance; `RuleEngine.carryOver()` keeps cooldowns/baselines/price blocks of unchanged rules. Hub and MQTT bridge outlive it (`reconfigure()`, `setTopics()`); `knxInterfaces`/`mqtt`/`http`/`ocpp.port` changes need a restart (`restartNeeded()`).
 - `src/operators/sun.ts` – time specs (`HH:MM`, `sunrise`/`sunset`/`dawn`/`dusk` ± offset) → minutes of the day (`resolveTime`), via suncalc. `schedule.every` (minutes from midnight, `everyMatches()`) and `nextRun()` (`/status` `next`) live here too.
 - `src/core/metrics.ts` – tiny Prometheus registry (`metrics.*` counters, `gauge()` collected at scrape time), served at `/metrics`. New behavior that can fail should get a counter.
 - `src/core/template.ts` – `{{placeholder}}` rendering for action fields; exact `"{{x}}"` keeps the raw type.
@@ -264,7 +266,7 @@ One folder level under `src/`; tests sit next to the code (`*.test.ts`). `src/in
 - Keep it minimal: no new runtime deps without a strong reason; hand-written validation, no schema libs.
 - US English in all docs, comments, log and error messages (behavior, color, canceled, analyzer, fulfill). Existing identifiers like the metric `knx_actions_rule_cancelled_total` keep their names.
 - The project is MIT: new dependencies must be permissively licensed (MIT/ISC/BSD/Apache-2.0/...). No GPL/LGPL/AGPL/SSPL. Check with `bun run licenses`.
-- New action type: add to the `Action` union in `config-types.ts`, validate it in `validate()` (`config-validate.ts`), add an entry to `ACTIONS` in `actions.ts` (`dry` + `run`; the compiler insists), document it in the matching `docs/` page (`docs/actions.md`, `docs/integrations.md`, ...), update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
+- New action type: add to the `Action` union in `config-types.ts`, validate it in `validate()` (`config-validate.ts`), add an entry to `ACTIONS` in `actions.ts` (`dry` + `run`; the compiler insists), document it in the matching `docs/` page (`docs/actions.md`, `docs/notifications.md`, `docs/devices.md`, ...), update `config/config.example.yaml` (with comments) and the Helm `values.yaml` example if relevant.
 - New features are documented in the matching `docs/` page (and in the README documentation table when you add a page); keep `bun run docs:links` green.
 - A new trigger, condition, action or top-level section needs a rule or section in `examples/` or `config/config.example.yaml` (active, not commented): `config.test.ts` "feature coverage of the examples" fails until it has one.
 - New config fields must be validated in `validate()` and documented in the tables of the matching `docs/` page; run `bun run config-keys` (an unknown field is a config error, so a field missing from the types is refused).

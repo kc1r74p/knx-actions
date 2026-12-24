@@ -24,6 +24,7 @@ location: { latitude: 52.52, longitude: 13.405 }  # needed for sunrise/sunset/da
 
 http:
   port: 8080                                  # /healthz, /status, /trace, /metrics
+  # token: "${HTTP_TOKEN}"                    # then /status, /trace, /simulate, /metrics, /history need it (Authorization: Bearer, or ?token=)
 
 # updates: { check: false }   # daily check for a newer release (github.com tags feed): /status "release", metric, log
 # dryRun: true    # try a config on the real bus: changing actions are only logged (see /trace, POST /simulate)
@@ -315,7 +316,7 @@ notify:
       telegram: { token: "${TELEGRAM_TOKEN}", chat: "${TELEGRAM_CHAT}" }
     # nas: { gotify: { url: https://gotify.example.org, token: "${GOTIFY_TOKEN}", priority: 8 } }
 
-# Optional: text to speech for the "say" action: speakers and a local Piper engine (docs/integrations.md "Speech").
+# Optional: text to speech for the "say" action: speakers and a local Piper engine (docs/speech.md "Speech").
 # Local engine: docker compose --profile tts up -d --build   (a Piper container, see tts/). sonos speakers need engine + baseUrl.
 speech:
   baseUrl: http://192.168.1.5:8080          # this server as the Sonos speakers reach it (not localhost): they fetch /tts/<id>.wav
@@ -658,7 +659,7 @@ rules:
     then:
       - { action: say, speaker: kitchen, text: "The washing machine is done" }
 
-  - name: Doorbell - chime in the kitchen (a built-in sound; also your own file or url, docs/integrations.md "Sounds")
+  - name: Doorbell - chime in the kitchen (a built-in sound; also your own file or url, docs/speech.md "Sounds")
     when: { type: telegram, ga: 1/3/1, value: true }
     then:
       - { action: sound, speaker: kitchen, sound: doorbell, volume: 50 }
@@ -1053,7 +1054,7 @@ rules:
     then:
       - { action: wol, mac: "aa:bb:cc:dd:ee:ff" }
 
-  # --- tcp / udp: bytes to any device with a simple network protocol (docs/integrations.md "TCP and UDP") ---
+  # --- tcp / udp: bytes to any device with a simple network protocol (docs/devices.md "TCP and UDP") ---
   - name: "Cinema scene 4 - receiver on (tcp), Art-Net lights (udp)"
     when: { type: telegram, ga: 5/1/3, value: 3 }
     then:
@@ -1079,7 +1080,7 @@ rules:
 
   # --- SNMP and new devices on the network ---------------------------------------------------
   # snmp polls one OID (v1/v2c GET, read-only, no v3): printers, switches, NAS, UPS cards. Keep the community read-only
-  # and on your LAN. Finding the OID of a value: walk the device or use a MIB browser or oid-base.com (docs/integrations.md "Finding the OID"). `network` fires when a device that isn't in presence.people shows up on a router (its first poll is the baseline).
+  # and on your LAN. Finding the OID of a value: walk the device or use a MIB browser or oid-base.com (docs/devices.md "Finding the OID"). `network` fires when a device that isn't in presence.people shows up on a router (its first poll is the baseline).
 
   - name: Printer toner low
     when: { type: snmp, host: 192.168.1.40, oid: "1.3.6.1.2.1.43.11.1.1.9.1.1", community: "${PRINTER_COMMUNITY}", every: 1h, below: 15 }   # prtMarkerSuppliesLevel: % on most printers
@@ -1091,7 +1092,7 @@ rules:
     then:
       - { action: webhook, url: *ntfy, body: "The NAS is at {{value}} degrees" }
 
-  # p1 reads a smart meter's P1 telegram (DSMR) from a P1 reader's TCP port: power now, meter readings, voltage, gas (docs/integrations.md "Smart meter P1").
+  # p1 reads a smart meter's P1 telegram (DSMR) from a P1 reader's TCP port: power now, meter readings, voltage, gas (docs/energy-devices.md "Smart meter P1").
   - name: Drawing more than 5 kW from the grid for 2 minutes
     when: { type: p1, host: 192.168.1.61, field: power, scale: 1000, every: 10s, above: 5000, for: 2m }   # kW -> W
     then:

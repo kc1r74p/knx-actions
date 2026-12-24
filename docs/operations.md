@@ -175,7 +175,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
   everyone home for `awayAfter`). Rules that didn't change keep their cooldown, `increase` starting point and
   price block. Runs in progress continue, and `mode: restart` still cancels them.
 - **Notify alerts** waiting for an ack keep escalating when their rule didn't change; a changed or removed rule
-  drops its alert ([push messages](integrations.md#push-messages-and-acknowledgment)). A restart loses them.
+  drops its alert ([push messages](notifications.md#push-messages-and-acknowledgment)). A restart loses them.
 - **Start over:** pending `for` waits and poll baselines (the first poll after a reload only sets the baseline).
 - Docker Compose mounts the `config/` folder, not the file, because editors replace the file on save and
   a single-file mount would keep showing the old one. Helm rolls the pod on a config change by default; set
@@ -184,16 +184,39 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 
 ## HTTP
 
+| Endpoint | Protected by | From the internet |
+| --- | --- | --- |
+| `/healthz` | nothing | no need |
+| `/status`, `/trace`, `/metrics`, `POST /simulate` | `http.token`; **open without it** | never |
+| `/history` | `history.token` or `http.token`; **open without both** | never |
+| `/telegrams` | `listen.token` (404 without) | never |
+| `/mcp` | `mcp.token` (404 without) | never |
+| `/hooks/<name>` | the hook's token | yes, over HTTPS |
+| `/ack/<id>` | the alert's random token | yes, over HTTPS |
+| `/owntracks` | Basic auth per user | yes, over HTTPS |
+| `/tts/<id>` | random id, 10 minutes | no, speakers only |
+
+Some of these show who is home and when doors open. Set a token when others share your network:
+
+```yaml
+http:
+  token: "${HTTP_TOKEN}"   # at least 16 characters (openssl rand -hex 32); a change needs a restart
+```
+
+Send `Authorization: Bearer <token>` or `?token=` (a token in a URL can end up in proxy logs). The Home Assistant
+package in [dashboards/](../dashboards/) and the Helm `metrics.serviceMonitor.tokenSecret` have a place for it; the
+`prometheus.io/scrape` pod annotations can't send a token.
+
 - `GET /healthz` – liveness
 - `GET /status` – interface connection state, known values of `if.state` GAs (`state`), who is home (`presence`), presence routers (`routers`), OwnTracks zone names per person (`owntracks`; distance, age, battery and accuracy only with `presence.owntracks.distance: true`, coordinates only with `coordinates: true`), FRITZ!Box calls (`calls`), grid monitor state (`grid`), current price (`prices`), latest weather values (`weather`), reachability monitors (`monitors`), nearest aircraft (`aircraft`), `renewables`, `space`, `earthquakes`, `warnings`, `departures`, newer release `release` (next departure per stop), `rss` (latest item per feed), `mail` (IMAP connection per account and mailbox), `webhooks` (hook URLs), `alerts` (notify alerts waiting for an ack: rule, sent to, escalation step, next step or timeout at), `ocpp` (wallboxes: connection, connector status, power, session energy), `sunPosition`, `circadian` (current [circadian light](triggers.md#circadian-light) values), `dryRun`, loaded rules (incl.
   `paused`, the next run of schedule rules `next`, when it last fired `lastFired` (since start), remaining cooldown `lockedForSeconds`, runs in progress `running`, last poll result `poll`, `increase`/`for`
   state `tracking`)
 - `GET /history` – recorded keys and row count; `?key=ga:1/2/3&window=24h&bucket=1h`: statistics and averages per bucket ([history](conditions.md#history-recorded-values))
-- `GET /telegrams` (`?follow=1`) � recent bus telegrams, or live; needs `listen.token` ([listen mode](#listen-mode))
+- `GET /telegrams` (`?follow=1`) – recent bus telegrams, or live; needs `listen.token` ([listen mode](#listen-mode))
 - `GET /trace` (`?rule=<name>`) – the last 20 decisions per rule ([trace](#dry-run-and-trace))
-- `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](integrations.md#incoming-webhooks))
+- `POST /hooks/<name>` – incoming webhook with the hook's token ([incoming webhooks](notifications.md#incoming-webhooks))
 - `POST /owntracks` – OwnTracks HTTP mode, Basic auth; 404 without `presence.owntracks.http` ([OwnTracks](monitors.md#owntracks-geofencing))
-- `POST /ack/<id>?token=...` – acknowledge a notify alert; `GET` shows a page with an *Acknowledge* button ([push messages](integrations.md#push-messages-and-acknowledgment))
+- `POST /ack/<id>?token=...` – acknowledge a notify alert; `GET` shows a page with an *Acknowledge* button ([push messages](notifications.md#push-messages-and-acknowledgment))
 - `POST /simulate` – feed a made-up telegram, MQTT message, weather values, monitor event, aircraft list, space values, warnings, earthquakes, webhook call, notify alert event (`{ "notify": "Water leak", "event": "ack" }`), RSS items, a mail, departures or OwnTracks zone/distance events to a dry-run copy of the rules ([simulate](#dry-run-and-trace))
 - `POST /mcp` – tools for AI assistants, with a bearer token; 404 without `mcp` in the config ([MCP](#ai-assistants-mcp))
 - `GET /metrics` – Prometheus metrics:
@@ -215,7 +238,7 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_router_polls_total` | `router`, `result` | [presence router](monitors.md#presence-from-routers) polls, `result="ok"\|"error"` |
 | `knx_actions_router_up` | `router` | gauge, 1 while the router answers |
 | `knx_actions_owntracks_messages_total` | `result` | [OwnTracks](monitors.md#owntracks-geofencing) messages: `accepted`, `inaccurate`, `stale`, `unknown`, `invalid`, `unauthorized` |
-| `knx_actions_calls_total` | `event` | [call monitor](integrations.md#phone-calls-fritzbox-call-monitor) events: `ring`, `call`, `connect`, `disconnect` |
+| `knx_actions_calls_total` | `event` | [call monitor](notifications.md#phone-calls-fritzbox-call-monitor) events: `ring`, `call`, `connect`, `disconnect` |
 | `knx_actions_callmonitor_connected` | | gauge, 1 while the call monitor connection is open (only with `callMonitor`) |
 | `knx_actions_interface_connected` | `interface` | gauge, 1/0 |
 | `knx_actions_mqtt_connected` | | gauge, 1/0 (only with MQTT) |
@@ -243,13 +266,13 @@ An **invalid file changes nothing**: the error is logged, the running config sta
 | `knx_actions_warnings_active` | `severity` | gauge, active official warnings (only with `warnings`) |
 | `knx_actions_renewable_fetches_total`, `knx_actions_space_fetches_total`, `knx_actions_earthquake_fetches_total`, `knx_actions_departure_fetches_total` | `result` | feed fetches, `result="ok"\|"error"` |
 | `knx_actions_rss_fetches_total` | `feed`, `result` | RSS/Atom fetches per feed |
-| `knx_actions_webhook_calls_total` | `hook`, `result` | [incoming webhooks](integrations.md#incoming-webhooks), `result="ok"\|"unauthorized"\|"not_found"\|"bad_request"` (unknown names: empty `hook`) |
+| `knx_actions_webhook_calls_total` | `hook`, `result` | [incoming webhooks](notifications.md#incoming-webhooks), `result="ok"\|"unauthorized"\|"not_found"\|"bad_request"` (unknown names: empty `hook`) |
 | `knx_actions_mail_sent_total` | `account`, `result` | mails sent by `email` actions, `result="ok"\|"error"` |
 | `knx_actions_mail_received_total`, `knx_actions_mail_matched_total` | `account` | new messages in watched mailboxes; those that fired a `mail` rule |
 | `knx_actions_mail_connection_errors_total` | `account`, `protocol` | connect, TLS, login and timeout errors, `protocol="smtp"\|"imap"` |
 | `knx_actions_mail_connected` | `account`, `mailbox` | gauge, 1 while the IMAP connection works (only with `mail` triggers) |
 | `knx_actions_warning_fetches_total` | `source`, `result` | warning fetches per source |
-| `knx_actions_notifications_total` | `target`, `provider`, `result` | [push messages](integrations.md#push-messages-and-acknowledgment) sent, `result="ok"\|"error"` |
+| `knx_actions_notifications_total` | `target`, `provider`, `result` | [push messages](notifications.md#push-messages-and-acknowledgment) sent, `result="ok"\|"error"` |
 | `knx_actions_alert_acks_total` | `rule`, `via` | alerts acknowledged, `via="link"\|"pushover"\|"rule"` |
 | `knx_actions_alert_escalations_total` | `rule` | escalation steps run (no ack in time) |
 | `knx_actions_alert_timeouts_total` | `rule` | alerts closed without ack after the last step |

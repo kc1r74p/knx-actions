@@ -35,7 +35,7 @@ write, finishes first). `cooldown` still applies: a locked rule doesn't fire, so
 ## Pause and resume rules
 
 The `rule` action pauses another rule (`enabled: false`) or resumes it (`enabled: true`) while knx-actions runs,
-e.g. from a KNX button, a house mode or an [incoming webhook](integrations.md#incoming-webhooks):
+e.g. from a KNX button, a house mode or an [incoming webhook](notifications.md#incoming-webhooks):
 
 ```yaml
 - name: Vacation mode -> hallway motion light off
@@ -113,7 +113,7 @@ warm, a tap running.
   useless): the remaining steps run, and the action fails at the end naming what went wrong.
 - Several rules can share one door: put the ladder in the rule that opens, nothing in the rule that closes. The close
   telegram changes the state and the `while` ends the ladder by itself.
-- A [notify with `ack`](integrations.md#push-messages-and-acknowledgment) has its own escalation to people until someone
+- A [notify with `ack`](notifications.md#push-messages-and-acknowledgment) has its own escalation to people until someone
   acknowledges; `escalate` is the general form for anything: sounds, lights, speech, mail.
 - **Dry run:** nothing waits; it logs `escalate: after 30s: ..., after 2m: ...` with what each step would change.
 

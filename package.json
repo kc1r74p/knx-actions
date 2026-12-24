@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "knxultimate": "^6.4.4",
-    "mqtt": "^5.18.0",
+    "mqtt": "^5.18.1",
     "suncalc": "2.1.4"
   },
   "devDependencies": {

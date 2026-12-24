@@ -15,4 +15,8 @@ spec:
     - port: http
       path: /metrics
       interval: {{ .Values.metrics.serviceMonitor.interval }}
+      {{- with .Values.metrics.serviceMonitor.tokenSecret }}
+      authorization:
+        credentials: {{- toYaml . | nindent 10 }}
+      {{- end }}
 {{- end }}
